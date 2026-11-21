@@ -92,9 +92,9 @@ DECLARE TEST unit_stated_test ON unit_check BY (AGENT, HUMAN) DETECTOR rate_tole
   its body reads (`results(...)`) at the place it names.
   `"x-subject": "table"` marks one it expects on each loaded table,
   run over `<dataset>.<table>` after a load (`grain_check`).
-  `"x-subject": "column"` marks one it expects on each column of a
-  loaded table that an agent or a person annotated with the property
-  `"x-set-by"` names, run over the table, which computes each column.
+  With `"x-set-by"`, it is expected where an agent or a person
+  annotated that property on the table or one of its columns, and on a
+  plain view the same way.
   `"x-subject": "relationship"` marks one it expects on each declared
   relationship, run over the relationship.
   `"x-subject": "dataset"` marks a check on the dataset as a whole that
@@ -154,7 +154,7 @@ The manifest names the kit, its version and the kits it requires:
 
 | Add-on | Adds |
 |---|---|
-| `harmonise` | several systems of record made comparable: `maps_to`, the common column a source column delivers and the factor to the common unit; `value_profile` at each load; `peer_test`, the column against its peers; `load_test`, against the load before; `coverage_test`, a code with no row in its crosswalk; `contract_test`, a target view's data contract |
+| `harmonise` | several systems of record made comparable: `maps_to`, the common column a source column delivers and the factor to the common unit; `value_profile` at each load; `peer_test`, each table's mapped columns against their peers; `load_test`, against the load before; `coverage_test`, a code with no row in its crosswalk; `contract_test`, a target view's data contract |
 
 ## Test a kit
 
