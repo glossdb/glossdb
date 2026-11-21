@@ -59,7 +59,7 @@ a repository, not a rewrite.
 | # | Element | Risk | What it touches | When, issue |
 |---|---|---|---|---|
 | 1 | `core-layer` merged: the lean lineage, a result on a loaded table kept current, a rule that reads stored results retested, no expression text in the walker | | both repositories | The project lead |
-| 2 | Harmonise as the first folder in `glosskits`, loaded by path. Stated: which columns of different systems are the same thing, with the factor to the common unit. Answers: the column against its peers, and against the previous load. A crosswalk is a declared relationship to its table; control totals are a rule view of two queries. It ships the column profile with magnitude and code set. The contract check and the source systems move with it | Medium | `glosskits`, the server's kit loading, `kits/harmonise` | Next |
+| 2 | Harmonise as the first folder in `glosskits`, loaded by path. Stated: which columns of different systems are the same thing, with the factor to the common unit. Answers: the column against its peers, and against the previous load. A crosswalk is a declared relationship to its table; control totals are a rule view of two queries. It ships the column profile with magnitude and code set. The contract check and the source systems move with it | Medium | `glosskits`, the server's kit loading, `kits/harmonise` | Built on `harmonise-kit`, not merged. Open: see below |
 | 3 | The contract gets what step 2 needs: a result as of the load before, a table as of the load before, and a profile stored at each load on a column that carries a statement | Medium | the extension, `SPEC.md` §6 | With 2 |
 | 4 | A check is red only against a statement: the join, orphan and completeness tests show the measured fact and judge against a stated expectation | Medium | the views kit | After 2 |
 | 5 | Retire what has no caller: `glossql_service`, `json_schema_check`, the load fingerprint if `load_modes()` can do without it, the lineage kit's macros nothing reads | Low | the extension | |
@@ -101,6 +101,25 @@ a simulated collaboration, data intelligence apps.
   reference names, one stored profile per column and rule views found
   14 of 15 faults.
 
+- The harmonise kit alone on the six-system case, statements from the
+  hand-over notes only (one mapping and a unit per column, no rule
+  view): 5 of 15 faults named for what they are, 2 more through a side
+  effect, none of the 8 legitimate changes, 16 red findings on no
+  fault at 0.05 GB. Stating 2,948 statements in one call 170 s, the
+  reload 87 s. The extension needed no change for step 3: the result
+  before is the `history` of `results()`.
+
+## Open on step 2
+
+| Element | Risk | What it touches |
+|---|---|---|
+| One call per system costs 1,017 s for the mapping and 1,346 s for the reload, against 170 s and 87 s in one call: each call judges every mapped column again | High | `results_due()`, the peers place |
+| A column that holds values only on some rows (one table of store and web lines) is red as empty against its peers: 14 of the 16 findings on no fault. It needs a statement of the rows it applies to | Medium | `maps_to`, the project lead |
+| The tolerances (1.5 times, ten points) are the kit's, not a statement of the actor. A slow change stays under them (2 faults) | Medium | the kit |
+| What needs another statement is not asked for: a grain, a relationship to the item master, a date rule, control totals (6 faults) | Medium | the kit's skill page, `next` |
+| A person accepts a count of signals, not a particular change | Medium | `accepted_signals` |
+| CI checks out `glosskits` beside the server; without it the kit's suite is skipped silently | Low | `.github/` |
+
 ## Next issue
 
-Step 2, with step 3 as far as it needs it.
+The first row of the table above, then step 4.
