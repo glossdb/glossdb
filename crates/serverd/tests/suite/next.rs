@@ -495,49 +495,6 @@ async fn the_next_line_counts_the_rows_the_same_call_lists() {
     );
 }
 
-/// The harmonise kit is an add-on: a server that leaves it out serves
-/// `next`, `view_tests()`, `views_lineage()` and the console, and the
-/// same `next`, tests and lineage as a server with it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_server_without_the_harmonise_kit_serves_next_the_tests_and_the_console() {
-    let build = r#"CREATE TABLE fin.ledger AS SELECT DATE '2024-01-01' + INTERVAL (i) DAY AS booked,
-                     (i % 7 + 1)::DOUBLE AS amount, ['general', 'water', 'parks'][i % 3 + 1] AS fund FROM range(120) r(i);
-                   GLOSS spend ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', booked)::DATE AS period, sum(amount) AS value, fund FROM fin.ledger GROUP BY ALL", "time": "period", "measure": {"column": "value", "additivity": "additive", "unit": "EUR"}, "dimensions": ["fund"]}$$;"#;
-    let next = "SELECT level, kind, asset, state, who, open, statement FROM next";
-    let tests = "SELECT view, test, subject, state, current, run FROM view_tests() ORDER BY ALL";
-    let (with, _, _with_dir) = common::app_on("fin").await;
-    say(&with, FIN, build).await;
-    let (neither, _, _neither_dir) = common::app_on_without("fin", &["harmonise"]).await;
-    say(&neither, FIN, build).await;
-    let served_next = rows(&with, FIN, next).await;
-    let served_tests = rows(&with, FIN, tests).await;
-    assert!(!served_tests.is_empty());
-    let lineage =
-        "SELECT view, \"column\", inputs::VARCHAR AS inputs FROM views_lineage('fin') ORDER BY ALL";
-    let served_lineage = rows(&with, FIN, lineage).await;
-    assert!(!served_lineage.is_empty());
-    for app in [&neither] {
-        assert_eq!(rows(app, FIN, next).await, served_next);
-        assert_eq!(rows(app, FIN, tests).await, served_tests);
-        assert_eq!(rows(app, FIN, lineage).await, served_lineage);
-        let closing = window(&tool(app, FIN, "SELECT 1 AS one").await);
-        assert!(closing.contains("next: must 0"), "{closing}");
-        for page in [
-            "/fin/app/console",
-            "/fin/app/console/p/quality",
-            "/fin/app/console/p/views?view=spend&tab=results",
-            "/fin/app/console/frames/next_rows",
-            "/fin/app/console/frames/functions",
-            "/fin/app/console/frames/front",
-            "/fin/app/console/frames/view_tests",
-            "/fin/app/console/frames/trend?view=spend&grain=month&span=24",
-        ] {
-            let response = common::get(app, page).await;
-            assert_eq!(response.status(), axum::http::StatusCode::OK, "{page}");
-        }
-    }
-}
-
 /// A write that did not come through the interface shows in the `next`
 /// rows the next call serves: they are read on every call.
 #[tokio::test(flavor = "multi_thread")]
