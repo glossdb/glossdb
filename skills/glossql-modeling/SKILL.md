@@ -163,7 +163,7 @@ row count, a metric's total. Then report in three lists:
 |---|---|
 | `references/load.md` | sources, load queries, CSV files, dropped rows |
 | `references/define.md` | the kinds of view; a table to a data contract; metric shapes; stopping a view |
-| `references/harmonise.md` | several systems of record mapped onto one target table: the branches, the contract, the lineage (preview) |
+| `skill://harmonise/SKILL.md` | several systems of record made comparable: the mapping per column, the checks at each load, crosswalks, control totals, a target table's contract. Served where the server loads the harmonise kit |
 | `references/tests.md` | the built-in tests, rule views, a test with a tolerance |
 | `references/time-grains.md` | reading a metric: grains, windows, dimensions |
 | `references/interfaces.md` | the console, the query endpoint, exports |

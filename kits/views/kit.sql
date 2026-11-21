@@ -1216,6 +1216,10 @@ DECLARE TEST series_test ON series_check BY (AGENT, HUMAN) DETECTOR rate_toleran
 -- the property is declared on columns alone, those marked x-subject metric
 -- on every metric, those marked x-subject rule on every rule view,
 -- those marked x-subject table on every loaded table with no view (''),
+-- those marked x-subject column on each column of a loaded table that
+-- carries an annotation of the property x-set-by names, with no view (''),
+-- the check over the table computing each column, those marked x-subject
+-- relationship on each declared relationship of the dataset, with no view,
 -- those marked x-set-by too only where the property it names is
 -- annotated on the view or the table or on one of its columns.
 -- Each view carries the tests on what it reads and the tests declared on
@@ -1243,7 +1247,7 @@ expected AS (
          coalesce(a.grains = ['COLUMN'], false) AS on_columns
   FROM (SELECT * FROM main.tests QUALIFY row_number() OVER (PARTITION BY name ORDER BY begin_snapshot DESC) = 1) t
   JOIN main.properties a ON a.name = t.property
-  WHERE json_extract_string(a.schema, '$.x-subject') IN ('view', 'metric', 'table', 'rule')),
+  WHERE json_extract_string(a.schema, '$.x-subject') IN ('view', 'metric', 'table', 'rule', 'column', 'relationship')),
 -- the views and the loaded tables that carry an annotation of a property on themselves or on a column
 set_on AS (
   SELECT DISTINCT g.property, split_part(g.subject, '.', 2) AS view FROM main.glossary g
@@ -1270,7 +1274,7 @@ own AS (
          coalesce(r.state, 'not_run') AS state, coalesce(r.current, false) AS current,
          r.score, v.value::JSON AS evidence,
          'SELECT ' || e.property || '() FROM ' || current_schema() || '.' || m.view AS run
-  FROM view_subjects m JOIN expected e ON e.on_ <> 'table' AND (e.on_ = 'rule') = m.rule AND e.on_columns = m.on_columns
+  FROM view_subjects m JOIN expected e ON e.on_ NOT IN ('table', 'column', 'relationship') AND (e.on_ = 'rule') = m.rule AND e.on_columns = m.on_columns
    AND (m.metric OR NOT e.metrics_only)
    AND (e.set_by IS NULL OR EXISTS (SELECT 1 FROM set_on o WHERE o.property = e.set_by AND o.view = m.view))
   LEFT JOIN results r ON r.subject = m.subject AND r.test = e.test
@@ -1284,7 +1288,29 @@ own AS (
   JOIN expected e ON e.on_ = 'table'
    AND (e.set_by IS NULL OR EXISTS (SELECT 1 FROM set_on o WHERE o.property = e.set_by AND o.view = l.table_name))
   LEFT JOIN results r ON r.subject = current_schema() || '.' || l.table_name AND r.test = e.test
-  LEFT JOIN evidence v ON v.subject = current_schema() || '.' || l.table_name AND v.property = e.property),
+  LEFT JOIN evidence v ON v.subject = current_schema() || '.' || l.table_name AND v.property = e.property
+  UNION ALL
+  -- a kit's check on each column of a loaded table an agent or a person annotated with the property
+  -- x-set-by names (x-subject column): no view
+  SELECT '', e.test, e.property, c.subject,
+         coalesce(r.state, 'not_run'), coalesce(r.current, false), r.score, v.value::JSON,
+         'SELECT ' || e.property || '() FROM ' || main.subject_path(current_schema() || '.' || c.table_name)
+  FROM (SELECT DISTINCT g.property, g.subject, split_part(g.subject, '.', 2) AS table_name FROM main.glossary g
+        WHERE g.dataset = current_schema() AND g.actor_kind IN ('agent', 'human') AND main.asset_grain(g.subject) = 'COLUMN') c
+  JOIN expected e ON e.on_ = 'column' AND e.set_by = c.property
+  JOIN (SELECT DISTINCT table_name FROM glossql_columns(current_schema()) WHERE table_type = 'BASE TABLE') l
+    ON l.table_name = c.table_name
+  LEFT JOIN results r ON r.subject = c.subject AND r.test = e.test
+  LEFT JOIN evidence v ON v.subject = c.subject AND v.property = e.property
+  UNION ALL
+  -- a kit's check on each declared relationship of the dataset (x-subject relationship): no view
+  SELECT '', e.test, e.property, d.subject,
+         coalesce(r.state, 'not_run'), coalesce(r.current, false), r.score, v.value::JSON,
+         'SELECT ' || e.property || '() FROM ' || main.subject_path(d.subject)
+  FROM (SELECT left_side || ' ' || op || ' ' || right_side AS subject FROM main.relationships WHERE dataset = current_schema()) d
+  JOIN expected e ON e.on_ = 'relationship'
+  LEFT JOIN results r ON r.subject = d.subject AND r.test = e.test
+  LEFT JOIN evidence v ON v.subject = d.subject AND v.property = e.property),
 reads AS (
   SELECT m.view, current_schema() || '.' || r.table_name || '.' || r.column_name AS subject
   FROM all_views m, main.view_reads_of(current_schema(), m.view) r

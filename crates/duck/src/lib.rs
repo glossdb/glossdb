@@ -708,7 +708,7 @@ struct Pieces {
     /// The language's documents, SPEC.md and grammar.ebnf, sit beside
     /// this directory, as they do in the extension's repository.
     glossql_kits: PathBuf,
-    /// This repository's kits, `kits/`: core, views, harmonise and goals.
+    /// This repository's kits, `kits/`: core, views and goals.
     kits: PathBuf,
     extension_dir: Option<PathBuf>,
 }
@@ -775,7 +775,6 @@ impl Config {
                 pieces.glossql_kits.join("kpi/kit.sql"),
                 pieces.glossql_kits.join("quality/kit.sql"),
                 pieces.kits.join("views/kit.sql"),
-                pieces.kits.join("harmonise/kit.sql"),
                 pieces.kits.join("goals/kit.sql"),
             ],
             extension_dir: pieces.extension_dir,
@@ -802,6 +801,96 @@ impl Config {
         config.warehouse = warehouse.to_string();
         config
     }
+
+    /// Add-on kits, each a folder holding `kit.sql` and its manifest
+    /// `kit.json` (`name`, `version`, `requires`), loaded after the
+    /// server's own kits in the order given. The engine names a kit by its
+    /// folder, so the manifest's name is the folder's. A folder that is
+    /// not there, a manifest that does not read, or a kit it requires that
+    /// is not loaded before it is refused, by the folder's path.
+    pub fn add_kit_folders(&mut self, folders: &[PathBuf]) -> Result<(), String> {
+        let mut loaded: Vec<String> = self.kits.iter().filter_map(|kit| kit_name(kit)).collect();
+        for folder in folders {
+            let manifest = kit_manifest(folder)?;
+            if loaded.contains(&manifest.name) {
+                return Err(format!(
+                    "kit folder {}: a kit named {} is loaded already",
+                    folder.display(),
+                    manifest.name
+                ));
+            }
+            if let Some(missing) = manifest.requires.iter().find(|r| !loaded.contains(r)) {
+                return Err(format!(
+                    "kit folder {}: {} requires the kit {missing}, which is not loaded before it (loaded: {})",
+                    folder.display(),
+                    manifest.name,
+                    loaded.join(", ")
+                ));
+            }
+            self.kits.push(folder.join("kit.sql"));
+            loaded.push(manifest.name);
+        }
+        Ok(())
+    }
+}
+
+/// A kit's manifest, `kit.json` in its folder: what an extension that
+/// carries the kit would carry beside its SQL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KitManifest {
+    pub name: String,
+    pub version: String,
+    pub requires: Vec<String>,
+}
+
+/// The kit a script path names: its folder's name, as the engine
+/// records it.
+fn kit_name(kit: &Path) -> Option<String> {
+    kit.parent()?.file_name()?.to_str().map(str::to_string)
+}
+
+/// The manifest of the kit in `folder`, checked against the folder: the
+/// folder and its `kit.sql` are there, and the manifest names the folder.
+pub fn kit_manifest(folder: &Path) -> Result<KitManifest, String> {
+    let at = |why: String| format!("kit folder {}: {why}", folder.display());
+    if !folder.join("kit.sql").is_file() {
+        return Err(at("no kit.sql in it".to_string()));
+    }
+    let text = std::fs::read_to_string(folder.join("kit.json"))
+        .map_err(|e| at(format!("kit.json: {e}")))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| at(format!("kit.json: {e}")))?;
+    let field = |name: &str| {
+        json.get(name)
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| at(format!("kit.json names no {name}")))
+    };
+    let name = field("name")?;
+    let version = field("version")?;
+    let requires = match json.get("requires") {
+        None => Vec::new(),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|r| {
+                r.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| at("kit.json: requires is a list of kit names".to_string()))
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(at("kit.json: requires is a list of kit names".to_string())),
+    };
+    if kit_name(&folder.join("kit.sql")).as_deref() != Some(name.as_str()) {
+        return Err(at(format!(
+            "kit.json names the kit {name}; the folder is the kit's name"
+        )));
+    }
+    Ok(KitManifest {
+        name,
+        version,
+        requires,
+    })
 }
 
 /// DuckDB's name for this build's platform.
@@ -2047,6 +2136,49 @@ fn split_statements(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An add-on kit folder joins the kits after the server's own when
+    /// its manifest reads and what it requires is loaded before it; a
+    /// folder with no kit, a manifest naming another kit, or a kit it
+    /// requires that is not loaded before it stops the open.
+    #[test]
+    fn a_kit_folder_is_added_after_the_kits_it_requires_or_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let kit = |name: &str, manifest: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(&folder).expect("a folder");
+            std::fs::write(folder.join("kit.sql"), "SELECT 1;").expect("kit.sql");
+            std::fs::write(folder.join("kit.json"), manifest).expect("kit.json");
+            folder
+        };
+        let first = kit(
+            "first",
+            r#"{"name": "first", "version": "1.0.0", "requires": ["views"]}"#,
+        );
+        let second = kit(
+            "second",
+            r#"{"name": "second", "version": "1.0.0", "requires": ["first"]}"#,
+        );
+        let mut config = Config::laptop(dir.path());
+        let own = config.kits.len();
+        config
+            .add_kit_folders(&[first.clone(), second.clone()])
+            .expect("both kits are added");
+        assert_eq!(
+            config.kits[own..],
+            [first.join("kit.sql"), second.join("kit.sql")]
+        );
+
+        let mut config = Config::laptop(dir.path());
+        assert!(config.add_kit_folders(&[second, first]).is_err());
+        assert!(
+            config
+                .add_kit_folders(&[dir.path().join("missing")])
+                .is_err()
+        );
+        let misnamed = kit("third", r#"{"name": "fourth", "version": "1.0.0"}"#);
+        assert!(config.add_kit_folders(&[misnamed]).is_err());
+    }
 
     /// A refusal out of a function body is classed by the code its kit
     /// raised it under and begins at the extension's prefix; an error

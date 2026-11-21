@@ -15,6 +15,7 @@ Each flag but `--workspace` has a variable; the flag wins.
 | `--row-cap <n>` | `GLOSSDB_ROW_CAP` | `200` | rows an MCP data read returns before it says `truncated` |
 | `--memory-limit <megabytes>` | `GLOSSDB_MEMORY_LIMIT` | DuckDB's own | the engine's memory ceiling |
 | `--spill-limit <megabytes>` | `GLOSSDB_SPILL_LIMIT` | DuckDB's own | the disk the engine may spill onto |
+| `--kit-folders <dir>[,<dir>...]` | `GLOSSDB_KIT_FOLDERS` | none | add-on kits, each a folder with `kit.sql` and its manifest `kit.json`, loaded after the server's own kits in the order given ([kits](../extending/kits.md#add-on-kits)). A folder with no kit, a manifest that does not read, or a kit it requires that is not loaded before it stops the start, and the message names the folder |
 | `--version`, `--help` | | | print and exit |
 
 ## Sign-in

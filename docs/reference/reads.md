@@ -253,49 +253,11 @@ row too: `view` is empty, `evidence` is the stored result with its
 `finding` and `fix`, and `run` is empty, since an actor computes that
 result and the server does not.
 
-## The harmonise kit (preview)
+## Add-on kits
 
-Several systems of record mapped onto one target table view. The
-loaded columns each target column is computed from are
-`views_lineage()` above; the system of a loaded table is the source it
-is loaded from. Where one source holds two systems, state the system
-on each loaded table:
-
-```glossql
-GLOSS system_of_record ON ferc.steam_xbrl AS $${"value": "ferc_xbrl", "basis": "the XBRL filings, report years from 2021"}$$;
-```
-
-`source_systems()` over a table or a table view lists the sources it
-is loaded from, each with whether its `conventions` are written down,
-and `without_conventions`, how many are not. An actor runs it; the
-server does not.
-
-**The contract on a target view.** A data contract is stated where the
-target is defined:
-
-| Part | Where |
-|---|---|
-| the key, one column or several | `grain` of the view's `entity` |
-| the meaning | `meaning` on the view and on each column |
-| the type (as DuckDB names it), whether a value is required, the allowed values | `contract` on each column: `{"type": "BIGINT", "required": true, "values": ["CH10", "DK01"]}` |
-| the code table | a relationship from the view's column: `DECLARE RELATIONSHIP <view>.<column> -> <code table>.<code>` |
-
-Once one column of a view carries a `contract`, `next` asks for one on
-each other column (`should`), and the server runs `contract_test` on
-the view after each write. It is red above a tolerance a person
-accepts with `GLOSS contract_check ON <view> AS $${"tolerance": …, "basis": …}$$`:
-
-| Test | Its check returns | Red when |
-|---|---|---|
-| `contract_test` | `breaches`: per column, `rule` (`key`, `required`, `values`, `codes`, `type`, `missing`), `count` of rows and up to three `examples`; `rows` | the key repeats or is empty, a required value is empty, a value is not allowed, a code has no row in its code table, a column is served as another type. `breach_rate` is the share of rows of the largest breach |
-
-A server opened without the kit serves the same `next`, the same
-tests and the same `views_lineage()` for a dataset with no contract.
-
-```sql
-SELECT source_systems() FROM onhand;
-SELECT test, state, evidence->>'finding' FROM view_tests() WHERE test = 'contract_test';
-```
+An add-on kit's reads and tests are on its skill page,
+`skill://<kit>/SKILL.md`, served where the server loads the kit
+([kits](../extending/kits.md#add-on-kits)).
 
 `orphan_test` names the keys that find no parent on each relationship
 the view joins over, the three with the most rows, from the

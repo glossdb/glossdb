@@ -495,6 +495,49 @@ async fn the_next_line_counts_the_rows_the_same_call_lists() {
     );
 }
 
+/// An add-on kit loaded by path, the harmonise kit of the sibling
+/// checkout `../glosskits`, leaves what a dataset that does not use it is
+/// served as it is: the same `next`, tests and lineage, and the console.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_add_on_kit_leaves_a_dataset_that_does_not_use_it_served_the_same() {
+    let harmonise =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../glosskits/harmonise");
+    if !harmonise.exists() {
+        eprintln!("no ../glosskits checkout beside this one: nothing to load");
+        return;
+    }
+    let build = r#"CREATE TABLE fin.ledger AS SELECT DATE '2024-01-01' + INTERVAL (i) DAY AS booked,
+                     (i % 7 + 1)::DOUBLE AS amount, ['general', 'water', 'parks'][i % 3 + 1] AS fund FROM range(120) r(i);
+                   GLOSS spend ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', booked)::DATE AS period, sum(amount) AS value, fund FROM fin.ledger GROUP BY ALL", "time": "period", "measure": {"column": "value", "additivity": "additive", "unit": "EUR"}, "dimensions": ["fund"]}$$;"#;
+    let next = "SELECT level, kind, asset, state, who, open, statement FROM next";
+    let tests = "SELECT view, test, subject, state, current, run FROM view_tests() ORDER BY ALL";
+    let lineage =
+        "SELECT view, \"column\", inputs::VARCHAR AS inputs FROM views_lineage('fin') ORDER BY ALL";
+    let (own, _, _own_dir) = common::app_on("fin").await;
+    say(&own, FIN, build).await;
+    let (added, _, _added_dir) = common::app_on_with_kits("fin", &[harmonise]).await;
+    say(&added, FIN, build).await;
+    let served_tests = rows(&own, FIN, tests).await;
+    assert!(!served_tests.is_empty());
+    assert_eq!(rows(&added, FIN, next).await, rows(&own, FIN, next).await);
+    assert_eq!(rows(&added, FIN, tests).await, served_tests);
+    assert_eq!(
+        rows(&added, FIN, lineage).await,
+        rows(&own, FIN, lineage).await
+    );
+    let closing = window(&tool(&added, FIN, "SELECT 1 AS one").await);
+    assert!(closing.contains("next: must 0"), "{closing}");
+    for page in [
+        "/fin/app/console",
+        "/fin/app/console/p/quality",
+        "/fin/app/console/frames/next_rows",
+        "/fin/app/console/frames/view_tests",
+    ] {
+        let response = common::get(&added, page).await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK, "{page}");
+    }
+}
+
 /// A write that did not come through the interface shows in the `next`
 /// rows the next call serves: they are read on every call.
 #[tokio::test(flavor = "multi_thread")]

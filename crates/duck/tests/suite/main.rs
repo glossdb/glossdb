@@ -394,10 +394,7 @@ async fn a_second_open_changes_nothing_and_a_changed_kit_runs_again() {
         .map(|kit| {
             let name = kit.parent().and_then(|p| p.file_name()).unwrap();
             let mut text = std::fs::read_to_string(kit).unwrap();
-            if ["core", "views", "harmonise", "goals"]
-                .iter()
-                .any(|k| name == *k)
-            {
+            if ["core", "views", "goals"].iter().any(|k| name == *k) {
                 text.push_str("\n-- the same kit, once more\n");
             }
             let folder = kits.path().join(name);
@@ -493,19 +490,29 @@ async fn two_writers_at_once_each_land_once_and_a_refusal_keeps_its_code() {
     );
 }
 
-/// This repository's kits' suites, `kits/<kit>/kit.test`, on the
-/// engine, each on a lake of its own and on a thread of its own: a
-/// suite loads its kits itself, which is what it tests, so the wait is
-/// the slowest suite's.
+/// This repository's kits' suites, `kits/<kit>/kit.test`, and those of
+/// the add-on kits in the sibling checkout `../glosskits` where it is
+/// there, `<kit>/kit.test` beside each kit's `kit.sql`, on the engine,
+/// each on a lake of its own and on a thread of its own: a suite loads
+/// its kits itself, which is what it tests, so the wait is the slowest
+/// suite's.
 #[test]
 fn the_kits_suites_pass() {
-    let kits = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kits");
-    let mut suites: Vec<_> = std::fs::read_dir(&kits)
-        .expect("the kits directory")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path().join("kit.test"))
-        .filter(|suite| suite.exists())
-        .collect();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let suites_in = |dir: std::path::PathBuf| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.path().join("kit.test"))
+                    .filter(|suite| suite.exists())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let kits = root.join("kits");
+    let mut suites = suites_in(kits.clone());
+    suites.extend(suites_in(root.join("../glosskits")));
     suites.sort();
     assert!(!suites.is_empty(), "no suite under {}", kits.display());
     let failures: Vec<String> = std::thread::scope(|scope| {

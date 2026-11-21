@@ -10,8 +10,9 @@
 //! fails for any other, so nothing is skipped. The engine is the
 //! server's own instance before the lake: a suite attaches its lake
 //! and loads the kits it tests. In the text, `{TEST_DIR}` is a
-//! directory of the suite's own, `{GLOSSQL_KITS}` the extension's kits
-//! and `{KITS}` this repository's. A record that takes a snapshot of
+//! directory of the suite's own, `{GLOSSQL_KITS}` the extension's kits,
+//! `{KITS}` this repository's and `{KIT}` the folder the suite is in,
+//! an add-on kit's own (`Config::add_kit_folders`). A record that takes a snapshot of
 //! the lake is followed, as the server follows a call that wrote, by
 //! the results the bound dataset wants brought current.
 
@@ -50,7 +51,11 @@ pub fn run_suite(suite: &Path, test_dir: &Path) -> Result<usize, String> {
         .map_err(|e| at(e.to_string()))?
         .replace("{TEST_DIR}", &test_dir.display().to_string())
         .replace("{GLOSSQL_KITS}", &pieces.glossql_kits.display().to_string())
-        .replace("{KITS}", &pieces.kits.display().to_string());
+        .replace("{KITS}", &pieces.kits.display().to_string())
+        .replace(
+            "{KIT}",
+            &suite.parent().unwrap_or(suite).display().to_string(),
+        );
     let records = parse(&text).map_err(at)?;
     let config = Config::laptop(test_dir);
     let (_environment, _instance, conn) =
