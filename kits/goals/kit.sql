@@ -80,8 +80,14 @@ holding AS (
 judged_now AS (SELECT function AS test, subject FROM main.results WHERE dataset = current_schema() AND property = 'test'),
 -- the results due before the tests (ord 1 and 2), each with the property it fills
 due AS (
-  SELECT 1 AS ord, w.function, w.property, w.subject, 'SELECT ' || w.function || '() FROM ' || main.subject_path(w.subject) AS run
+  -- a function on columns alone runs over the column's table, which computes each of its columns in one
+  -- statement: what is current is served again
+  SELECT 1 AS ord, w.function, w.property, w.subject,
+         'SELECT ' || w.function || '() FROM '
+           || main.subject_path(CASE WHEN a.grains = ['COLUMN'] AND main.asset_grain(w.subject) = 'COLUMN'
+                                     THEN split_part(w.subject, '.', 1) || '.' || split_part(w.subject, '.', 2) ELSE w.subject END) AS run
   FROM wanted w LEFT JOIN stored s ON s.subject = w.subject AND s.property = w.property
+  LEFT JOIN main.properties a ON a.name = w.property
   WHERE NOT coalesce(s.current, false)
   UNION
   SELECT 1, split_part(x.w, ' over ', 1), f.returns, split_part(x.w, ' over ', 2),

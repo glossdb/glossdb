@@ -41,9 +41,10 @@ each profile held before, `relationship_coherence()` on each declared
 relationship between the scanned tables. The server computes those
 first, from what each test's check reads. A test whose evidence is
 missing is `yellow` and its `reason` names the function to run.
-The harmonise kit (preview) adds `contract_test` on a target view
-that carries a data contract
-([reads](../reference/reads.md#the-harmonise-kit-preview)).
+An add-on kit adds tests of its own: the harmonise kit adds
+`peer_test` and `load_test` on each table with mapped columns, `coverage_test` on
+each declared relationship and `contract_test` on a target view
+(`skill://harmonise/SKILL.md`, where the server loads the kit).
 
 ## Read the results
 

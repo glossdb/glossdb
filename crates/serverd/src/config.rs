@@ -16,7 +16,7 @@ use glossdb_serverd::{DEFAULT_ROW_CAP, InterfaceConfig};
 
 const USAGE_TEXT: &str = "usage: glossdb [--workspace <dir>] [--addr <ip:port>] \
 [--row-cap <n>] [--memory-limit <megabytes>] [--spill-limit <megabytes>] \
-| glossdb --version | glossdb --help\n\
+[--kit-folders <dir>[,<dir>...]] | glossdb --version | glossdb --help\n\
 --workspace is the laptop's shape: the directory holding the lake's catalog \
 and its files. GLOSSDB_CATALOG_SQL names the catalog on a Postgres server \
 (postgres://…), GLOSSDB_WAREHOUSE the lake's files in an object store \
@@ -25,7 +25,10 @@ The engine reaches the store with GLOSSDB_WAREHOUSE_KEY_ID and \
 GLOSSDB_WAREHOUSE_SECRET (GLOSSDB_WAREHOUSE_REGION for S3), or, a gs:// \
 bucket named without them, as the account the platform runs it as.\n\
 every other flag has a variable named after it, the flag winning: \
-GLOSSDB_ADDR, GLOSSDB_ROW_CAP, GLOSSDB_MEMORY_LIMIT, GLOSSDB_SPILL_LIMIT, GLOSSDB_ROOT.\n\
+GLOSSDB_ADDR, GLOSSDB_ROW_CAP, GLOSSDB_MEMORY_LIMIT, GLOSSDB_SPILL_LIMIT, \
+GLOSSDB_KIT_FOLDERS, GLOSSDB_ROOT.\n\
+--kit-folders names add-on kits, each a folder with kit.sql and kit.json, \
+loaded after the server's own kits in the order given.\n\
 the model service a kit's function can call (no shipped kit calls one) is \
 named once: GLOSSDB_SERVICE_URL, with its bearer in GLOSSDB_SERVICE_TOKEN or \
 minted by the platform for GLOSSDB_SERVICE_AUDIENCE; unnamed, such a call \
@@ -52,6 +55,7 @@ pub struct Flags {
     row_cap: Option<usize>,
     memory_limit_mb: Option<u64>,
     spill_limit_mb: Option<u64>,
+    kit_folders: Option<String>,
 }
 
 pub fn parse(mut argv: impl Iterator<Item = String>) -> Result<Flags, String> {
@@ -65,6 +69,7 @@ pub fn parse(mut argv: impl Iterator<Item = String>) -> Result<Flags, String> {
             "--row-cap" => flags.row_cap = Some(number(&flag, &value()?)?),
             "--memory-limit" => flags.memory_limit_mb = Some(number(&flag, &value()?)?),
             "--spill-limit" => flags.spill_limit_mb = Some(number(&flag, &value()?)?),
+            "--kit-folders" => flags.kit_folders = Some(value()?),
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -107,6 +112,10 @@ pub struct Config {
     /// at the interfaces; everyone else has the workspace. Comma-separated;
     /// nobody by default.
     pub root: Vec<String>,
+    /// `--kit-folders`: the add-on kits, each a folder holding `kit.sql`
+    /// and `kit.json`, loaded after the server's own kits in this order.
+    /// Comma-separated; none by default.
+    pub kit_folders: Vec<PathBuf>,
 }
 
 /// The authorization arrangement: one issuer and one registered
@@ -195,6 +204,18 @@ impl Config {
                         .map(str::trim)
                         .filter(|id| !id.is_empty())
                         .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            kit_folders: flags
+                .kit_folders
+                .or_else(|| var("GLOSSDB_KIT_FOLDERS"))
+                .map(|folders| {
+                    folders
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|folder| !folder.is_empty())
+                        .map(PathBuf::from)
                         .collect()
                 })
                 .unwrap_or_default(),

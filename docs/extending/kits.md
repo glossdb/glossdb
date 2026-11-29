@@ -13,12 +13,12 @@ reads. It does not add grammar.
 | `kpi` | the extension | `meaning`, `entity`, `role`, `additivity`, `unit`, `dimension`, `conventions`; `column_profile()`, `outlier_profile()`; the `value_entropy` detector |
 | `quality` | the extension | detection of relationships, hierarchies, derivations and duplicate definitions; `relationship_coherence()`, `additivity_evidence()`, `temporal()`; the `rate_tolerance` detector |
 | `views` | glossdb | `view_summary()`, `view_kinds()`, `metric_series()`, `series_axes()`, `view_tests()`, `fact_values()`, `semantic_model()`, `lineage_events()`, `find()`, `tag_statement()`; `time_grains`, `validity`; the built-in tests on each served view, on each metric and on each rule view |
-| `harmonise` | glossdb | preview: several systems of record mapped onto one target table view; `source_systems()`, the systems a table or a table view is loaded from and whether their conventions are written down; the server serves the rest without it |
 | `goals` | glossdb | `results_due()`, `results_moved_since()`, `load_changes()` and `next` |
 
-The server loads them at each start, in this order. A kit the lake
-already recorded with the same text runs nothing. The extension also
-ships `spatial`, a small example the server does not load.
+The server loads them at each start, in this order, then the add-on
+kits it is told to load. A kit the lake already recorded with the same
+text runs nothing. The extension also ships `spatial`, a small example
+the server does not load.
 
 ```sql
 SELECT name, statements, loaded_at FROM main.kits;
@@ -92,6 +92,11 @@ DECLARE TEST unit_stated_test ON unit_check BY (AGENT, HUMAN) DETECTOR rate_tole
   its body reads (`results(...)`) at the place it names.
   `"x-subject": "table"` marks one it expects on each loaded table,
   run over `<dataset>.<table>` after a load (`grain_check`).
+  With `"x-set-by"`, it is expected where an agent or a person
+  annotated that property on the table or one of its columns, and on a
+  plain view the same way.
+  `"x-subject": "relationship"` marks one it expects on each declared
+  relationship, run over the relationship.
   `"x-subject": "dataset"` marks a check on the dataset as a whole that
   an actor runs: the server expects it nowhere and `next` asks for no
   annotation of it, and a person accepts a result with a `tolerance`
@@ -123,10 +128,40 @@ to the server's files sends the same statements through the tool.
 Loading again does nothing for unchanged declarations. A changed
 property that already has annotations is refused.
 
+## Add-on kits
+
+An add-on kit is a folder: `kit.sql`, its manifest `kit.json`, its
+suite `kit.test` and its skill page `SKILL.md`. The add-on kits of
+glossdb are in the `glosskits` repository, one folder each. The server
+loads the folders it is told to, after its own kits, in that order:
+
+```sh
+glossdb --workspace ./ws --kit-folders ../glosskits/harmonise
+```
+
+The manifest names the kit, its version and the kits it requires:
+
+```json
+{"name": "harmonise", "version": "0.1.0", "requires": ["kpi", "quality", "views"]}
+```
+
+- `name` is the folder's name: the lake records a kit by its folder.
+- `requires` names kits loaded before it: the server's own (`core`,
+  `kpi`, `quality`, `views`, `goals`) or an add-on named earlier. One
+  that is not stops the start.
+- The server serves `SKILL.md` as `skill://<name>/SKILL.md`, beside its
+  own skills.
+
+| Add-on | Adds |
+|---|---|
+| `harmonise` | several systems of record made comparable: `maps_to`, the common column a source column delivers and the factor to the common unit; `value_profile` at each load; `peer_test`, each table's mapped columns against their peers; `load_test`, against the load before; `coverage_test`, a code with no row in its crosswalk; `contract_test`, a target view's data contract |
+
 ## Test a kit
 
 The server's kits each have a suite beside them, `kits/<kit>/kit.test`,
-in DuckDB's sqllogictest form. `cargo test -p glossdb-duck` runs them.
+in DuckDB's sqllogictest form. `cargo test -p glossdb-duck` runs them,
+and the suite of each add-on kit in `../glosskits` where that checkout
+is beside this one. In an add-on's suite `{KIT}` is its folder.
 
 ## Teach the kit
 

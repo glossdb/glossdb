@@ -89,7 +89,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error + Send + 
 /// Everything between the runtime's start and the server's stop.
 async fn interfaces(config: Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let plane = opened(&config).await?;
-    let plane = with_listings(plane).await?;
+    let plane = with_listings(plane, &config.kit_folders).await?;
     let access = access_of(config.auth, &config.audience).await?;
     let app = router(plane, config.interfaces, access);
     serve_until_stopped(app, &config.addr).await
@@ -110,6 +110,7 @@ async fn opened(config: &Config) -> Result<Plane, Box<dyn std::error::Error + Se
     duck.service = config.service.clone();
     duck.memory_limit_mb = config.memory_limit_mb;
     duck.spill_limit_mb = config.spill_limit_mb;
+    duck.add_kit_folders(&config.kit_folders)?;
     let (credential, held) = warehouse_credential(&config.catalog, &duck.warehouse).await?;
     duck.warehouse_credential = credential;
     tracing::info!(catalog = %duck.catalog, warehouse = %duck.warehouse, "opening the lake");
@@ -170,13 +171,15 @@ async fn warehouse_credential(
     }
 }
 
-/// The pages the interfaces serve, with the function listings: these
-/// read the registries the kits declared into when the workspace
-/// opened.
+/// The pages the interfaces serve, with each add-on kit's skill page
+/// and the function listings: these read the registries the kits
+/// declared into when the workspace opened.
 async fn with_listings(
     plane: Plane,
+    kit_folders: &[std::path::PathBuf],
 ) -> Result<Arc<Plane>, Box<dyn std::error::Error + Send + Sync>> {
-    let listings = glossdb_serverd::functions::pages(&plane).await?;
+    let mut listings = glossdb_serverd::skills::kit_pages(kit_folders)?;
+    listings.extend(glossdb_serverd::functions::pages(&plane).await?);
     Ok(Arc::new(plane.with_pages(
         glossdb_serverd::skills::served_pages_with(listings)?,
     )))

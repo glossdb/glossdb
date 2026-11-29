@@ -262,22 +262,11 @@ pub async fn app_on(dataset: &str) -> Served {
 }
 
 /// The gated interfaces over a new workspace that holds `dataset`, the
-/// engine opened with every kit but `kits/<kit>/kit.sql` for each kit
-/// named.
-pub async fn app_on_without(dataset: &str, kits: &[&str]) -> Served {
+/// engine opened with the add-on kits in `folders` after its own.
+pub async fn app_on_with_kits(dataset: &str, folders: &[std::path::PathBuf]) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let mut config = glossdb_serverd::engine::Config::laptop(dir.path());
-    let before = config.kits.len();
-    config.kits.retain(|path| {
-        !kits
-            .iter()
-            .any(|kit| path.ends_with(std::path::Path::new(kit).join("kit.sql")))
-    });
-    assert_eq!(
-        config.kits.len(),
-        before - kits.len(),
-        "a kit of {kits:?} is not among the kits"
-    );
+    config.add_kit_folders(folders).unwrap();
     app_on_config(dataset, config, dir).await
 }
 

@@ -54,11 +54,12 @@ types and meanings, and the code tables.
    that line nobody learns that a choice was made.
 4. **Describe the table**: `entity` and `meaning` on the view,
    `meaning` and `role` on each column; `next` lists them.
-5. **State the contract on the view**: the key as the `grain` of its
-   `entity`, a `contract` on each column (type, required, allowed
-   values). The server tests the rows against it after each write
-   (`contract_test`). The forms, the tests and how to close them:
-   `harmonise.md`, step 5, which holds for one source as for several.
+5. **State the contract on the view** where the server loads the
+   harmonise kit: the key as the `grain` of its `entity`, a `contract`
+   on each column (type, required, allowed values). The server tests
+   the rows against it after each write (`contract_test`). The forms,
+   the tests and how to close them: `skill://harmonise/SKILL.md`,
+   which holds for one source as for several.
 
 ```glossql
 GLOSS staff ON hr AS $${

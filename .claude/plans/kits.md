@@ -46,7 +46,8 @@ rebuilt for every DuckDB release; a kit on the stable C API cannot
 register a macro outside the user's database; the repository syntax is
 marked as still changing.
 
-**Proposed adjustment, for the project lead to confirm:** two stages.
+**Two stages, confirmed by the project lead; the two forms do not
+exist side by side for one kit.**
 First a kit is its folder in `glosskits`, and the server loads the
 folders named in its configuration at open, as it loads its own kit
 files today. The same folder becomes an extension (step 12) when a kit
@@ -58,8 +59,7 @@ a repository, not a rewrite.
 
 | # | Element | Risk | What it touches | When, issue |
 |---|---|---|---|---|
-| 1 | `core-layer` merged: the lean lineage, a result on a loaded table kept current, a rule that reads stored results retested, no expression text in the walker | | both repositories | The project lead |
-| 2 | Harmonise as the first folder in `glosskits`, loaded by path. Stated: which columns of different systems are the same thing, with the factor to the common unit. Answers: the column against its peers, and against the previous load. A crosswalk is a declared relationship to its table; control totals are a rule view of two queries. It ships the column profile with magnitude and code set. The contract check and the source systems move with it | Medium | `glosskits`, the server's kit loading, `kits/harmonise` | Next |
+| 2 | Harmonise as the first folder in `glosskits`, loaded by path. Stated: which columns of different systems are the same thing, with the factor to the common unit. Answers: the column against its peers, and against the previous load. A crosswalk is a declared relationship to its table; control totals are a rule view of two queries. It ships the column profile with magnitude and code set. The contract check and the source systems move with it | Medium | `glosskits`, the server's kit loading, `kits/harmonise` | Built on `harmonise-kit`. Open: see below |
 | 3 | The contract gets what step 2 needs: a result as of the load before, a table as of the load before, and a profile stored at each load on a column that carries a statement | Medium | the extension, `SPEC.md` §6 | With 2 |
 | 4 | A check is red only against a statement: the join, orphan and completeness tests show the measured fact and judge against a stated expectation | Medium | the views kit | After 2 |
 | 5 | Retire what has no caller: `glossql_service`, `json_schema_check`, the load fingerprint if `load_modes()` can do without it, the lineage kit's macros nothing reads | Low | the extension | |
@@ -72,7 +72,9 @@ a repository, not a rewrite.
 | 12 | The kits as extensions from a signed repository, the vocabulary first; its key compiled into the server, the image carrying the kits | High | both repositories, `glosskits`, CI | |
 | 13 | `plan` and `outlook` back from the tag `before-cut`, on stored results | Medium | `glosskits` | #246, #174 |
 
-Done before this list: the plain view as the default kind with the
+Done before this list: `core-layer` is merged (the lean lineage, a
+result on a loaded table kept current, a rule that reads stored
+results retested); the plain view as the default kind with the
 kind in the definition's body (`views.md`); the mapping, the conditions
 and the two checks that parsed a view's SQL are deleted.
 
@@ -101,6 +103,28 @@ a simulated collaboration, data intelligence apps.
   reference names, one stored profile per column and rule views found
   14 of 15 faults.
 
+- The harmonise kit alone on the six-system case at 0.05 GB a load,
+  statements from the hand-over notes only (a mapping and a unit per
+  column, two plain views for the table that holds store and web
+  lines, no rule view): 6 of 15 faults named on their column, one of
+  them weakly (a unit change on 12 money columns shows on one); none
+  of the 8 legitimate changes; 5 columns named on no fault. One check
+  result per table: the mapping in one call 90 s and the reload 36 s;
+  one call per system 154 s and 108 s together (467 s for the mapping
+  with one result per column).
+
+## Open on step 2
+
+| Element | Risk | What it touches |
+|---|---|---|
+| What needs another statement is not asked for: a grain, a relationship to the item master, a date rule, control totals as two queries (6 faults) | Medium | the kit's skill page, `next` |
+| The tolerances (1.5 times, ten points) are the kit's, not a statement of the actor. A slow change stays under them (2 faults) | Medium | the kit |
+| A code in a system's own language with no crosswalk is red, and so are the validity dates of new rows read as codes | Medium | `value_profile`'s code set, the crosswalk |
+| A call per system still judges every earlier table again: about 5 s more with each system | Medium | `results_due()`, the peers place |
+| A check computed again writes a results row where its value did not change | Low | the extension's store |
+| CI checks out `glosskits` beside the server; without it the kit's suite is skipped silently | Low | `.github/` |
+
 ## Next issue
 
-Step 2, with step 3 as far as it needs it.
+Step 4, with the first row of the table above: the kit asks for the
+statement a check needs.

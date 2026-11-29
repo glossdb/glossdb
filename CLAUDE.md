@@ -50,9 +50,11 @@ workspace version.
   Packages are `glossdb-*`. Details: the crate headers.
 - `kits/` — the server's kits, SQL loaded at open around the
   extension's kits, each with a `kit.test` suite beside it. Core:
-  `core`, `views`, `goals`. Add-on: `harmonise`. The `plan` and
-  `outlook` kits are offloaded at the tag `before-cut` and come back
-  on the stored structure.
+  `core`, `views`, `goals`. An add-on kit is a folder in the
+  repository `glosskits` (`../glosskits`) with `kit.sql`, its manifest
+  `kit.json` and its suite, loaded by path (`--kit-folders`):
+  `harmonise` is the first. The `plan` and `outlook` kits are
+  offloaded at the tag `before-cut` and come back there.
   `kits/README.md` says what each adds: vocabulary and reads, never
   grammar.
 - **Results and next steps**: `results_due()` in

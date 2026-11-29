@@ -56,21 +56,56 @@ impl Skill {
     /// The frontmatter's `description:` line — the same line an Agent
     /// Plugins host lists a skill by.
     pub fn description(&self) -> &'static str {
-        let mut in_frontmatter = false;
-        for line in self.body.lines() {
-            if line.trim() == "---" {
-                if in_frontmatter {
-                    break;
-                }
-                in_frontmatter = true;
-                continue;
-            }
-            if in_frontmatter && let Some(rest) = line.strip_prefix("description:") {
-                return rest.trim();
-            }
-        }
-        ""
+        frontmatter_description(self.body)
     }
+}
+
+/// A skill page's frontmatter `description:` line.
+fn frontmatter_description(body: &str) -> &str {
+    let mut in_frontmatter = false;
+    for line in body.lines() {
+        if line.trim() == "---" {
+            if in_frontmatter {
+                break;
+            }
+            in_frontmatter = true;
+            continue;
+        }
+        if in_frontmatter && let Some(rest) = line.strip_prefix("description:") {
+            return rest.trim();
+        }
+    }
+    ""
+}
+
+/// The skill page of each add-on kit, `SKILL.md` in its folder where it
+/// has one, served as `skill://<kit>/SKILL.md`: read at boot, as the
+/// kit's SQL is, so what an agent reads is the kit that is loaded.
+pub fn kit_pages(
+    folders: &[std::path::PathBuf],
+) -> std::io::Result<Vec<crate::engine::ServedPage>> {
+    let mut out = Vec::new();
+    for folder in folders {
+        let page = folder.join("SKILL.md");
+        if !page.is_file() {
+            continue;
+        }
+        let body = std::fs::read_to_string(&page)?;
+        let name = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        out.push(crate::engine::ServedPage {
+            uri: format!("skill://{name}/SKILL.md"),
+            title: first_heading(&body).unwrap_or(&name).to_string(),
+            description: frontmatter_description(&body).to_string(),
+            name,
+            mime: "text/markdown",
+            body,
+        });
+    }
+    Ok(out)
 }
 
 /// A normative artifact the skills cite: the language's, read at
