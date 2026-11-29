@@ -43,7 +43,8 @@ and says what to change.
 
 A property is a key a comment may carry, with the shape of its value.
 One is declared at the start: `check`. Every other one is declared by
-whoever needs it. `reason` is not a property.
+whoever needs it. `reason` and `decision` are keys of every comment and
+not properties.
 
 Look first, so that one thing has one name:
 
@@ -84,6 +85,17 @@ INSERT INTO gloss.approval (subject, note) VALUES ('<schema>.<table>', '<note>')
 An approval is of the subject as it stood at the snapshot the person
 saw; the lake records which.
 
+A fact that follows from a decision names it. The key `decision` of a
+comment holds the decision's id; the ledger keeps it with each fact:
+
+```sql
+COMMENT ON COLUMN <schema>.<table>.<column> IS
+  '{"<property>": <value>, "reason": "<why>", "decision": "<id from gloss.decision>"}';
+```
+
+Such a fact counts as the person's. An agent changes it again only with
+a newer decision.
+
 ## A relationship between tables
 
 ```sql
@@ -102,7 +114,7 @@ out of the insert, as above.
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, who, when |
+| `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, the decision it rests on, who, when |
 | `gloss.fact('<subject>', '<property>')` | the newest value of one fact |
 | `SELECT * FROM gloss.check_result` | each check's rule and count per snapshot, with a few of its rows |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |

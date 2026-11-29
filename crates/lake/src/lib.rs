@@ -344,7 +344,8 @@ const LEDGER_SQL: &[&str] = &[
     // the ledger: every fact as it was stated or withdrawn (value NULL),
     // with the reason its comment gave
     "CREATE TABLE gloss.statement (id VARCHAR, subject VARCHAR, key VARCHAR, value VARCHAR, \
-     reason VARCHAR, actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
+     reason VARCHAR, decision_id VARCHAR, actor_kind VARCHAR, actor VARCHAR, \
+     stated_at TIMESTAMPTZ)",
     "CREATE TABLE gloss.relationship (id VARCHAR, from_table VARCHAR, from_columns VARCHAR[], \
      to_table VARCHAR, to_columns VARCHAR[], note VARCHAR, \
      actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
@@ -369,6 +370,16 @@ and its count stored with the snapshot.', 'server', 'glossdb', now())",
 /// The key of a comment that says why its facts are so. It is no
 /// property: it goes with each fact into the ledger.
 const REASON: &str = "reason";
+
+/// The key of a comment that names the decision of a person its facts
+/// rest on. It is no property either: the ledger keeps it with each fact,
+/// and a fact that rests on a decision counts as a person's.
+const DECISION: &str = "decision";
+
+/// Whether a comment's key is one of its own and no property.
+fn reserved(key: &str) -> bool {
+    key == REASON || key == DECISION
+}
 
 /// The tables a caller writes and the server stamps: whether the table
 /// has an `id`, and whether it records the snapshot the caller saw.
@@ -497,6 +508,7 @@ struct Change {
     key: String,
     value: Option<serde_json::Value>,
     reason: Option<String>,
+    decision: Option<String>,
 }
 
 /// A comment's reason: the text under `reason`, where it says something.
@@ -584,8 +596,9 @@ fn changes(
             .and_then(|c| facts(c))
             .unwrap_or_default();
         let reason = reason_of(&new);
+        let decision = decision_of(conn, subject, &new)?;
         let from = out.len();
-        for (key, value) in new.iter().filter(|(k, _)| k.as_str() != REASON) {
+        for (key, value) in new.iter().filter(|(k, _)| !reserved(k)) {
             if old.get(key) == Some(value) {
                 continue;
             }
@@ -595,17 +608,16 @@ fn changes(
                 key: key.clone(),
                 value: Some(value.clone()),
                 reason: reason.clone(),
+                decision: decision.clone(),
             });
         }
-        for key in old
-            .keys()
-            .filter(|k| k.as_str() != REASON && !new.contains_key(*k))
-        {
+        for key in old.keys().filter(|k| !reserved(k) && !new.contains_key(*k)) {
             out.push(Change {
                 subject: subject.clone(),
                 key: key.clone(),
                 value: None,
                 reason: reason.clone(),
+                decision: decision.clone(),
             });
         }
         if out.len() > from && reason.is_none() {
@@ -628,13 +640,14 @@ fn changes(
         for key in facts(comment)
             .unwrap_or_default()
             .keys()
-            .filter(|k| k.as_str() != REASON)
+            .filter(|k| !reserved(k))
         {
             out.push(Change {
                 subject: subject.clone(),
                 key: key.clone(),
                 value: None,
                 reason: None,
+                decision: None,
             });
         }
     }
@@ -646,12 +659,48 @@ fn changes(
     Ok(out)
 }
 
-/// Refuses a change to a fact whose newest statement is a person's.
+/// The decision a comment names under `decision`, where it names one:
+/// it is a row of `gloss.decision`.
+fn decision_of(
+    conn: &Connection,
+    subject: &str,
+    facts: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<String>, LakeError> {
+    let Some(named) = facts.get(DECISION) else {
+        return Ok(None);
+    };
+    let id = named.as_str().unwrap_or_default();
+    let known = text_rows(
+        conn,
+        &format!("SELECT 1 FROM {LAKE}.{LEDGER}.decision WHERE id = $id"),
+        &[("id", id)],
+    )?;
+    if known.is_empty() {
+        return Err(refused(
+            "unknown_decision",
+            format!(
+                "the comment on {subject} names the decision {named}, and gloss.decision holds no \
+                 row with that id. `decision` is the id of the person's decision these facts rest \
+                 on (SELECT id, question_id, answer FROM gloss.decision); leave the key out where \
+                 there is none."
+            ),
+        ));
+    }
+    Ok(Some(id.to_string()))
+}
+
+/// Refuses a change to a fact that is a person's: stated by one, or
+/// resting on a person's decision. A change that itself names a
+/// decision carries a person's word and passes.
 fn stated_by_a_person(conn: &Connection, change: &Change) -> Result<(), LakeError> {
+    if change.decision.is_some() {
+        return Ok(());
+    }
     let last = text_rows(
         conn,
         &format!(
-            "SELECT actor_kind, actor FROM {LAKE}.{LEDGER}.statement \
+            "SELECT CASE WHEN decision_id IS NOT NULL THEN 'person' ELSE actor_kind END, \
+                    coalesce('decision ' || decision_id, actor) FROM {LAKE}.{LEDGER}.statement \
              WHERE subject = $subject AND key = $key AND value IS NOT NULL \
              ORDER BY stated_at DESC LIMIT 1"
         ),
@@ -661,8 +710,9 @@ fn stated_by_a_person(conn: &Connection, change: &Change) -> Result<(), LakeErro
         Some([Some(kind), who]) if kind == ActorKind::Person.as_str() => Err(refused(
             "stated_by_a_person",
             format!(
-                "`{}` on {} was stated by a person ({}). An agent does not replace it: put the \
-                 question to them (INSERT INTO gloss.question) and leave the comment as it is.",
+                "`{}` on {} is a person's ({}). An agent does not replace it: put the question \
+                 to them (INSERT INTO gloss.question) and leave the comment as it is. Where a \
+                 person has decided since, name that decision in the comment under `decision`.",
                 change.key,
                 change.subject,
                 who.as_deref().unwrap_or("unnamed")
@@ -684,8 +734,12 @@ fn record(
         let value = change.value.as_ref().map(serde_json::Value::to_string);
         let sql = format!(
             "INSERT INTO {LAKE}.{LEDGER}.statement VALUES (uuid()::VARCHAR, $subject, $key, {}, \
-             $reason, $kind, $actor, now())",
-            if value.is_some() { "$value" } else { "NULL" }
+             $reason, {}, $kind, $actor, now())",
+            if value.is_some() { "$value" } else { "NULL" },
+            change
+                .decision
+                .as_deref()
+                .map_or("NULL".to_string(), quote_text)
         );
         let mut params: Vec<(&str, &str)> = vec![
             ("subject", &change.subject),
@@ -746,15 +800,18 @@ fn declared_once(conn: &Connection) -> Result<(), LakeError> {
     }
     let reserved = text_rows(
         conn,
-        &format!("SELECT 1 FROM {LAKE}.{LEDGER}.property WHERE name = '{REASON}'"),
+        &format!(
+            "SELECT name FROM {LAKE}.{LEDGER}.property WHERE name IN ('{REASON}', '{DECISION}')"
+        ),
         &[],
     )?;
-    if !reserved.is_empty() {
+    if let Some(name) = reserved.first().and_then(|r| r.first().cloned().flatten()) {
         return Err(refused(
             "reserved_property",
             format!(
-                "`{REASON}` is the key of a comment that says why its facts are so. It is not \
-                 declared as a property."
+                "`{name}` is a key of every comment (`{REASON}`: why its facts are so; \
+                 `{DECISION}`: the person's decision they rest on). It is not declared as a \
+                 property."
             ),
         ));
     }

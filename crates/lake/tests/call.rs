@@ -363,3 +363,78 @@ async fn a_time_with_its_zone_reads_as_text() {
             .is_some_and(|t| t.starts_with("20"))
     );
 }
+
+#[tokio::test]
+async fn a_fact_that_rests_on_a_persons_decision_names_it_and_counts_as_a_persons() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 48}}, "reason": "w1"}}';
+                   INSERT INTO gloss.question (subjects, question) VALUES (['s.t.n'], 'q1');"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    plane
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, '40' FROM gloss.question",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&plane, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+
+    // a decision that does not exist is refused
+    let unknown = plane
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}, "reason": "w2", "decision": "none"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Some("unknown_decision"));
+
+    // the agent applies the decision: the ledger keeps which one
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 40}}, "reason": "w2", "decision": "{decision}"}}'"#
+            ),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let who = read(
+        &plane,
+        "SELECT s.actor_kind, d.actor_kind, d.actor FROM gloss.statement s          JOIN gloss.decision d ON d.id = s.decision_id WHERE s.key = 'p'",
+    )
+    .await;
+    assert_eq!(who, vec![text(&["agent", "person", "p1"])]);
+
+    // from then on the fact is a person's: an agent changes it only with a decision
+    let refused = plane
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}, "reason": "w3"}'"#,
+            Some("r5"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("stated_by_a_person"));
+}
