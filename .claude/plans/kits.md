@@ -137,19 +137,15 @@ a simulated collaboration, data intelligence apps.
 | A check computed again writes a results row where its value did not change | Low | the extension's store |
 | CI checks out `glosskits` beside the server; without it the kit's suite is skipped silently | Low | `.github/` |
 
-## Agreed for the six faults not named, in this order
+## Agreed for the six faults not named
 
-1. A table with `validity` and a grain: its closed versions do not
-   change between loads, a test.
-2. The profile per period, on the date column a table states (`role`
-   timestamp): rows and code shares, the last period.
-3. `maps_to` gets two optional keys: `format` (a date or number held
-   as text) and `crosswalk` (`key`, `value`: the table a code or a date
-   key translates through). A relationship is handed only between
-   columns that convert the same way. Spike the crosswalk read first.
-4. The kit hands a common view per group of peer tables (a `system`
-   column, the common names, the conversions applied). An identity
-   between columns is one rule view on it, with a tolerance.
+The four rows above that carry a fault, in this order: the closed
+versions test; the profile per period; `maps_to` with `format` (a
+date or number held as text) and `crosswalk` (`key`, `value`), a
+relationship handed only between columns that convert the same way,
+the crosswalk read spiked first; a common view per group of peer
+tables handed by the kit (`system`, common names, conversions
+applied), an identity being one rule view on it with a tolerance.
 
 ## Next issue
 
