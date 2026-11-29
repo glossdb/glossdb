@@ -17,7 +17,7 @@ project lead.
 
 | Element | Risk | What it touches | Issue |
 |---|---|---|---|
-| A view's lineage is stored as one JSON value and unnested on each read. To be rows | Medium | the extension's lineage kit, `next`, the harmonise kit | #249 |
+| A view's lineage is stored as one JSON value and unnested on each read. To be rows. Less pressing since the lean lineage: all lineage of 143 tables is under 1 MB (measured) | Low | the extension's lineage kit, `next` | #249 |
 | The result's summary and the statement splitting in the server repeat what the kits and the engine answer | Medium | `crates/serverd`, `crates/duck` | #250 |
 | Three parse-tree walks beside the bound-plan walk. Spike first | Medium | the extension | #251 |
 | The glossary state read slows as snapshots grow (25 ms to 43 ms at ten times the history) | Low | the extension's store | #252 |
