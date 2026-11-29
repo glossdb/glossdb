@@ -23,6 +23,8 @@ approve it, and nobody finds it next time.
    from; it is kept with each fact:
    `COMMENT ON COLUMN <schema>.<table>.<column> IS '{"<property>": <value>, "reason": "<why>"}'`.
    A comment replaces the one before it, so it carries all its keys.
+   A table or a view that a call replaces keeps its comments, and so
+   does each column it still has, unless the call writes new ones.
 4. **Whatever affects a figure is a stated fact, and the query reads
    it.** State it on the table or column it belongs to, and read it in
    the view with `gloss.fact('<schema>.<table>.<column>', '<property>')`,

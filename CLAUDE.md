@@ -76,7 +76,9 @@ rows, and a person's word.
   `require_commit_message` the lake refuses a commit without a message.
 - An open transaction shows its uncommitted comments in the catalog; a
   rollback removes comment, view and rows together.
-- `CREATE OR REPLACE VIEW` makes a new view, and its comment is gone.
+- `CREATE OR REPLACE VIEW` and `CREATE OR REPLACE TABLE` make a new
+  object, and its comments are gone. The engine puts them back within
+  the call (`carry_over`), so a stated fact lasts until it is withdrawn.
 - `json_transform_strict` checks a JSON value against a structure; every
   field of the structure is required.
 - Not there: user-defined types, primary and foreign keys, `CHECK`

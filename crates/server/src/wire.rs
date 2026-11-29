@@ -73,6 +73,7 @@ pub fn closing(called: &Called) -> Value {
             "status": "committed",
             "snapshot": snapshot,
             "facts_stated": called.stated,
+            "comments_carried_over": called.carried_over,
             "checks_run": called.checks.len(),
             "checks_not_green": open_checks(&called.checks),
         }),

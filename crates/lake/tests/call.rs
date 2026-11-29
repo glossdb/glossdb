@@ -467,3 +467,70 @@ async fn a_fact_that_rests_on_a_persons_decision_names_it_and_counts_as_a_person
         .unwrap_err();
     assert_eq!(refused.code(), Some("stated_by_a_person"));
 }
+
+#[tokio::test]
+async fn a_replaced_view_or_table_keeps_its_comments_unless_the_call_writes_or_removes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   CREATE VIEW s.v AS SELECT a, n FROM s.t;
+                   COMMENT ON VIEW s.v IS '{{"p": {{"x": 1}}, "reason": "w1"}}';
+                   COMMENT ON COLUMN s.v.n IS '{{"p": {{"x": 2}}, "reason": "w2"}}';
+                   COMMENT ON COLUMN s.v.a IS '{{"p": {{"x": 3}}, "reason": "w3"}}';
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 4}}, "reason": "w4"}}';"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the view replaced without its column `a`, the table replaced whole: the
+    // comments of what is still there carry over and state nothing new
+    let replaced = plane
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE VIEW s.v AS SELECT n, n * 2 AS m FROM s.t; \
+             CREATE OR REPLACE TABLE s.t AS SELECT * FROM (VALUES (1, 5.0)) v(a, n);",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.carried_over, 3);
+    // only the fact on the column that is gone was withdrawn
+    assert_eq!(replaced.stated, 1);
+    let live = read(
+        &plane,
+        "SELECT subject FROM (SELECT subject, value, row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) AS i \
+         FROM gloss.statement) WHERE i = 1 AND value IS NOT NULL ORDER BY subject",
+    )
+    .await;
+    assert_eq!(
+        live,
+        vec![text(&["s.t.n"]), text(&["s.v"]), text(&["s.v.n"])]
+    );
+    // a comment the call writes itself wins; one it removes stays removed
+    let rewritten = plane
+        .call(
+            agent(),
+            None,
+            r#"CREATE OR REPLACE VIEW s.v AS SELECT n FROM s.t;
+               COMMENT ON VIEW s.v IS '{"p": {"x": 9}, "reason": "w5"}';
+               COMMENT ON COLUMN s.t.n IS NULL;"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rewritten.carried_over, 1);
+    let value = read(
+        &plane,
+        "SELECT gloss.fact('s.v', 'p')->>'x', gloss.fact('s.t.n', 'p') IS NULL",
+    )
+    .await;
+    assert_eq!(value[0], text(&["9", "true"]));
+}

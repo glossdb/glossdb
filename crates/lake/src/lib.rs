@@ -167,6 +167,9 @@ pub struct Called {
     pub snapshot: Option<i64>,
     /// Facts the call stated or withdrew, as rows of the ledger.
     pub stated: usize,
+    /// Comments the call would have lost by replacing a table or a view,
+    /// and that were put back.
+    pub carried_over: usize,
     /// Every check, as run after the commit; empty for a read.
     pub checks: Vec<Check>,
 }
@@ -475,6 +478,88 @@ fn comments(conn: &Connection) -> Result<BTreeMap<String, String>, LakeError> {
             _ => None,
         })
         .collect())
+}
+
+/// Every table and view of the lake outside the ledger's schema, by
+/// `schema.name`: its kind and the engine's id for it. A table or a view
+/// that a call replaces is a new object with a new id.
+fn objects(conn: &Connection) -> Result<BTreeMap<String, (&'static str, String)>, LakeError> {
+    let sql = format!(
+        "SELECT 'TABLE', schema_name || '.' || table_name, table_oid::VARCHAR FROM duckdb_tables() \
+           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' \
+         UNION ALL SELECT 'VIEW', schema_name || '.' || view_name, view_oid::VARCHAR FROM duckdb_views() \
+           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND NOT internal"
+    );
+    Ok(text_rows(conn, &sql, &[])?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(kind), Some(name), Some(id)] => Some((
+                name.clone(),
+                (if kind == "VIEW" { "VIEW" } else { "TABLE" }, id.clone()),
+            )),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The comments a call lost by replacing a table or a view, put back: a
+/// replaced object is a new one, and the engine gives it no comment. A
+/// comment on the object, or on a column the new object still has,
+/// carries over unless the call wrote one itself. A comment the call
+/// removed from an object it did not replace stays removed.
+fn carry_over(
+    conn: &Connection,
+    before: &BTreeMap<String, String>,
+    made: &BTreeMap<String, (&'static str, String)>,
+) -> Result<usize, LakeError> {
+    let now = objects(conn)?;
+    let after = comments(conn)?;
+    let mut carried = 0;
+    for (subject, comment) in before {
+        if after.contains_key(subject) {
+            continue;
+        }
+        let parts: Vec<&str> = subject.split('.').collect();
+        let (object, column) = match parts.as_slice() {
+            [schema, name] => (format!("{schema}.{name}"), None),
+            [schema, name, column] => (format!("{schema}.{name}"), Some(*column)),
+            _ => continue,
+        };
+        let (Some((_, was)), Some((kind, is))) = (made.get(&object), now.get(&object)) else {
+            continue;
+        };
+        if was == is {
+            continue;
+        }
+        let quoted = object
+            .split('.')
+            .map(quote_name)
+            .collect::<Vec<_>>()
+            .join(".");
+        let target = match column {
+            None => format!("{kind} {LAKE}.{quoted}"),
+            Some(column) => {
+                let has = text_rows(
+                    conn,
+                    &format!(
+                        "SELECT 1 FROM duckdb_columns() WHERE database_name = '{LAKE}' \
+                         AND schema_name || '.' || table_name = $object AND column_name = $column"
+                    ),
+                    &[("object", &object), ("column", column)],
+                )?;
+                if has.is_empty() {
+                    continue;
+                }
+                format!("COLUMN {LAKE}.{quoted}.{}", quote_name(column))
+            }
+        };
+        run(
+            conn,
+            &format!("COMMENT ON {target} IS {}", quote_text(comment)),
+        )?;
+        carried += 1;
+    }
+    Ok(carried)
 }
 
 /// A comment's facts: its keys and values where it is a JSON object.
@@ -1124,6 +1209,7 @@ fn call(
             outcomes: run_all()?,
             snapshot: None,
             stated: 0,
+            carried_over: 0,
             checks: Vec::new(),
         });
     }
@@ -1136,10 +1222,12 @@ fn call(
         ));
     };
     let before = comments(conn)?;
+    let made = objects(conn)?;
     let seen = newest_snapshot(conn);
     run(conn, "BEGIN")?;
-    let ran = (|| -> Result<(Vec<Outcome>, usize), LakeError> {
+    let ran = (|| -> Result<(Vec<Outcome>, usize, usize), LakeError> {
         let outcomes = run_all()?;
+        let carried = carry_over(conn, &before, &made)?;
         stamp(conn, actor, seen)?;
         declared_once(conn)?;
         let changed = changes(conn, actor, &before, &comments(conn)?)?;
@@ -1153,9 +1241,9 @@ fn call(
             ),
         )?;
         run(conn, "COMMIT")?;
-        Ok((outcomes, changed.len()))
+        Ok((outcomes, changed.len(), carried))
     })();
-    let (outcomes, stated) = match ran {
+    let (outcomes, stated, carried_over) = match ran {
         Ok(done) => done,
         Err(e) => {
             let _ = run(conn, "ROLLBACK");
@@ -1168,6 +1256,7 @@ fn call(
         outcomes,
         snapshot,
         stated,
+        carried_over,
         checks,
     })
 }
