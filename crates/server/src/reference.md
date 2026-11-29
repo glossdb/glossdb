@@ -32,7 +32,8 @@ approve it, and nobody finds it next time.
    comment says so:
    `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
    Every check runs after each write. A call's result lists the checks
-   that are not green.
+   that are not green. The results are stored by a snapshot of their
+   own, right after the one they checked, and name the one they checked.
 6. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 

@@ -597,9 +597,12 @@ fn changes(
             .unwrap_or_default();
         let reason = reason_of(&new);
         let decision = decision_of(conn, subject, &new)?;
+        // a comment that names a decision it did not name before restates
+        // its facts: a value a person confirmed is a statement too
+        let decided_anew = decision.is_some() && old.get(DECISION) != new.get(DECISION);
         let from = out.len();
         for (key, value) in new.iter().filter(|(k, _)| !reserved(k)) {
-            if old.get(key) == Some(value) {
+            if old.get(key) == Some(value) && !decided_anew {
                 continue;
             }
             checked(conn, &declared, subject, key, value)?;

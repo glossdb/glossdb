@@ -426,6 +426,35 @@ async fn a_fact_that_rests_on_a_persons_decision_names_it_and_counts_as_a_person
     .await;
     assert_eq!(who, vec![text(&["agent", "person", "p1"])]);
 
+    // a value the person confirmed is stated again with the decision
+    plane
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.a IS '{"p": {"x": 1}, "reason": "w5"}'"#,
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    let confirmed = plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.a IS '{{"p": {{"x": 1}}, "reason": "w6", "decision": "{decision}"}}'"#
+            ),
+            Some("r6"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(confirmed.stated, 1);
+    let rests = read(
+        &plane,
+        "SELECT decision_id IS NOT NULL FROM gloss.statement WHERE subject = 's.t.a' ORDER BY stated_at",
+    )
+    .await;
+    assert_eq!(rests, vec![text(&["false"]), text(&["true"])]);
+
     // from then on the fact is a person's: an agent changes it only with a decision
     let refused = plane
         .call(

@@ -11,7 +11,7 @@ use glossdb_server::{CallLog, router};
 const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] | glossdb --version | glossdb --help
 --workspace is the directory that holds the lake's catalog (catalog.ducklake), its files (warehouse/) and the record of every call (calls.jsonl); all are created if missing.
 --addr, --row-cap and --memory-limit also read GLOSSDB_ADDR, GLOSSDB_ROW_CAP and GLOSSDB_MEMORY_LIMIT, the flag winning.
-GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in, every caller recorded as insecure_dev_mode. This build has no other arrangement.
+GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, else as insecure_dev_mode; nothing is verified. This build has no other arrangement.
 GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.";
 
 struct Flags {

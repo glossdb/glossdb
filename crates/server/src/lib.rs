@@ -4,8 +4,9 @@
 //!
 //! The interface says what kind of caller speaks: the agent interfaces
 //! stamp an agent, the query endpoint a person. This build serves the
-//! interfaces open (`GLOSSDB_INSECURE_OPEN=true`), every caller named
-//! [`INSECURE_DEV_MODE`]. It has no sign-in.
+//! interfaces open (`GLOSSDB_INSECURE_OPEN=true`): a caller is named by
+//! the header [`ACTOR_HEADER`] where it sends one, else
+//! [`INSECURE_DEV_MODE`], and nothing is verified. It has no sign-in.
 
 #![warn(clippy::unwrap_used)]
 
@@ -182,6 +183,30 @@ async fn schemas(State(interfaces): State<Interfaces>) -> Response {
     }
 }
 
+/// The header in which a caller names itself while the interfaces are
+/// served open.
+pub const ACTOR_HEADER: &str = "x-glossdb-actor";
+
+/// Open access: the interface says the kind of caller, and the caller may
+/// name itself in [`ACTOR_HEADER`]; unnamed, it is [`INSECURE_DEV_MODE`].
+/// Nothing is verified either way.
+async fn stamp(
+    kind: ActorKind,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let id = request
+        .headers()
+        .get(ACTOR_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(INSECURE_DEV_MODE)
+        .to_string();
+    request.extensions_mut().insert(Caller(Actor { kind, id }));
+    next.run(request).await
+}
+
 /// The interfaces, served open: a fixed name in place of a verified one,
 /// the interface still saying which kind of caller speaks.
 pub fn router(plane: Arc<Plane>, log: Arc<CallLog>, allowed_hosts: Option<Vec<String>>) -> Router {
@@ -205,18 +230,16 @@ pub fn router(plane: Arc<Plane>, log: Arc<CallLog>, allowed_hosts: Option<Vec<St
         )
     };
     let interfaces = Interfaces { plane, log };
-    let stamp = |kind| {
-        Extension(Caller(Actor {
-            kind,
-            id: INSECURE_DEV_MODE.into(),
-        }))
-    };
     let person = Router::new()
         .route("/", get(schemas))
         .route("/query", post(query))
         .route("/{schema}/query", post(query))
         .with_state(interfaces)
-        .layer(stamp(ActorKind::Person));
+        .layer(axum::middleware::from_fn(
+            |request: axum::extract::Request, next: axum::middleware::Next| {
+                stamp(ActorKind::Person, request, next)
+            },
+        ));
     let agent = Router::new()
         .nest_service("/mcp", mcp.clone())
         .merge(
@@ -224,7 +247,11 @@ pub fn router(plane: Arc<Plane>, log: Arc<CallLog>, allowed_hosts: Option<Vec<St
                 .nest_service("/{schema}/mcp", mcp)
                 .route_layer(axum::middleware::from_fn(mcp::bind)),
         )
-        .layer(stamp(ActorKind::Agent));
+        .layer(axum::middleware::from_fn(
+            |request: axum::extract::Request, next: axum::middleware::Next| {
+                stamp(ActorKind::Agent, request, next)
+            },
+        ));
     Router::new()
         .merge(person)
         .merge(agent)

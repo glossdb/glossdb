@@ -65,7 +65,9 @@ curl -s -X POST 'http://127.0.0.1:8080/query' \
   --data-binary 'SELECT * FROM gloss.statement ORDER BY stated_at'
 ```
 
-What arrives here is recorded as a person's.
+What arrives here is recorded as a person's. On either interface a
+caller names itself in the header `x-glossdb-actor`; without sign-in
+that name is not verified.
 
 ## What the lake answers
 
