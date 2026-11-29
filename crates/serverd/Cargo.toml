@@ -35,7 +35,7 @@ tower-http = { workspace = true }
 opentelemetry-http = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true }
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 # The two fetches a resource server makes: the issuer's discovery
 # document and its key set (the workspace line names the client).
 reqwest.workspace = true
@@ -66,7 +66,7 @@ tempfile.workspace = true
 # Tests mint their own tokens with a key made at test time; the server
 # only ever verifies. Already in the tree through jsonwebtoken, whose
 # pin this follows so one copy is in the tree (.github/dependabot.yml).
-ed25519-dalek = { version = "2", features = ["pkcs8"] }
+ed25519-dalek = { version = "3", features = ["pkcs8", "alloc"] }
 # The standards suite validates the exports against the pinned schemas
 # (JSON Schema draft 2020-12), offline.
 boon = "0.6"
