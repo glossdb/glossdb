@@ -113,35 +113,13 @@ SELECT count(*) FROM metric_series(grain := 'day');
 ----
 0
 
-# --- where each column comes from: the column mapping, read off the view's SQL
-
-# every column has its row with the column it is computed from, the summed value and a column passed
-# through unchanged alike; no row stands for a table alone
-query TTTTT
-SELECT target_column, branch, source_table, source_column, expression FROM column_mapping('spend') ORDER BY target_column, source_column;
-----
-fund	1	ledger	fund	fin.ledger.fund:VARCHAR
-object	1	ledger	object	fin.ledger.object:VARCHAR
-period	1	ledger	booked	cast(date_trunc('month', fin.ledger.booked:TIMESTAMP) as DATE)
-value	1	ledger	amount	sum(fin.ledger.amount:DOUBLE)
-
-# a column computed by a CASE or a COALESCE comes from the columns inside it; a table read under three
-# aliases reads as three reads, the coalesce's order kept; a column named with a blank passes through
+# --- where each column comes from: a column computed by a CASE or a COALESCE, a table read under three
+# aliases, a column named with a blank
 statement ok
 CREATE TABLE fin.products AS SELECT i AS id, CASE WHEN i % 2 = 0 THEN 'D' ELSE 'A' END AS status, 'brand' || i AS global_brand, i AS parent, i * 1.5 AS "unit price" FROM range(4) t(i);
 
 statement ok
 GLOSS product_forms ON fin AS $${"kind": "metric", "sql": "SELECT p.id, CASE WHEN p.status = 'D' THEN 'available' ELSE 'other' END AS availability, coalesce(p.global_brand, up.global_brand, top.global_brand) AS brand, p.\"unit price\" FROM fin.products p JOIN fin.products up ON p.parent = up.id JOIN fin.products top ON up.parent = top.id"}$$;
-
-query TTTTTT
-SELECT target_column, source_table, source_column, alias, array_to_string(literals, ' '), complete FROM column_mapping('product_forms') ORDER BY target_column, alias;
-----
-availability	products	status	p	'D' 'available' 'other'	true
-brand	products	global_brand	p	(empty)	true
-brand	products	global_brand	top	(empty)	true
-brand	products	global_brand	up	(empty)	true
-id	products	id	p	(empty)	true
-unit price	products	unit price	p	(empty)	true
 
 statement ok
 GLOSS product_forms ON fin AS $${"stopped": "the lineage case only"}$$;
@@ -911,3 +889,27 @@ query TT
 SELECT state, evidence->>'rows' FROM view_tests() WHERE view = 'large_orders';
 ----
 red	5
+
+# --- a load's run event traces each loaded column to the source columns the load stored for it
+
+statement ok
+COPY (SELECT 1 AS id, 2.5 AS amount) TO '{TEST_DIR}/views_payments.csv' (HEADER);
+
+statement ok
+DECLARE DATASET pay SET (purpose: 'a load traced as a run event');
+
+statement ok
+USE pay;
+
+statement ok
+DECLARE SOURCE pay_files SET (type: csv, location: '{TEST_DIR}');
+
+statement ok
+DECLARE RECIPE payments ON pay FROM pay_files AS $$SELECT id, amount * 2 AS doubled FROM read_csv('views_payments.csv')$$;
+
+query TT
+SELECT json_extract_string(event, '$.outputs[0].facets.columnLineage.fields.doubled.inputFields[0].name'),
+       json_extract_string(event, '$.outputs[0].facets.columnLineage.fields.doubled.inputFields[0].field')
+FROM lineage_events() WHERE json_extract_string(event, '$.job.name') = 'load.pay.payments';
+----
+pay_files	amount

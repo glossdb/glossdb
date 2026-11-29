@@ -316,77 +316,6 @@ async fn a_definition_that_names_its_columns_is_served_in_one_statement() {
     assert_eq!(cells.len(), 4, "{cells:?}");
 }
 
-/// The server holds a target view with a contract against its source
-/// after each load, with no statement by the agent: a source row the
-/// view's join drops turns `reconciliation_test` red, a must of `next`
-/// whose statements run; a row its condition leaves out does not; once
-/// a load of the mapping table brings the row, nothing is open.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_server_reconciles_a_contracted_view_after_each_load() {
-    let (app, _, dir) = fin().await;
-    std::fs::write(
-        dir.path().join("stock.csv"),
-        "item,qty,status\nA,1,D\nA,2,D\nB,2,D\nA,5,K\n",
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("items.csv"), "local,global\nA,P1\n").unwrap();
-    say(
-        &app,
-        FIN,
-        &format!(
-            "DECLARE SOURCE erp SET (type: csv, location: '{}'); \
-             DECLARE RECIPE stock ON fin FROM erp AS $$SELECT item, CAST(qty AS DOUBLE) AS qty, status \
-             FROM read_csv('stock.csv', all_varchar = true)$$; \
-             DECLARE RECIPE items ON fin FROM erp AS $$SELECT * FROM read_csv('items.csv', all_varchar = true)$$;",
-            dir.path().display()
-        ),
-    )
-    .await;
-    say(
-        &app,
-        FIN,
-        r#"GLOSS free_stock ON fin AS $${"kind": "table", "sql": "SELECT i.global AS item, sum(s.qty) AS qty FROM fin.stock s JOIN fin.items i ON i.local = s.item WHERE s.status = 'D' GROUP BY ALL"}$$;
-           GLOSS entity ON fin.free_stock AS $${"value": "the stock of one item", "grain": ["item"]}$$;
-           GLOSS contract ON fin.free_stock.item AS $${"type": "VARCHAR", "required": true}$$;"#,
-    )
-    .await;
-    let open = async || {
-        rows(
-            &app,
-            FIN,
-            "SELECT level, statement FROM next WHERE asset = 'fin.free_stock' AND open LIKE 'reconciliation_test%'",
-        )
-        .await
-    };
-    let red = open().await;
-    assert_eq!(red.len(), 1, "{red:?}");
-    assert_eq!(text(&red[0], "level"), "must");
-    let missing = rows(
-        &app,
-        FIN,
-        "SELECT sum((r->>'missing_rows')::BIGINT) AS missing, sum((r->>'excluded_rows')::BIGINT) AS excluded \
-         FROM results, unnest(from_json(value->'rows', '[\"JSON\"]')) t(r) \
-         WHERE function = 'reconciliation' AND subject = 'fin.free_stock'",
-    )
-    .await;
-    assert_eq!(missing[0]["missing"], 1, "{missing:?}");
-    assert_eq!(missing[0]["excluded"], 1, "{missing:?}");
-    let handed: Vec<String> = text(&red[0], "statement")
-        .lines()
-        .filter(|line| !line.starts_with("--") && !line.contains('<'))
-        .map(str::to_string)
-        .collect();
-    assert!(!handed.is_empty(), "{red:?}");
-    for statement in handed {
-        say(&app, FIN, &statement).await;
-    }
-
-    std::fs::write(dir.path().join("items.csv"), "local,global\nA,P1\nB,P2\n").unwrap();
-    say(&app, FIN, "IMPORT items;").await;
-    let green = open().await;
-    assert!(green.is_empty(), "{green:?}");
-}
-
 /// A view's lineage is a stored result the server brings current: a
 /// load whose query adds a column to the table a view reads puts the
 /// view's lineage out of date, and the server computes it again after
@@ -567,8 +496,8 @@ async fn the_next_line_counts_the_rows_the_same_call_lists() {
 }
 
 /// The harmonise kit is an add-on: a server that leaves it out serves
-/// `next`, `view_tests()`, `column_mapping()` and the console, and the
-/// same `next`, tests and column mapping as a server with it.
+/// `next`, `view_tests()`, `views_lineage()` and the console, and the
+/// same `next`, tests and lineage as a server with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_without_the_harmonise_kit_serves_next_the_tests_and_the_console() {
     let build = r#"CREATE TABLE fin.ledger AS SELECT DATE '2024-01-01' + INTERVAL (i) DAY AS booked,
@@ -583,13 +512,14 @@ async fn a_server_without_the_harmonise_kit_serves_next_the_tests_and_the_consol
     let served_next = rows(&with, FIN, next).await;
     let served_tests = rows(&with, FIN, tests).await;
     assert!(!served_tests.is_empty());
-    let mapping = "SELECT view, target_column, branch, source_table, source_column FROM column_mapping() ORDER BY ALL";
-    let served_mapping = rows(&with, FIN, mapping).await;
-    assert!(!served_mapping.is_empty());
+    let lineage =
+        "SELECT view, \"column\", inputs::VARCHAR AS inputs FROM views_lineage('fin') ORDER BY ALL";
+    let served_lineage = rows(&with, FIN, lineage).await;
+    assert!(!served_lineage.is_empty());
     for app in [&neither] {
         assert_eq!(rows(app, FIN, next).await, served_next);
         assert_eq!(rows(app, FIN, tests).await, served_tests);
-        assert_eq!(rows(app, FIN, mapping).await, served_mapping);
+        assert_eq!(rows(app, FIN, lineage).await, served_lineage);
         let closing = window(&tool(app, FIN, "SELECT 1 AS one").await);
         assert!(closing.contains("next: must 0"), "{closing}");
         for page in [

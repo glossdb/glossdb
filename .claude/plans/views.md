@@ -52,7 +52,7 @@ that work builds.
 | # | Element | Risk | What it touches | When |
 |---|---|---|---|---|
 | 5 | Point agents at the checks only they can write (magnitude, units, continuity across sources), since the kit's contract test already covers key, required, codes and format | Medium: touches the levels and checks-before-descriptions, which are on hold | `next`, the MCP text, the entry skill | The project lead decides the shape |
-| 6 | The queries an agent runs are logged, indexed by the columns they read, and served by the search read beside the kept views. Open: when the agent is asked to keep one; read access follows `gate.md` | Medium | the server, the extension's lineage of a SQL text | After 5 says what is still hidden |
+| 6 | The columns a statement reads are the key to what is known. From DuckDB's plan the server knows which columns a query reads, so a result can come back with what is stated and measured about those columns (unit, meaning, peers, profile, the rules that touch them), and the queries an agent ran can be found by column beside the kept views. Stating a property makes something answer at once. Inspiration: procedural graphs (the few next steps around where the agent is, tuned from runs) and HATEOAS (a result carries its next steps). Where the agent is and what is there are the same lookup: the columns of its last statement, and what is stated, measured or missing for them. Open: what is shown and when, decided with the project lead and tuned by glossval; read access follows `gate.md` | Medium | the server's result line, the lean lineage as the index, `next` | Not scheduled: an idea to discuss once the lean lineage and the harmonise kit stand |
 
 ## Measured
 
@@ -81,10 +81,7 @@ that work builds.
 
 - A check that reads its subject's rows recorded its whole dataset,
   so each view defined and each other table loaded made it due. It
-  records the subject and what it reads now. The reconciliation took
-  19.5 s on ferc-steam (35,333 rows) because it matched a four-column
-  join one equality at a time; on the whole key it takes 0.95 s with
-  the same result.
+  records the subject and what it reads now.
 
 - Built and walked through MCP: a plain view kept in one statement
   with its meaning and tags (0.49 s), a rule view in one statement,
@@ -104,6 +101,14 @@ that work builds.
 - Stacked views made one gbif workspace run out of memory at 5.7 GiB:
   `place_sources` listed 26,043 scanned columns where 347 are
   distinct. Listed once each, all 37 checks compute in 9 s.
+
+- How agents move across columns, on 1,076 reads of 32 builds: a
+  narrow read shares a column with the one before in 27%; 26% are the
+  first look at their columns; a column is looked at again 3 reads
+  later (median), after more than 5 reads in 30% of returns; one read
+  in five touches more than 10 columns. A lookup by column has an
+  opening on the return and at first contact; it does not reach the 7%
+  of decisions that had no query behind them.
 
 ## Open beside the steps
 
