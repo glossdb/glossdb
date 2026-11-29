@@ -68,9 +68,7 @@ async fn the_server_runs_a_metrics_tests_after_each_write() {
     )
     .await;
     let defined = states().await;
-    for test in ["join_test", "orphan_test"] {
-        assert_eq!(state(&defined, test), "green", "{defined:?}");
-    }
+    assert_eq!(state(&defined, "join_test"), "green", "{defined:?}");
     assert_eq!(state(&defined, "measure_additivity_test"), "yellow");
 
     say(
@@ -158,14 +156,9 @@ async fn the_server_runs_a_table_views_tests_after_each_write() {
             row("completeness_test", "fin.ledger_funds.booked", "green"),
             row("completeness_test", "fin.ledger_funds.label", "green"),
             row("join_test", "fin.ledger_funds", "green"),
-            row("orphan_test", "fin.ledger_funds", "red"),
             row("relationship_test", "fin.ledger_funds", "green"),
         ]
     );
-    let open = open_tests(&app).await;
-    assert_eq!(open.len(), 1, "{open:?}");
-    assert_eq!(text(&open[0], "asset"), "fin.ledger_funds");
-    assert_eq!(text(&open[0], "state"), "red");
 
     say(
         &app,

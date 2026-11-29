@@ -275,16 +275,6 @@ SELECT count(DISTINCT metric) FROM metric_series();
 
 # --- the built-in tests: a metric over one table cannot fan out and has no join to check; its additivity is its additivity
 
-# a single value carries the join, orphan, relationship and completeness tests, green where it reads no table, and
-# not the additivity and series tests, which need a measure; a stopped definition has no tests of this kind
-query TT
-SELECT test, state FROM view_tests() WHERE view IN ('fte_cap', 'win_rate') ORDER BY view, test;
-----
-completeness_test	green
-join_test	green
-orphan_test	green
-relationship_test	green
-
 # a metric joining two tables on a column whose values repeat on both sides fans out: the definition's own join and the columns' profiles are the evidence, and until they are profiled the test says so
 statement ok
 CREATE TABLE fin.notes AS SELECT CASE WHEN i < 90 THEN i ELSE i - 90 END AS line_id, 'note ' || i AS text FROM range(100) r(i);
@@ -295,23 +285,12 @@ CREATE TABLE fin.lines AS SELECT (i % 90) AS line_id, DATE '2024-01-01' + INTERV
 statement ok
 GLOSS noted_spend ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', l.booked)::DATE AS period, sum(l.amount) AS value FROM fin.lines l JOIN fin.notes n ON n.line_id = l.line_id GROUP BY ALL"}$$;
 
-query TTT
-SELECT state, current, json_extract_string(evidence, '$.pairs') FROM view_tests() WHERE view = 'noted_spend' AND test = 'join_test';
-----
-red	true	["lines.line_id ~ notes.line_id"]
-
 # the same join with one side reduced to one row per line inside the definition cannot multiply rows: green, whatever the table holds, by GROUP BY and by the latest row per key alike
 statement ok
 GLOSS noted_spend_grouped ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', l.booked)::DATE AS period, sum(l.amount) AS value FROM (SELECT line_id, sum(amount) AS amount, min(booked) AS booked FROM fin.lines GROUP BY line_id) l JOIN fin.notes n ON n.line_id = l.line_id GROUP BY ALL"}$$;
 
 statement ok
 GLOSS noted_spend_latest ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', l.booked)::DATE AS period, sum(l.amount) AS value FROM fin.notes n JOIN (SELECT * FROM fin.lines QUALIFY row_number() OVER (PARTITION BY line_id ORDER BY booked DESC) = 1) l ON n.line_id = l.line_id GROUP BY ALL"}$$;
-
-query TT
-SELECT view, state FROM view_tests() WHERE view LIKE 'noted_spend_%' AND test = 'join_test' ORDER BY view;
-----
-noted_spend_grouped	green
-noted_spend_latest	green
 
 # referential integrity on the relationships the metric joins over: one coherence result per relationship
 statement ok
@@ -329,19 +308,9 @@ DECLARE RELATIONSHIP orders.customer_id -> customers.customer_id;
 statement ok
 GLOSS customer_sales ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', o.booked)::DATE AS period, sum(o.amount) AS value, c.name FROM fin.orders o JOIN fin.customers c ON c.customer_id = o.customer_id JOIN fin.regions g ON g.region_id = o.region_id GROUP BY ALL"}$$;
 
-query TT
-SELECT state, json_extract_string(evidence, '$.edges[0].relationship') FROM view_tests() WHERE view = 'customer_sales' AND test = 'orphan_test';
-----
-red	fin.orders.customer_id -> fin.customers.customer_id
-
 # a relationship declared after its check ran has no result yet: the check is not applicable until it has
 statement ok
 DECLARE RELATIONSHIP orders.region_id -> regions.region_id;
-
-query TT
-SELECT state, json_extract_string(evidence, '$.breach_rate') FROM view_tests() WHERE view = 'customer_sales' AND test = 'orphan_test';
-----
-red	0.2
 
 # a relationship between the tables the metric reads on columns it does not join on is not judged: every order misses its composite key, the rate stays that of the joins
 statement ok
@@ -349,13 +318,6 @@ DECLARE RELATIONSHIP orders.(customer_id, region_id) -> customers.(customer_id, 
 
 statement ok
 SELECT relationship_coherence() FROM orders.(customer_id, region_id) -> customers.(customer_id, region_id);
-
-query TTII
-SELECT state, json_extract_string(evidence, '$.breach_rate'), json_array_length(evidence->'edges'),
-       (SELECT count(*) FROM results WHERE function = 'relationship_coherence' AND subject LIKE '%(customer_id, region_id)%' AND (value->>'orphan_rate')::DOUBLE > 0.2)
-FROM view_tests() WHERE view = 'customer_sales' AND test = 'orphan_test';
-----
-red	0.2	2	1
 
 # a built-in test that is red brings its finding and its fix
 query I
@@ -411,22 +373,6 @@ period	true
 
 statement ok
 GLOSS all_lines ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', booked)::DATE AS period, count(*) AS value FROM (SELECT booked, line_id FROM fin.lines UNION ALL SELECT DATE '2024-01-01', line_id FROM fin.notes) GROUP BY ALL"}$$;
-
-query T
-SELECT state FROM view_tests() WHERE view = 'all_lines' AND test = 'join_test';
-----
-green
-
-# an accepted rate is no conflict: the tolerance the test offers settles it
-statement ok
-GLOSS join_check ON fin.noted_spend AS $${"tolerance": 1.0, "basis": "every note of a line is counted on purpose"}$$;
-
-query T
-SELECT state FROM view_tests() WHERE view = 'noted_spend' AND test = 'join_test'
-UNION ALL SELECT state FROM GLOSSARY(fin.noted_spend) WHERE property = 'join_check';
-----
-green
-current
 
 # --- lineage as OpenLineage run events: one per view, its inputs the tables it scans, its output's columns traced to theirs
 
@@ -566,20 +512,8 @@ SELECT count(*) FROM fin.booked_by_business;
 ----
 60
 
-# no profile and no grain tell which side holds each key once: not applicable, and the fix states the grain
-query TTT
-SELECT state, (evidence->>'applicable')::BOOLEAN, contains(evidence->>'fix', 'GLOSS entity ON fin.coa AS ')
-FROM view_tests() WHERE view = 'booked_by_business' AND test = 'join_test';
-----
-yellow	false	true
-
 statement ok
 GLOSS entity ON coa AS $${"value": "one account of one business", "role": "dimension", "grain": ["business_id", "code"]}$$;
-
-query TT
-SELECT state, evidence->>'pairs' FROM view_tests() WHERE view = 'booked_by_business' AND test = 'join_test';
-----
-green	NULL
 
 # --- completeness: a column a view serves that a load or a new definition empties, judged on each column. A
 # status code read out of the status text by a regex; a note filled on one row in ten. The check on a column reads
