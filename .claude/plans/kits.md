@@ -61,7 +61,7 @@ a repository, not a rewrite.
 |---|---|---|---|---|
 | 2 | Harmonise as the first folder in `glosskits`, loaded by path. Stated: which columns of different systems are the same thing, with the factor to the common unit. Answers: the column against its peers, and against the previous load. A crosswalk is a declared relationship to its table; control totals are a rule view of two queries. It ships the column profile with magnitude and code set. The contract check and the source systems move with it | Medium | `glosskits`, the server's kit loading, `kits/harmonise` | Built on `harmonise-kit`. Open: see below |
 | 3 | The contract gets what step 2 needs: a result as of the load before, a table as of the load before, and a profile stored at each load on a column that carries a statement | Medium | the extension, `SPEC.md` §6 | With 2 |
-| 4 | A check is red only against a statement. (a) A join that repeats rows is a fact shown with the statement that settles it (a grain, a relationship), not a red test: red in 2 of 72 runs, accepted both times. The join test keeps the validity dates, which are stated. (b) A declared relationship has one test of its own, on the relationship, in the views kit; the view's orphan test and the harmonise kit's coverage test go. (c) The completeness test stays: it led to a fix in 4 of 4 runs it was red in. (d) A grain or a relationship stated on one system is handed as a statement for each peer table the mapping names, so stating it once reaches all systems | Medium | the views kit, the harmonise kit | In hand |
+| 4 | A check is red only against a statement. (a) A join that repeats rows is a fact shown with the statement that settles it (a grain, a relationship), not a red test: red in 2 of 72 runs, accepted both times. The join test keeps the validity dates, which are stated. (b) A declared relationship has one test of its own, on the relationship, in the views kit; the view's orphan test and the harmonise kit's coverage test go. (c) The completeness test stays: it led to a fix in 4 of 4 runs it was red in. (d) A grain or a relationship stated on one system is handed as a statement for each peer table the mapping names, so stating it once reaches all systems | Medium | the views kit, the harmonise kit | Built on `stated-checks`. Open: see below |
 | 5 | Retire what has no caller: `glossql_service`, `json_schema_check`, the load fingerprint if `load_modes()` can do without it, the lineage kit's macros nothing reads | Low | the extension | |
 | 6 | glossql names no vocabulary: `role`, `entity` and `period` leave the runner with the additivity cells, which become the data intelligence kit's code | Medium | the extension | |
 | 7 | glossql alone brings results current in one statement and has `next`: the generic rows (annotation states, tests, results out of date) and the read each kit adds. `results_due()` and `next` leave the server's `goals` kit | Medium | the extension, the server's loop after a write | |
@@ -112,19 +112,28 @@ a simulated collaboration, data intelligence apps.
   result per table: the mapping in one call 90 s and the reload 36 s;
   one call per system 154 s and 108 s together (467 s for the mapping
   with one result per column).
+- The same case after step 4, with 7 grains and 31 relationships
+  stated on one system from its notes and the 180 statements the kit
+  hands for the other five run as handed: 9 of 15 faults named
+  (duplicate rows and duplicate dimension keys by the grain test,
+  orphans in the item master by the referential integrity test); none
+  of the 8 legitimate changes; 15 columns named on no fault, 10 of
+  them handed relationships that do not hold. One call: the mapping
+  113 s, the handed statements 46 s, the reload 59 s. One call per
+  system: 222 s, 129 s and 135 s together.
 
-## Open on step 2
+## Open on steps 2 and 4
 
 | Element | Risk | What it touches |
 |---|---|---|
-| What needs another statement is not asked for: a grain, a relationship to the item master, a date rule, control totals as two queries (6 faults) | Medium | the kit's skill page, `next` |
+| A handed relationship follows the mapping alone: a column mapped to a key's common column while it holds a date as text gets a relationship that cannot hold (9 of the 15 columns named on no fault), and a table that holds only the keys its own sales use gets one too (1). The profile knows the type and the code set and could hold a statement back | Medium | `peer_keys_check`, `value_profile` |
+| What needs a statement no system states is not asked for: a date rule, control totals as two queries, a code remapped, a history overwritten (6 faults still not named) | Medium | the kit's skill page, `next` |
 | The tolerances (1.5 times, ten points) are the kit's, not a statement of the actor. A slow change stays under them (2 faults) | Medium | the kit |
 | A code in a system's own language with no crosswalk is red, and so are the validity dates of new rows read as codes | Medium | `value_profile`'s code set, the crosswalk |
-| A call per system still judges every earlier table again: about 5 s more with each system | Medium | `results_due()`, the peers place |
+| A call per system still judges every earlier table again: 17 s for the first system's mapping, 74 s for the sixth | Medium | `results_due()`, the peers place |
 | A check computed again writes a results row where its value did not change | Low | the extension's store |
 | CI checks out `glosskits` beside the server; without it the kit's suite is skipped silently | Low | `.github/` |
 
 ## Next issue
 
-Step 4, with the first row of the table above: the kit asks for the
-statement a check needs.
+The first row of the table above, then step 5.
