@@ -1,0 +1,96 @@
+# glossdb
+
+The data backend for agents whose work has to be auditable.
+
+An agent writes plain DuckDB SQL on a DuckLake. glossdb sits in front of
+the lake and makes that work answerable:
+
+- **Every change carries who and why.** A call that changes anything
+  needs a reason. The caller and the reason are written into the lake's
+  snapshot.
+- **Every assumption is a stated fact.** A comment on a table, a column
+  or a view is a JSON object of declared properties. A query reads a
+  fact from the ledger, so an assumption is data a person can approve
+  and change, not a number inside a view.
+- **Every check runs again at each write.** A check is a view that
+  returns the rows breaking a rule. Its count is stored with the
+  snapshot.
+- **A past figure comes back with the facts of its time.** The lake
+  keeps every version of the data, the views and the stated facts.
+- **A person outranks an agent.** An agent does not replace what a
+  person stated.
+
+DuckDB and DuckLake run as they ship. glossdb loads nothing into the
+engine and adds no SQL dialect.
+
+## Status
+
+Early. The interfaces are served without sign-in
+(`GLOSSDB_INSECURE_OPEN=true`); do not expose them. The lake is a
+directory on one machine.
+
+## Run it
+
+Requires Rust (the version in `rust-toolchain.toml`) and network access
+on the first start, when DuckDB installs its `ducklake` extension.
+
+```bash
+cargo build --release
+GLOSSDB_INSECURE_OPEN=true target/release/glossdb --workspace ./lake
+```
+
+The server listens on `127.0.0.1:8080`. The workspace directory holds
+the lake's catalog, its files and `calls.jsonl`, the record of every
+call.
+
+## Connect an agent
+
+Any MCP client with the streamable HTTP transport:
+
+```bash
+claude mcp add --transport http glossdb http://127.0.0.1:8080/mcp
+```
+
+The server has one tool, `sql`, and one page,
+`doc://glossdb/reference.md`
+([the same text](crates/server/src/reference.md)). `/<schema>/mcp` opens
+every call on that schema.
+
+## As a person
+
+Statements go to the query endpoint, a write's reason as `?reason=`:
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8080/query' \
+  --data-binary 'SELECT * FROM gloss.statement ORDER BY stated_at'
+```
+
+What arrives here is recorded as a person's.
+
+## What the lake answers
+
+| Question | Read |
+|---|---|
+| Which facts are stated, by whom, why, since when? | `gloss.statement` |
+| What changed, by whom, why? | `lake.snapshots()` |
+| What did each check say at each write? | `gloss.check_result` |
+| What was this table or view at an earlier snapshot? | `SELECT * FROM <name> AT (VERSION => <snapshot>)` |
+| What waits for a person? | `gloss.question` |
+
+## Layout
+
+- `crates/lake`: the engine. One transaction per call, the validation
+  at commit, the ledger, the checks.
+- `crates/server`: the interfaces and the record of calls.
+
+## Develop
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Licence
+
+Apache 2.0.

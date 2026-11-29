@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = ["crates/lake", "crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/glossdb/glossdb"
+
+[workspace.lints.rust]
+# macOS ld notes that engine-sized debug binaries outgrow the compact
+# unwind table: nothing actionable.
+linker_messages = "allow"
+
+[workspace.lints.clippy]
+large_futures = "warn"
+redundant_clone = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+
+[profile.release]
+strip = true
+
+# Every test binary links the engine: line tables keep backtraces, and
+# dependencies carry no debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The engine is C++ compiled by the build script: built for speed once
+# per profile.
+[profile.dev.package.libduckdb-sys]
+opt-level = 3
+
+[workspace.dependencies]
+# `preserve_order`: a JSON object keeps its authored key order, so a
+# comment reads back as it was written.
+serde_json = { version = "1", features = ["preserve_order"] }
+# `ffi`: the engine hands its rows out as an Arrow C stream.
+arrow = { version = "60", default-features = false, features = ["ffi"] }
+arrow-json = "60"
+# DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
+# json and parquet extensions. The lake extension (ducklake) is DuckDB's
+# own loadable file. Nothing of ours is loaded into the engine.
+duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet"] }
+axum = "0.8"
+rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tower-http = { version = "0.7", features = ["trace"] }

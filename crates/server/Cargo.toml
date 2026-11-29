@@ -1,0 +1,29 @@
+[package]
+name = "glossdb-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The interfaces of glossdb: MCP for agents, a query endpoint for people, and the record of every call"
+
+[[bin]]
+name = "glossdb"
+path = "src/main.rs"
+
+[dependencies]
+glossdb-lake = { path = "../lake" }
+arrow = { workspace = true }
+arrow-json = { workspace = true }
+axum = { workspace = true }
+rmcp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["signal", "net"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tower-http = { workspace = true }
+
+[lints]
+workspace = true

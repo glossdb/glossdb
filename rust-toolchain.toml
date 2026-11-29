@@ -1,0 +1,4 @@
+# The toolchain every build runs on: the laptop and the CI workflow.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

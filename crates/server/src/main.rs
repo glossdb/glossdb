@@ -1,0 +1,124 @@
+//! The server binary, `glossdb`: open the lake, serve the interfaces.
+
+#![warn(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use glossdb_lake::{Config, Plane};
+use glossdb_server::{CallLog, router};
+
+const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] | glossdb --version | glossdb --help
+--workspace is the directory that holds the lake's catalog (catalog.ducklake), its files (warehouse/) and the record of every call (calls.jsonl); all are created if missing.
+--addr, --row-cap and --memory-limit also read GLOSSDB_ADDR, GLOSSDB_ROW_CAP and GLOSSDB_MEMORY_LIMIT, the flag winning.
+GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in, every caller recorded as insecure_dev_mode. This build has no other arrangement.
+GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.";
+
+struct Flags {
+    workspace: PathBuf,
+    addr: String,
+    row_cap: Option<usize>,
+    memory_limit_mb: Option<u64>,
+}
+
+fn flags() -> Result<Flags, String> {
+    let mut workspace = None;
+    let mut addr = std::env::var("GLOSSDB_ADDR").ok();
+    let mut row_cap = std::env::var("GLOSSDB_ROW_CAP").ok();
+    let mut memory = std::env::var("GLOSSDB_MEMORY_LIMIT").ok();
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{flag} takes a value"));
+        match flag.as_str() {
+            "--workspace" => workspace = Some(PathBuf::from(value()?)),
+            "--addr" => addr = Some(value()?),
+            "--row-cap" => row_cap = Some(value()?),
+            "--memory-limit" => memory = Some(value()?),
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    Ok(Flags {
+        workspace: workspace.ok_or("--workspace is required")?,
+        addr: addr.unwrap_or_else(|| "127.0.0.1:8080".to_string()),
+        row_cap: row_cap
+            .map(|n| {
+                n.parse()
+                    .map_err(|_| format!("--row-cap is a number, not `{n}`"))
+            })
+            .transpose()?,
+        memory_limit_mb: memory
+            .map(|n| {
+                n.parse()
+                    .map_err(|_| format!("--memory-limit is megabytes, not `{n}`"))
+            })
+            .transpose()?,
+    })
+}
+
+fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            println!("glossdb {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            return;
+        }
+        _ => {}
+    }
+    let flags = match flags() {
+        Ok(flags) => flags,
+        Err(e) => {
+            eprintln!("{e}\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = serve(flags) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+#[tokio::main]
+async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("GLOSSDB_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    if std::env::var("GLOSSDB_INSECURE_OPEN").as_deref() != Ok("true") {
+        return Err(
+            "this build serves the interfaces open only: set GLOSSDB_INSECURE_OPEN=true. \
+             It has no sign-in."
+                .into(),
+        );
+    }
+    tracing::warn!("GLOSSDB_INSECURE_OPEN: the interfaces are open, nobody is verified");
+    std::fs::create_dir_all(&flags.workspace)?;
+    let mut config = Config::directory(&flags.workspace);
+    if let Some(cap) = flags.row_cap {
+        config.row_cap = cap;
+    }
+    config.memory_limit_mb = flags.memory_limit_mb;
+    let plane = Arc::new(Plane::open(config).await?);
+    let log = Arc::new(CallLog::open(&flags.workspace)?);
+    let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {
+        hosts
+            .split(',')
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .collect()
+    });
+    let app = router(plane, log, allowed_hosts);
+    let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
+    tracing::info!(addr = %flags.addr, "glossdb listening: / (schemas), /mcp, /<schema>/mcp, /query, /<schema>/query");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
