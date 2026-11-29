@@ -118,32 +118,25 @@ and the two checks that parsed a view's SQL are deleted.
   them handed relationships that do not hold. One call: the mapping
   113 s, the handed statements 46 s, the reload 59 s. One call per
   system: 222 s, 129 s and 135 s together.
+- The same case with the four additions (closed versions, the profile
+  per month, `format` and `crosswalk` in the mapping, the common views
+  with two rule views): 15 of 15 faults named in both modes, none of
+  the 8 legitimate changes, one column named on no fault.
 
 ## Open on steps 2 and 4
 
 | Element | Risk | What it touches |
 |---|---|---|
-| A handed relationship follows the mapping alone: a column mapped to a key's common column while it holds a date as text gets a relationship that cannot hold (9 of the 15 columns named on no fault), and a table that holds only the keys its own sales use gets one too (1). The profile knows the type and the code set and could hold a statement back | Medium | `peer_keys_check`, `value_profile` |
-| Stated and not tested: a table with `validity` and a grain has closed versions that do not change between loads. Measured on the data: 886 of 888 changed in the faulty system, 0 in the others (F13). The validity dates also leave the code sets (4 columns named on no fault) | Low | the views kit or the harmonise kit |
-| The profile has no time axis. With the table's date column stated (`role` timestamp), rows and code shares per period. Measured on the data: months with no rows and the last period name F06, F11 and F15 and nothing else; a code's share per year names F10 (0.15 to 0.0, peers within 0.05) | Medium | `value_profile`, `load_check`, `peer_check` |
-| The mapping holds a factor alone: it cannot say that a date arrives as text or that a code translates through a crosswalk. Behind the first row and the own-language codes, and needed for the row above | Medium | `maps_to`, the project lead |
-| No statement between columns follows the mapping: an identity (net + tax = gross, a return priced as its sale) is a rule view per system. Measured: it separates F02 (holds on 0.11 of rows against 1.0) and F14 (1.087 against 1.0); measurement alone does not (yearly means against peers vary as much as F14's 8%) | High: a shape to decide | rule views, the project lead |
-| The tolerances (1.5 times, ten points) are the kit's, not a statement of the actor. A slow change stays under them (2 faults) | Medium | the kit |
-| A code in a system's own language with no crosswalk is red, and so are the validity dates of new rows read as codes | Medium | `value_profile`'s code set, the crosswalk |
+| The mapping and the reload cost more than twice what they did: one call 248 s (was 113) and 161 s (was 59), one call per system 435 s and 267 s. Mostly the crosswalk reads, about 0.25 s per date key column | High for a reader who works system by system | `value_profile`, `results_due()` |
+| A code set stops at 50 values, so a code remapped among 75 reasons is not named at 0.5 GB a load (F10; the sub-agent's run) | Medium | `value_profile` |
+| An identity between columns is a rule view an agent writes on the common view; the kit does not ask for one, and the two in the acceptance carry thresholds chosen there (5% of lines, a cent and a half) | Medium | the kit's skill page, `next` |
+| A group of peer tables is formed where two tables share half of each other's common columns: a threshold chosen, not stated | Low | `common_view_check` |
+| A key with no row in a table that holds only the rows its own sales use is red (one column on no fault; six at 0.5 GB) | Low | `peer_keys_check` |
+| The tolerances (1.5 times, ten points) are the kit's, not a statement of the actor. A slow change stays under them | Medium | the kit |
 | A call per system still judges every earlier table again: 17 s for the first system's mapping, 74 s for the sixth | Medium | `results_due()`, the peers place |
 | A check computed again writes a results row where its value did not change | Low | the extension's store |
 | CI checks out `glosskits` beside the server; without it the kit's suite is skipped silently | Low | `.github/` |
 
-## Agreed for the six faults not named
-
-The four rows above that carry a fault, in this order: the closed
-versions test; the profile per period; `maps_to` with `format` (a
-date or number held as text) and `crosswalk` (`key`, `value`), a
-relationship handed only between columns that convert the same way,
-the crosswalk read spiked first; a common view per group of peer
-tables handed by the kit (`system`, common names, conversions
-applied), an identity being one rule view on it with a tolerance.
-
 ## Next issue
 
-The list above, from its first item.
+The first row of the table above: what the additions cost.
