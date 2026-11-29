@@ -1,11 +1,36 @@
 # glossdb — workspace rules
 
-glossdb is the data harness for people and agents. Agents build a
-company's data intelligence layer in the lake, beside the data.
-glossdb tests what they state against the data at each load, and a
-person can review and decide. It is the server around the glossql
-language, shipped as a brew tap and an image on GHCR, both cut at the
-workspace version.
+glossdb is becoming a data intelligence system: the place where an
+organisation agrees what its data must be for a use, learns what it
+needs to know to deliver that, and sees at each load whether the data
+still meets the agreement. An agent does the work; people decide what
+only they know. It is the server around the glossql language, shipped
+as a brew tap and an image on GHCR, both cut at the workspace version.
+
+**What is built is a starting point, not the definition.** A design
+starts from what a data intelligence system needs and from the person
+who uses it. The code, the kits and the plans follow that; they are
+not the frame it has to fit.
+
+## Two kinds of work
+
+The project lead names the kind, or it is plain from the request.
+
+- **Vision work**: what the system should be, the long-term story,
+  the interaction between a user, their organisation, the agent and
+  the data. Think from first principles and take positions someone
+  could disagree with; say what each rules out. Conjecture is
+  welcome and marked as conjecture. New concepts are allowed and
+  named. Do not open the repository, run a spike or measure the
+  server, and do not map the answer onto today's objects, until the
+  lead agrees with the picture and asks for that step. An example the
+  lead brings (a customer deck, a paper) is evidence to learn from,
+  not the frame and not a deliverable. Write so the lead follows it
+  at once: for whom, what it does for them, why. Do not hand back
+  small decisions; carry the argument further. The sections "The
+  architecture", "How we work" and the rules on measurement, spikes
+  and invented words below do not bind vision work.
+- **Build work**: everything below applies.
 
 ## Positioning
 
@@ -13,6 +38,15 @@ workspace version.
   it means, how its sources map, whether it can be trusted, and who
   decides. It is the layer under BI and AI. Answers, data apps and
   forecasts sit on top of it.
+- **The direction.** What an agent works towards is a data contract
+  on an output: a table or a schema, with its meaning, its quality
+  and who owns it. The contract is agreed first, between the
+  organisation and the agent; the sources, the mapping and the
+  checks follow from it. ODCS is the format a contract is exposed
+  in, not necessarily the one it is stored in. Metrics and single
+  values are not outputs: they serve observation, the monitoring of
+  quality at each load. The target is streamlined interaction with
+  the people who know the data, not full autonomy of the agent.
 - **Two properties.** The glossary is stored in the lake, so a
   description belongs to a version of the data. Statements about the
   data are tested against the data.
@@ -88,7 +122,9 @@ workspace version.
 - **What is kept is a view.** Everything an agent keeps is a view: a
   named query with its meaning and tags, defined in one statement.
   Its kind says what it is for: none (a kept query), `table`, `value`,
-  `metric` (served), `rule` (its rows break a rule). A function is a
+  `metric` (served), `rule` (its rows break a rule). The output an
+  agent works towards is a `table` with a contract; `value` and
+  `metric` remain for observation only. A function is a
   kit's machinery: one stored result per asset. What is open:
   `.claude/plans/views.md`.
 - **`next`** has four kinds of work (integrate, describe, test,
