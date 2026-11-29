@@ -78,9 +78,6 @@ results retested); the plain view as the default kind with the
 kind in the definition's body (`views.md`); the mapping, the conditions
 and the two checks that parsed a view's SQL are deleted.
 
-After it, in `harness.md`: glossval tests of other shapes, governance,
-a simulated collaboration, data intelligence apps.
-
 ## Measured
 
 - glossql alone, with no server and no kit, on a new lake and on plain
