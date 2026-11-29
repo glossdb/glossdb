@@ -618,6 +618,73 @@ $$ RETURNS grain_check;
 
 DECLARE TEST grain_test ON grain_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
 
+-- closed_version_check: the closed versions of an effective-dated table do
+-- not change between loads. A version is closed where its valid_to is
+-- filled; it is identified by the grain its table's `entity` states and its
+-- valid_from, where the grain does not hold valid_from already. Each closed
+-- version of the load before is read from the table as of that load
+-- (dataset_cells(..., before := true)) and held against the same version
+-- now: changed where any column holds another value, gone where the version
+-- is not there. breach_rate is their share of the closed versions. Not
+-- applicable before a second load, or where the table states no grain. Set
+-- on each loaded table that carries a `validity` (x-subject: table, x-set-by:
+-- validity); the server runs it after a load.
+DECLARE PROPERTY closed_version_check WITH $${
+  "description": "The closed versions of a table with validity dates stay as they were: a version whose valid_to is filled in the load before holds the same values in this load.",
+  "type": "object", "x-subject": "table", "x-set-by": "validity",
+  "properties": {"applicable": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                 "breach_rate": {"type": ["number", "null"]}, "version_key": {"type": ["array", "null"], "items": {"type": "string"}},
+                 "closed": {"type": ["integer", "null"]}, "changed": {"type": ["integer", "null"]}, "gone": {"type": ["integer", "null"]},
+                 "keys": {"type": ["array", "null"], "items": {"type": "string"}},
+                 "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
+                 "tolerance": {"type": "number"}, "basis": {"type": "string"}}
+}$$ AS FACT ON TABLE;
+
+DECLARE FUNCTION closed_version_check FOR GLOBAL AS $$
+  WITH v AS (SELECT value->>'valid_from' AS vf, value->>'valid_to' AS vt FROM annotations('validity', 'itself')
+             WHERE value IS NOT NULL AND state IN ('current', 'stale')),
+  e AS (SELECT from_json(value->'grain', '["VARCHAR"]') AS grain FROM annotations('entity', 'itself')
+        WHERE value IS NOT NULL AND state IN ('current', 'stale') AND json_array_length(value->'grain') > 0),
+  k AS (SELECT CASE WHEN list_contains(e.grain, v.vf) THEN e.grain ELSE list_append(e.grain, v.vf) END AS cols, v.vt FROM v, e),
+  -- each row of the load before and of this load: its version key, whether it is closed, and its values
+  b AS (
+    SELECT c.rn, list(c.val ORDER BY list_position(k.cols, c."column")) FILTER (WHERE list_contains(k.cols, c."column")) AS key,
+           bool_or(c."column" = k.vt AND c.val IS NOT NULL) AS closed, list({'c': c."column", 'v': c.val} ORDER BY c."column") AS vals
+    FROM dataset_cells($subject, before := true) c, k GROUP BY c.rn),
+  n AS (
+    SELECT list(c.val ORDER BY list_position(k.cols, c."column")) FILTER (WHERE list_contains(k.cols, c."column")) AS key,
+           list({'c': c."column", 'v': c.val} ORDER BY c."column") AS vals
+    FROM dataset_cells($subject) c, k GROUP BY c.rn),
+  judged AS (
+    SELECT b.key, count(n.key) = 0 AS gone, NOT coalesce(bool_or(n.vals = b.vals), false) AS moved
+    FROM b LEFT JOIN n ON n.key = b.key WHERE b.closed GROUP BY b.rn, b.key),
+  counts AS (SELECT count(*) AS closed, count(*) FILTER (WHERE gone) AS gone, count(*) FILTER (WHERE moved AND NOT gone) AS changed FROM judged),
+  state AS (SELECT (SELECT cols FROM k) AS cols, EXISTS (SELECT 1 FROM b) AS before, (SELECT count(*) FROM e) > 0 AS grained)
+  SELECT state.cols IS NOT NULL AND state.before AS applicable,
+         CASE WHEN NOT state.grained THEN 'the entity of ' || split_part($subject, '.', 2) || ' states no grain: a version has no key'
+              WHEN NOT state.before THEN 'one load of ' || split_part($subject, '.', 2) || ' so far: no load before to compare with' END AS reason,
+         CASE WHEN state.cols IS NOT NULL AND state.before THEN (c.changed + c.gone) / greatest(c.closed, 1)::DOUBLE END AS breach_rate,
+         state.cols AS version_key,
+         CASE WHEN state.before THEN c.closed END AS closed, CASE WHEN state.before THEN c.changed END AS changed,
+         CASE WHEN state.before THEN c.gone END AS gone,
+         (SELECT list(array_to_string(key, ', ') ORDER BY key)[1:3] FROM judged WHERE moved) AS keys,
+         CASE WHEN c.changed + c.gone > 0
+              THEN c.changed || ' of the ' || c.closed || ' closed versions of ' || split_part($subject, '.', 2) || ' changed since the load before'
+                   || CASE WHEN c.gone > 0 THEN ' and ' || c.gone || ' went' ELSE '' END
+                   || ' (' || array_to_string(state.cols, ', ') || ': ' || (SELECT array_to_string(list(array_to_string(key, ', ') ORDER BY key)[1:3], '; ') FROM judged WHERE moved)
+                   || '): a closed version is history, and what reads it as of its dates now reads other values' END AS finding,
+         CASE WHEN c.changed + c.gone > 0 THEN concat_ws(chr(10),
+           '-- correct the delivery at the source so that closed versions keep their values, then load it again:',
+           'IMPORT ' || main.quoted_name(split_part($subject, '.', 2)) || ';',
+           '-- where a person accepts the change, record the rate with their reason:',
+           '-- ' || main.gloss_statement('closed_version_check', $subject,
+                    '{"tolerance": ' || ceil((c.changed + c.gone) / greatest(c.closed, 1)::DOUBLE * 1000) / 1000
+                    || ', "basis": "<who accepted the change and why>"}')) END AS fix
+  FROM state, counts c
+$$ RETURNS closed_version_check;
+
+DECLARE TEST closed_version_test ON closed_version_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
+
 -- join_check: a view reads an effective-dated table, one whose
 -- `validity` is stated, without bounding both validity dates, so a key
 -- counts once per version. The columns read come from the definition's own

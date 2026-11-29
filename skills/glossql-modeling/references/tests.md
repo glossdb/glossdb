@@ -60,6 +60,7 @@ serves, and the check of each relationship between the tables it reads.
 | `series_test` | a metric serves no series: no column carries role `timestamp` or `measure`, or the period column has no grain | the annotation its fix names, such as `time_grains` |
 | `rule_test` | a rule view returns more rows than a person accepted | fix the load or the definition the rule reads; a person accepts a count |
 | `grain_test` | on a loaded table whose `entity` states a `grain`: a key repeats in the loaded rows | keep one row per key in the load query, or state the grain the rows have |
+| `closed_version_test` | on a loaded table that states `validity` and a grain: a closed version (valid_to filled) of the load before holds other values now, or is gone | correct the delivery at the source; a person accepts a rate with `tolerance` on `closed_version_check` |
 
 Referential integrity is tested on declared relationships only:
 `next` lists each join a view makes between two loaded tables with no

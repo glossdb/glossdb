@@ -20,8 +20,8 @@ gets the join and relationship tests, on the tables its definition
 scans, and the completeness test on each column it serves; each metric
 also gets the additivity and series tests; each rule view gets the
 rule test; each loaded table whose `entity` states a `grain` gets the
-grain test; each declared relationship gets the referential integrity
-test. A plain view gets none. A test is red only against a statement:
+grain test, and where it states `validity` too the closed versions
+test; each declared relationship gets the referential integrity test. A plain view gets none. A test is red only against a statement:
 a validity, a grain, a relationship, a rule, an additivity:
 
 | Test | Checks | Red when |
@@ -34,6 +34,7 @@ a validity, a grain, a relationship, a rule, an additivity:
 | `series_test` | the metric serves a series | no column carries role `timestamp` or role `measure`, or the period column has no grain; the fix is the annotation or the function run that is missing |
 | `rule_test` | a rule view: each row it returns breaks the rule its `meaning` states | the view returns more rows than a person accepted (none, until one did); the finding gives the count and the first rows |
 | `grain_test` | the grain the table's `entity` states, at each load | a key repeats in the loaded rows, such as a line sent twice; the score is the share of rows past the first per key |
+| `closed_version_test` | on a loaded table that states `validity` and a grain, at each load: its closed versions (valid_to filled) against the table as of the load before, each version by the grain and valid_from | a closed version holds other values or is gone; the score is their share of the closed versions, the finding names example keys |
 
 The server runs them after a call that defines the view, annotates
 what a test reads or loads a table the view scans. They read the

@@ -887,3 +887,41 @@ SELECT json_extract_string(event, '$.outputs[0].facets.columnLineage.fields.doub
 FROM lineage_events() WHERE json_extract_string(event, '$.job.name') = 'load.pay.payments';
 ----
 pay_files	amount
+
+# --- closed versions of an effective-dated table stay as they were: the next load overwrites two closed versions
+# of one item with its current one; the item master states its validity and a grain
+statement ok
+COPY (FROM (VALUES (1, 'A', DATE '2020-01-01', DATE '2020-12-31', 10.0), (2, 'A', DATE '2021-01-01', NULL, 12.0),
+                   (3, 'B', DATE '2020-01-01', DATE '2021-06-30', 5.0), (4, 'B', DATE '2021-07-01', NULL, 6.0)) t(item_sk, item_id, rec_start, rec_end, price))
+TO '{TEST_DIR}/views_items.csv' (HEADER);
+
+statement ok
+DECLARE RECIPE items ON pay FROM pay_files AS $$SELECT item_sk, item_id, rec_start, rec_end, price FROM read_csv('views_items.csv')$$;
+
+statement ok
+GLOSS validity ON pay.items AS $${"valid_from": "rec_start", "valid_to": "rec_end"}$$;
+
+statement ok
+GLOSS entity ON pay.items AS $${"value": "one version of an item", "role": "dimension", "grain": ["item_sk"]}$$;
+
+# one load: nothing to compare with
+query TT
+SELECT state, evidence->>'applicable' FROM view_tests() WHERE test = 'closed_version_test' AND subject = 'pay.items';
+----
+yellow	false
+
+statement ok
+COPY (FROM (VALUES (1, 'A', DATE '2020-01-01', DATE '2020-12-31', 12.0), (2, 'A', DATE '2021-01-01', NULL, 12.0),
+                   (4, 'B', DATE '2021-07-01', NULL, 6.0)) t(item_sk, item_id, rec_start, rec_end, price))
+TO '{TEST_DIR}/views_items.csv' (HEADER);
+
+statement ok
+IMPORT items;
+
+# one closed version changed, one went: red, half the closed versions, keyed by the grain and valid_from
+query TRIIT
+SELECT state, score, (evidence->>'changed')::INT, (evidence->>'gone')::INT, evidence->>'version_key'
+FROM view_tests() WHERE test = 'closed_version_test' AND subject = 'pay.items';
+----
+red	1.0	1	1	["item_sk","rec_start"]
+
