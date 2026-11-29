@@ -16,18 +16,20 @@ again after each write that changes what it read.
 ## The built-in tests
 
 Each view the dataset serves (a table, a single value, a metric)
-gets the join, orphan and relationship tests, on the tables its
-definition scans, and the completeness test on each column it serves;
-each metric also gets the additivity and series tests; each rule view
-gets the rule test; each loaded table whose `entity` states a `grain`
-gets the grain test. A plain view gets none:
+gets the join and relationship tests, on the tables its definition
+scans, and the completeness test on each column it serves; each metric
+also gets the additivity and series tests; each rule view gets the
+rule test; each loaded table whose `entity` states a `grain` gets the
+grain test; each declared relationship gets the referential integrity
+test. A plain view gets none. A test is red only against a statement:
+a validity, a grain, a relationship, a rule, an additivity:
 
 | Test | Checks | Red when |
 |---|---|---|
-| `join_test` | join fan-out, and effective-dated tables (annotated `validity` with `valid_from`, `valid_to`) | the definition joins two tables on columns whose values repeat on both sides, so the join multiplies rows; or it reads an effective-dated table without bounding both validity dates, so a row counts once per version. A join on several columns is judged on its key as a whole: a side holds each key once where one of its columns is unique or its columns hold the grain its table states; where neither side does, the test is `yellow` and its fix states the grain |
-| `orphan_test` | referential integrity on the declared relationships between the scanned tables | rows find no parent; the score is the highest orphan rate |
+| `join_test` | effective-dated tables (annotated `validity` with `valid_from`, `valid_to`) | the definition reads an effective-dated table without bounding both validity dates, so a row counts once per version |
+| `referential_integrity_test` | a declared relationship, on the relationship, at each load | rows on its many side hold a key with no row on the other side, such as a code missing from its code table or crosswalk; the score is their share, the finding names the keys with the most rows |
 | `completeness_test` | a column the view serves, against its share of empty values (NULL) before a load or a new definition emptied it. One result per column: a column can be unusable while the others are fine | the column's share of empty values rose by more than the threshold, 0.1, over its last share within it. The score is the rise. The finding gives the share before and now, and the cause: a load, where a table column it is computed from emptied too, else the definition. The test stays red after later loads until the column is filled again or a person accepts the rate on that column. A column that rises by less per load, or was mostly empty before, stays green |
-| `relationship_test` | a declared relationship for each join between two loaded tables | never red: where a join has none, the test is `yellow` and its fix declares it, from the side that repeats the key to the side that holds it once, where a profile or a stated grain says which side that is |
+| `relationship_test` | a declared relationship for each join between two loaded tables | never red: where a join has none, the test is `yellow`. Its finding says what the join columns' profiles and the tables' grains tell: which side holds each key once, that the values repeat on both sides so each match multiplies rows (`repeating`), or that nothing tells. Its fix declares the relationship toward the side that holds each key once, or states the grain that settles it. A join on several columns is judged on its key as a whole |
 | `measure_additivity_test` | the additivity of the value column | none is stated, or a ratio, an average or a distinct count is marked as summable |
 | `series_test` | the metric serves a series | no column carries role `timestamp` or role `measure`, or the period column has no grain; the fix is the annotation or the function run that is missing |
 | `rule_test` | a rule view: each row it returns breaks the rule its `meaning` states | the view returns more rows than a person accepted (none, until one did); the finding gives the count and the first rows |
@@ -38,12 +40,12 @@ what a test reads or loads a table the view scans. They read the
 definition's lineage and stored results: `column_profile()` on
 the join columns and on each column the view serves, with the values
 each profile held before, `relationship_coherence()` on each declared
-relationship between the scanned tables. The server computes those
+relationship. The server computes those
 first, from what each test's check reads. A test whose evidence is
 missing is `yellow` and its `reason` names the function to run.
 An add-on kit adds tests of its own: the harmonise kit adds
-`peer_test` and `load_test` on each table with mapped columns, `coverage_test` on
-each declared relationship and `contract_test` on a target view
+`peer_test`, `load_test` and `peer_keys_test` on each table with
+mapped columns and `contract_test` on a target view
 (`skill://harmonise/SKILL.md`, where the server loads the kit).
 
 ## Read the results
@@ -80,8 +82,8 @@ or the dataset that holds the assets.
 A red test is a failed test. It does not withhold a value: only two
 values of one property that differ beyond the test's threshold are a
 `conflict` ([tests on annotations](#tests-on-annotations)). A test
-with nothing to check is green, and its `reason` says why: `orphan_test`
-on a view that joins over no declared relationship, for example.
+with nothing to check is green, and its `reason` says why: `join_test`
+on a view that reads no effective-dated table, for example.
 
 ## A test brings its finding and fix
 
@@ -98,8 +100,7 @@ SELECT level, asset, state, open, statement FROM main.next WHERE kind = 'test';
 ```
 
 ```
-orphan_test: 4.6% of rows on sales.orders.customer_id -> sales.customers.customer_id
-find no parent: an inner join drops them, an outer join keeps them with empty parent columns
+referential_integrity_test: 412 rows of orders.customer_id hold a key with no row in customers: 9081 (40), 9112 (37); 31 keys in all
 ```
 
 What the newest load changed in each table is a read of its own:
@@ -111,11 +112,11 @@ SELECT table_name, cause FROM load_changes();
 ## Accept a result
 
 Fix the load or the definition. Or accept the measured rate, with the
-reason, as a tolerance on the view. A person's tolerance outranks an
-agent's.
+reason, as a tolerance on the asset the test is on. A person's
+tolerance outranks an agent's.
 
 ```glossql
-GLOSS orphan_check ON plant.downtime AS $${"tolerance": 0.02,
+GLOSS referential_integrity_check ON plant.downtime.machine_id -> plant.machines.machine_id AS $${"tolerance": 0.02,
   "basis": "two decommissioned machines are not in the machine register"}$$;
 ```
 

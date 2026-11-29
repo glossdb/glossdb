@@ -273,9 +273,9 @@ SELECT count(DISTINCT metric) FROM metric_series();
 ----
 1
 
-# --- the built-in tests: a metric over one table cannot fan out and has no join to check; its additivity is its additivity
+# --- the built-in tests: a metric over one table has no join to check; its additivity is its additivity
 
-# a metric joining two tables on a column whose values repeat on both sides fans out: the definition's own join and the columns' profiles are the evidence, and until they are profiled the test says so
+# a metric joining two tables on a column whose values repeat on both sides
 statement ok
 CREATE TABLE fin.notes AS SELECT CASE WHEN i < 90 THEN i ELSE i - 90 END AS line_id, 'note ' || i AS text FROM range(100) r(i);
 
@@ -284,6 +284,15 @@ CREATE TABLE fin.lines AS SELECT (i % 90) AS line_id, DATE '2024-01-01' + INTERV
 
 statement ok
 GLOSS noted_spend ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', l.booked)::DATE AS period, sum(l.amount) AS value FROM fin.lines l JOIN fin.notes n ON n.line_id = l.line_id GROUP BY ALL"}$$;
+
+# a join on a key whose values repeat on both sides is a fact on the join, not a red test: the relationship test is
+# yellow, names the join as repeating and hands the grain that settles it; the join test judges stated dates alone
+query TIBT
+SELECT state, len(from_json(evidence->'repeating', '["VARCHAR"]')), contains(evidence->>'fix', 'GLOSS entity ON fin.'),
+       (SELECT state FROM view_tests() WHERE view = 'noted_spend' AND test = 'join_test')
+FROM view_tests() WHERE view = 'noted_spend' AND test = 'relationship_test';
+----
+yellow	1	true	green
 
 # the same join with one side reduced to one row per line inside the definition cannot multiply rows: green, whatever the table holds, by GROUP BY and by the latest row per key alike
 statement ok
@@ -305,12 +314,29 @@ CREATE TABLE fin.orders AS SELECT i AS order_id, i % 100 AS customer_id, i % 5 A
 statement ok
 DECLARE RELATIONSHIP orders.customer_id -> customers.customer_id;
 
+# referential integrity is a test on each declared relationship: 20 of the 200 orders name a customer with no row
+query TRIT
+SELECT state, score, (evidence->>'rows')::INT, evidence->'keys'->0->>'key'
+FROM view_tests() WHERE test = 'referential_integrity_test' AND subject = 'fin.orders.customer_id -> fin.customers.customer_id';
+----
+red	0.2	40	80
+
+query TT
+SELECT level, contains(statement, 'IMPORT customers;') FROM next WHERE asset = 'fin.orders.customer_id -> fin.customers.customer_id' AND kind = 'test';
+----
+must	true
+
 statement ok
 GLOSS customer_sales ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', o.booked)::DATE AS period, sum(o.amount) AS value, c.name FROM fin.orders o JOIN fin.customers c ON c.customer_id = o.customer_id JOIN fin.regions g ON g.region_id = o.region_id GROUP BY ALL"}$$;
 
 # a relationship declared after its check ran has no result yet: the check is not applicable until it has
 statement ok
 DECLARE RELATIONSHIP orders.region_id -> regions.region_id;
+
+query T
+SELECT state FROM view_tests() WHERE test = 'referential_integrity_test' AND subject = 'fin.orders.region_id -> fin.regions.region_id';
+----
+green
 
 # a relationship between the tables the metric reads on columns it does not join on is not judged: every order misses its composite key, the rate stays that of the joins
 statement ok
@@ -369,7 +395,7 @@ fund	false
 object	false
 period	true
 
-# --- fan-out reads the join the definition makes: two tables read side by side with no join cannot fan out, whatever their columns share
+# --- two tables read side by side with no join: a metric over their union
 
 statement ok
 GLOSS all_lines ON fin AS $${"kind": "metric", "sql": "SELECT date_trunc('month', booked)::DATE AS period, count(*) AS value FROM (SELECT booked, line_id FROM fin.lines UNION ALL SELECT DATE '2024-01-01', line_id FROM fin.notes) GROUP BY ALL"}$$;
@@ -512,8 +538,22 @@ SELECT count(*) FROM fin.booked_by_business;
 ----
 60
 
+# no profile and no grain tell which side holds the key of two columns once: the fix states the grain
+query TT
+SELECT state, contains(evidence->>'fix', 'GLOSS entity ON fin.coa AS ')
+FROM view_tests() WHERE view = 'booked_by_business' AND test = 'relationship_test';
+----
+yellow	true
+
 statement ok
 GLOSS entity ON coa AS $${"value": "one account of one business", "role": "dimension", "grain": ["business_id", "code"]}$$;
+
+# the grain stated, the fix declares the relationship toward the side that holds each key once
+query T
+SELECT contains(evidence->>'fix', 'DECLARE RELATIONSHIP fin.txn.(account, business_id) -> fin.coa.(code, business_id);')
+FROM view_tests() WHERE view = 'booked_by_business' AND test = 'relationship_test';
+----
+true
 
 # --- completeness: a column a view serves that a load or a new definition empties, judged on each column. A
 # status code read out of the status text by a regex; a note filled on one row in ten. The check on a column reads

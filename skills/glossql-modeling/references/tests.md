@@ -15,7 +15,7 @@ SELECT view, test, subject, state, score, current, run FROM view_tests()
 
 `view_tests()` lists, per view, the tests on the view and on the
 tables and columns it reads, worst first. A table view and a single
-value have rows too: the built-in join, orphan and completeness tests, the tests on
+value have rows too: the built-in join, relationship and completeness tests, the tests on
 what they read and the tests you declared on them. A rule view has
 its `rule_test`. `not_run` means no result exists yet; `current` is
 false when something the stored result read changed after it was
@@ -38,10 +38,12 @@ your own, the annotation that records an accepted rate.
 ## The built-in tests
 
 The server runs these after a call that defines a view, annotates
-what a test reads, or loads a table the view reads. `join_test`,
-`orphan_test` and `relationship_test` run on every view the dataset
-serves (a table, a single value, a metric), and `completeness_test`
-on each of its columns. `measure_additivity_test` and `series_test`
+what a test reads, or loads a table the view reads. `join_test` and
+`relationship_test` run on every view the dataset serves (a table, a
+single value, a metric), and `completeness_test` on each of its
+columns. `referential_integrity_test` runs on each declared
+relationship, `grain_test` on each table whose `entity` states a
+grain. A test is red only against what is stated. `measure_additivity_test` and `series_test`
 run on each metric, since only a metric has a measure and a series.
 `rule_test` runs on each rule view. A plain view gets none. The
 server also runs what the tests read first:
@@ -50,23 +52,25 @@ serves, and the check of each relationship between the tables it reads.
 
 | Test | Red when | The usual fix |
 |---|---|---|
-| `join_test` | the view joins two tables on columns whose values repeat on both sides, so the join multiplies rows; or it reads an effective-dated table without both of its validity dates, so a row counts once per version | reduce one side to one row per key before the join; bound both dates in the join |
-| `orphan_test` | rows on a declared relationship the view joins over find no parent: an inner join drops them, an outer join keeps them with empty parent columns | fix the load (trim, pad, cast the key), or load the missing parents |
+| `join_test` | the view reads an effective-dated table (stated `validity`) without both of its validity dates, so a row counts once per version | bound both dates in the join |
+| `referential_integrity_test` | on a declared relationship: rows of its many side hold a key with no row on the other side, such as a code missing from its code table or crosswalk | fix the load (trim, pad, cast the key), or load the missing rows on the other side |
 | `completeness_test` | a load or a new definition emptied a column the view serves: its share of empty values rose by more than 0.1. It stays red until the column is filled again or the rate is accepted | where a table column it is computed from emptied too, fix the source or the load query; else correct the column's expression in the definition. Accept a rate that is right with `tolerance` on `completeness_check` on that column: the other columns stay held to 0.1 |
 | `measure_additivity_test` | the value column does not say how it adds up, or says additive where the SQL computes a ratio, an average or a distinct count | correct `additivity` in the definition |
-| `relationship_test` | never red; `yellow` where a join between two loaded tables has no declared relationship | the `DECLARE RELATIONSHIP` its fix names |
+| `relationship_test` | never red; `yellow` where a join between two loaded tables has no declared relationship. Its finding says which side holds each key once, or that the values repeat on both sides so each match multiplies rows | the `DECLARE RELATIONSHIP` its fix names, or the grain it states where no side holds each key once |
 | `series_test` | a metric serves no series: no column carries role `timestamp` or `measure`, or the period column has no grain | the annotation its fix names, such as `time_grains` |
 | `rule_test` | a rule view returns more rows than a person accepted | fix the load or the definition the rule reads; a person accepts a count |
 | `grain_test` | on a loaded table whose `entity` states a `grain`: a key repeats in the loaded rows | keep one row per key in the load query, or state the grain the rows have |
 
-`orphan_test` reads declared relationships only: `next` lists each
-join a view makes between two loaded tables with no declared
-relationship, with the `DECLARE RELATIONSHIP` to run. `join_test`
-judges a join on several columns on its key as a whole; where no
-unique column and no stated grain says which side holds each key
-once, it is `yellow` and its fix states the grain. It judges a join on
-an effective-dated table by its validity dates once the table is
-marked as such:
+Referential integrity is tested on declared relationships only:
+`next` lists each join a view makes between two loaded tables with no
+declared relationship, with the `DECLARE RELATIONSHIP` to run.
+`relationship_test` judges a join on several columns on its key as a
+whole; where no unique column and no stated grain says which side
+holds each key once, its fix states the grain. A join that repeats
+rows is a fact it shows, not a red test: settle it with a grain, a
+relationship, or one row per key in the definition. `join_test` judges
+a join on an effective-dated table by its validity dates once the
+table is marked as such:
 
 ```glossql
 GLOSS validity ON price_list AS $${"valid_from": "valid_from", "valid_to": "valid_to"}$$;
@@ -78,7 +82,7 @@ statement in `next` carries the rate. A person's tolerance outranks
 yours, so they can overrule it:
 
 ```glossql
-GLOSS orphan_check ON logistics.parcels_delivered AS $${"tolerance": 0.1, "basis": "depot 099 closed in 2025 and is not in the depot list"}$$;
+GLOSS referential_integrity_check ON logistics.parcels.depot_id -> logistics.depots.depot_id AS $${"tolerance": 0.1, "basis": "depot 099 closed in 2025 and is not in the depot list"}$$;
 ```
 
 Do not change a definition only to make a test green. Fix what is

@@ -259,9 +259,10 @@ An add-on kit's reads and tests are on its skill page,
 `skill://<kit>/SKILL.md`, served where the server loads the kit
 ([kits](../extending/kits.md#add-on-kits)).
 
-`orphan_test` names the keys that find no parent on each relationship
-the view joins over, the three with the most rows, from the
-relationship's `relationship_coherence`. The keys are values from the
+`referential_integrity_test` is on each declared relationship. It
+names the keys of its many side that find no row on the other side,
+the three with the most rows, from the relationship's
+`relationship_coherence`. The keys are values from the
 data, each cut to its first 100 characters; a key of two columns is a
 JSON list.
 

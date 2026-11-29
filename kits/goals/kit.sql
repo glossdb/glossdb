@@ -16,9 +16,8 @@
 -- (view_tests()), whatever the kind of view: each test's check, and
 -- before it (ord 1) every result the check's body reads, at the place it
 -- names from the test's subject, as the function's stored `reads` say
--- (join_check reads the profile of the columns a view joins on,
--- orphan_check the coherence of the relationships between the tables it
--- reads); the profile of each column a view scans, which load_changes()
+-- (relationship_check reads the profile of the columns a view joins on,
+-- referential_integrity_check the coherence of its relationship); the profile of each column a view scans, which load_changes()
 -- compares to say what a load changed under the view; and the measurement a metric's row names as not run (the grain
 -- of its period column); then (ord 3) each test's result on
 -- each subject that holds a value of its property, or will once a result

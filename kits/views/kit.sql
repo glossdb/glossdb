@@ -457,17 +457,18 @@ ORDER BY f.metric;
 --===------------------------------------------------------------------===--
 -- The built-in tests on a view: what can break its rows or its number,
 -- checked against its definition and the evidence the quality kit
--- stored, never against the data again. join_check is a join that
--- repeats rows, orphan_check referential integrity on the declared
--- joins, both on every view the dataset serves (a table, a single value, a
--- metric); completeness_check a column a load or a new definition emptied,
+-- stored, never against the data again. join_check is an effective-dated
+-- table read without bounding its stated validity dates, relationship_check
+-- a join with no declared relationship, both on every view the dataset
+-- serves (a table, a single value, a metric); referential_integrity_check
+-- is on each declared relationship; completeness_check a column a load or a
+-- new definition emptied,
 -- on each column of every served view;
 -- additivity_check the additivity of a metric's value, which only a
 -- metric has. Each is a measurement over the view,
 -- `SELECT <check>() FROM <dataset>.<view>`, whose breach_rate
 -- rate_tolerance scores: 0 is green. A check whose evidence is not
--- stored yet says so in `reason` and serves no rate, which reads yellow;
--- a view over one table cannot fan out and has no join to check. A
+-- stored yet says so in `reason` and serves no rate, which reads yellow. A
 -- person who accepts a result records a tolerance at or above it on the
 -- subject the result is on; their value outranks the agent's. `x-subject:
 -- view` marks a test view_tests() expects on every served view, run or not, and on
@@ -617,29 +618,17 @@ $$ RETURNS grain_check;
 
 DECLARE TEST grain_test ON grain_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
 
--- join_check: a join in the view repeats rows. Two ways: the view
--- joins two tables on columns whose values repeat on both sides, so each
--- match multiplies rows (join fan-out); or it reads an effective-dated
--- table without bounding both validity dates, so a key counts once per
--- version. The join columns come from the definition's own plan, whether
--- a column repeats from its stored column_profile, which the server runs
--- for a view's join columns. A join on several columns is judged on its
--- key as a whole, the pairs of one join between two tables: a side holds
--- each key once where one of its columns is unique, or where its columns
--- hold the grain its table's `entity` states (which grain_check tests at
--- each load); where neither side does, the profiles cannot tell, and the
--- check is not applicable until a grain is stated. A side the definition reduces to one row
--- per value before the join (grouped by the join columns, DISTINCT on
--- them, or the latest row per value by row_number() = 1) does not repeat,
--- whatever its table holds. A join on an effective-dated table repeats its
--- key by design: its validity dates judge it. A view that joins nothing
--- and reads no effective-dated table cannot repeat rows.
+-- join_check: a view reads an effective-dated table, one whose
+-- `validity` is stated, without bounding both validity dates, so a key
+-- counts once per version. The columns read come from the definition's own
+-- plan. Whether a join repeats rows on keys that repeat on both sides is a
+-- fact relationship_check shows with the statement that settles it, not a
+-- judgement here.
 DECLARE PROPERTY join_check WITH $${
-  "description": "A join in the view must not repeat rows. Fails where the view joins two tables on columns whose values repeat on both sides, or reads a table with validity dates without bounding both, so a key counts once per version.",
+  "description": "A view that reads a table with stated validity dates bounds both, so a key counts once per period, not once per version.",
   "type": "object", "x-subject": "view",
   "properties": {"applicable": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
                  "breach_rate": {"type": ["number", "null"]},
-                 "pairs": {"type": ["array", "null"], "items": {"type": "string"}},
                  "tables": {"type": ["array", "null"], "items": {"type": "string"}},
                  "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
                  "tolerance": {"type": "number"}, "basis": {"type": "string"}}
@@ -650,117 +639,29 @@ DECLARE FUNCTION join_check FOR GLOBAL AS $$
   scans AS (
     SELECT DISTINCT r.table_name, r.columns FROM d, unnest(d.reads) t(r)
     WHERE split_part(r.table_name, '.', 1) = split_part($subject, '.', 1)),
-  n AS (SELECT count(*) AS tables FROM scans),
-  -- a view that reads no loaded table, a constant, plans and has nothing to join
-  plans AS (SELECT coalesce(max(len(columns)), 0) > 0 AS ok FROM d),
+  -- a view that reads no loaded table, a constant, plans and has nothing to bound
+  state AS (
+    SELECT (SELECT count(*) FROM scans) > 0 OR coalesce((SELECT max(len(columns)) FROM d), 0) > 0 AS applicable,
+           (SELECT redefine_statement(view) FROM d) AS redefine),
   dated AS (
     SELECT asset AS table_path, value->>'valid_from' AS valid_from, value->>'valid_to' AS valid_to
     FROM annotations('validity', 'its sources') WHERE value IS NOT NULL),
   undated AS (
     SELECT DISTINCT split_part(s.table_name, '.', 2) || ' (' || x.valid_from || ', ' || x.valid_to || ')' AS scan
     FROM scans s JOIN dated x ON x.table_path = s.table_name
-    WHERE NOT (list_contains(s.columns, x.valid_from) AND list_contains(s.columns, x.valid_to))),
-  owners AS (
-    SELECT DISTINCT r.table_name, r.table_name || '.' || c AS column_path FROM d, unnest(d.reads) t(r), unnest(r.columns) u(c)),
-  sided AS (
-    SELECT j.left_column, j.right_column, j.join_number, j.left_unique OR j.right_unique AS reduced,
-           l.table_name AS left_table, r.table_name AS right_table
-    FROM d, unnest(d.joins) t(j)
-    LEFT JOIN owners l ON l.column_path = j.left_column LEFT JOIN owners r ON r.column_path = j.right_column),
-  joins AS (
-    SELECT * FROM sided
-    WHERE left_table IS DISTINCT FROM right_table
-      AND coalesce(left_table NOT IN (SELECT table_path FROM dated), true)
-      AND coalesce(right_table NOT IN (SELECT table_path FROM dated), true)),
-  profiles AS (
-    SELECT asset AS subject, try_cast(json_extract(value, '$.distinct') AS BIGINT) AS distinct_values,
-           round(try_cast(json_extract(value, '$.total') AS DOUBLE) * (1 - coalesce(try_cast(json_extract(value, '$.null_ratio') AS DOUBLE), 0))) AS filled
-    FROM results('column_profile', 'the columns it joins on') WHERE value IS NOT NULL OR error IS NOT NULL),
-  -- the entity each table the view reads states, and its grain
-  entities AS (
-    SELECT asset AS table_path, value AS entity,
-           CASE WHEN json_array_length(value->'grain') > 0 THEN from_json(value->'grain', '["VARCHAR"]') END AS grain
-    FROM annotations('entity', 'its sources') WHERE value IS NOT NULL AND state IN ('current', 'stale')),
-  pairs AS (
-    SELECT j.*, l.subject IS NOT NULL AS left_profiled, r.subject IS NOT NULL AS right_profiled,
-           coalesce(l.distinct_values < l.filled, false) AS left_repeats, coalesce(r.distinct_values < r.filled, false) AS right_repeats
-    FROM joins j LEFT JOIN profiles l ON l.subject = j.left_column LEFT JOIN profiles r ON r.subject = j.right_column),
-  -- a join's key: its pairs between the same two tables
-  keys AS (
-    SELECT join_number, left_table, right_table, count(*) AS width,
-           list(left_column ORDER BY left_column, right_column) AS lefts, list(right_column ORDER BY left_column, right_column) AS rights,
-           bool_or(reduced) AS reduced, bool_and(left_profiled AND right_profiled) AS profiled,
-           bool_and(left_repeats) AND bool_and(right_repeats) AS both_repeat,
-           bool_or(left_profiled AND NOT left_repeats) AS left_column_once, bool_or(right_profiled AND NOT right_repeats) AS right_column_once
-    FROM pairs GROUP BY join_number, left_table, right_table),
-  judged AS (
-    SELECT k.*,
-           k.reduced OR k.left_column_once OR coalesce(list_has_all(list_transform(k.lefts, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', '')), l.grain), false)
-             OR k.right_column_once OR coalesce(list_has_all(list_transform(k.rights, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', '')), r.grain), false) AS once,
-           l.entity AS left_entity, r.entity AS right_entity
-    FROM keys k LEFT JOIN entities l ON l.table_path = k.left_table LEFT JOIN entities r ON r.table_path = k.right_table),
-  -- a single column repeats where both profiles say so; a key of several columns holds once on a
-  -- side, or the profiles cannot tell
-  decided AS (
-    SELECT *, CASE WHEN width = 1 THEN reduced OR profiled ELSE once OR profiled END AS measured,
-           CASE WHEN width = 1 THEN NOT reduced AND both_repeat ELSE false END AS repeats,
-           width > 1 AND profiled AND NOT once AS untold,
-           CASE WHEN width = 1 THEN regexp_replace(lefts[1], '^[^.]*\.', '') || ' ~ ' || regexp_replace(rights[1], '^[^.]*\.', '')
-                ELSE split_part(left_table, '.', 2) || '.(' || list_aggregate(list_transform(lefts, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', '')), 'string_agg', ', ')
-                     || ') ~ ' || split_part(right_table, '.', 2) || '.(' || list_aggregate(list_transform(rights, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', '')), 'string_agg', ', ') || ')' END AS pair
-    FROM judged),
-  unprofiled AS (
-    SELECT string_agg(DISTINCT c, ', ' ORDER BY c) AS columns
-    FROM (SELECT p.left_column AS c FROM pairs p JOIN decided k USING (join_number, left_table, right_table) WHERE NOT k.measured AND NOT p.left_profiled
-          UNION SELECT p.right_column FROM pairs p JOIN decided k USING (join_number, left_table, right_table) WHERE NOT k.measured AND NOT p.right_profiled)),
-  repeating AS (SELECT DISTINCT pair FROM decided WHERE repeats),
-  untold AS (SELECT DISTINCT pair, left_table, right_table, lefts, rights, left_entity, right_entity FROM decided WHERE untold),
-  state AS (
-    SELECT (n.tables > 0 OR plans.ok)
-             AND (EXISTS (SELECT 1 FROM undated) OR NOT EXISTS (SELECT 1 FROM decided WHERE NOT measured OR untold)) AS applicable,
-           EXISTS (SELECT 1 FROM repeating) AS fans, EXISTS (SELECT 1 FROM undated) AS versions,
-           EXISTS (SELECT 1 FROM decided WHERE NOT measured) AS unmeasured,
-           (SELECT redefine_statement(view) FROM d) AS redefine
-    FROM n, plans)
+    WHERE NOT (list_contains(s.columns, x.valid_from) AND list_contains(s.columns, x.valid_to)))
   SELECT state.applicable,
-         CASE WHEN n.tables = 0 AND NOT state.applicable THEN 'its definition does not plan'
-              WHEN NOT state.applicable AND state.unmeasured THEN 'the join columns are not profiled yet: run column_profile() over ' || (SELECT columns FROM unprofiled)
-              WHEN NOT state.applicable
-                THEN split_part($subject, '.', 2) || ' joins on ' || (SELECT string_agg(pair, ', ' ORDER BY pair) FROM untold)
-                     || ': a key of several columns is judged as a whole, and neither a unique column nor a stated grain says which side holds each key once' END AS reason,
-         CASE WHEN NOT state.applicable THEN NULL WHEN state.fans OR state.versions THEN 1.0 ELSE 0.0 END AS breach_rate,
-         (SELECT list(pair ORDER BY pair) FROM repeating) AS pairs,
+         CASE WHEN NOT state.applicable THEN 'its definition does not plan' END AS reason,
+         CASE WHEN state.applicable THEN CASE WHEN EXISTS (SELECT 1 FROM undated) THEN 1.0 ELSE 0.0 END END AS breach_rate,
          (SELECT list(scan ORDER BY scan) FROM undated) AS tables,
-         nullif(concat_ws('; ',
-           CASE WHEN state.fans
-                THEN split_part($subject, '.', 2) || ' joins on ' || (SELECT string_agg(pair, ', ' ORDER BY pair) FROM repeating)
-                     || ', and the values repeat on both sides, so each match multiplies rows' END,
-           CASE WHEN state.versions
-                THEN split_part($subject, '.', 2) || ' reads ' || (SELECT string_agg(scan, ', ' ORDER BY scan) FROM undated)
-                     || ' without bounding both validity dates, so a row counts once per version' END), '') AS finding,
-         CASE WHEN state.fans OR state.versions THEN concat_ws(chr(10),
-           CASE WHEN state.fans
-                THEN '-- make one side of the join one row per value: join through the table that holds the key once, or keep one row per key in a subquery (the latest row per key, or GROUP BY the key).' END,
-           CASE WHEN state.versions
-                THEN '-- bound both validity dates by the period (valid_from <= period AND valid_to > period).' END,
-           '-- Then record the definition again:',
+         (SELECT split_part($subject, '.', 2) || ' reads ' || string_agg(scan, ', ' ORDER BY scan)
+                 || ' without bounding both validity dates, so a row counts once per version' FROM undated HAVING count(*) > 0) AS finding,
+         CASE WHEN EXISTS (SELECT 1 FROM undated) THEN concat_ws(chr(10),
+           '-- bound both validity dates by the period (valid_from <= period AND valid_to > period), then record the definition again:',
            state.redefine,
-           CASE WHEN state.fans
-                THEN '-- where one of the tables holds a row per version, say so, and this check judges the join by its validity dates:' || chr(10)
-                     || '-- ' || main.gloss_statement('validity', '<table>', '{"valid_from": "<column>", "valid_to": "<column>"}') END,
            '-- where the join is meant as it is, accept it with the reason:',
-           '-- ' || main.gloss_statement('join_check', $subject, '{"tolerance": 1.0, "basis": "<why the join is meant>"}'))
-              WHEN NOT state.applicable AND NOT state.unmeasured AND EXISTS (SELECT 1 FROM untold) THEN concat_ws(chr(10),
-           '-- state the grain of the table that holds each key once; the server tests it at each load, and this check judges the join by it:',
-           (SELECT string_agg(main.gloss_statement('entity', right_table,
-                     json_merge_patch(coalesce(right_entity::VARCHAR, '{"value": "<what one row is>", "role": "<fact|dimension>"}'),
-                       json_object('grain', list_transform(rights, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', ''))))::VARCHAR)
-                     || chr(10) || '-- where ' || split_part(left_table, '.', 2) || ' holds each key once instead:' || chr(10) || '-- '
-                     || main.gloss_statement('entity', left_table,
-                     json_merge_patch(coalesce(left_entity::VARCHAR, '{"value": "<what one row is>", "role": "<fact|dimension>"}'),
-                       json_object('grain', list_transform(lefts, lambda c: regexp_replace(c, '^[^.]*\.[^.]*\.', ''))))::VARCHAR),
-                   chr(10) ORDER BY pair) FROM untold)) END AS fix
-  FROM n, state
+           '-- ' || main.gloss_statement('join_check', $subject, '{"tolerance": 1.0, "basis": "<why the join is meant>"}')) END AS fix
+  FROM state
 $$ RETURNS join_check;
 
 DECLARE TEST join_test ON join_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
@@ -843,85 +744,58 @@ $$ RETURNS additivity_check;
 
 DECLARE TEST measure_additivity_test ON additivity_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
 
--- orphan_check: the share of rows on a declared relationship the view
--- joins over whose key finds no parent, from the coherence result stored
--- on each relationship (relationship_coherence), with the keys that find
--- none (the three with the most rows, and how many); an inner join drops them,
--- an outer join keeps them with empty parent columns. A relationship is joined over
--- when each of its columns is among the columns the definition joins on;
--- one between the tables it reads on other columns is not judged. Where
--- the view joins over no declared relationship there is nothing to
--- check; where one has no coherence result yet, the check is not
--- applicable until it has.
-DECLARE PROPERTY orphan_check WITH $${
-  "description": "Referential integrity on the relationships the view joins over: the share of rows whose key finds no parent row.",
-  "type": "object", "x-subject": "view",
+-- referential_integrity_check, on each declared relationship: each key
+-- of its many side finds its row on the other side, by the relationship's
+-- stored relationship_coherence, which the server computes after each load
+-- (x-subject: relationship). A code table or a crosswalk (source code,
+-- target code) is the other side of a relationship from the column that
+-- holds the codes. breach_rate is the share of rows whose key finds no row;
+-- a person accepts a share with a tolerance and the reason.
+DECLARE PROPERTY referential_integrity_check WITH $${
+  "description": "Each key on the many side of a declared relationship finds its row on the other side: every code is in its code table or crosswalk.",
+  "type": "object", "x-subject": "relationship",
   "properties": {"applicable": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
-                 "breach_rate": {"type": ["number", "null"]},
-                 "edges": {"type": ["array", "null"], "items": {"type": "object"}},
+                 "breach_rate": {"type": ["number", "null"]}, "rows": {"type": ["integer", "null"]},
+                 "keys": {"type": ["array", "null"], "items": {"type": "object"}},
                  "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
                  "tolerance": {"type": "number"}, "basis": {"type": "string"}}
-}$$ AS FACT ON TABLE;
+}$$ AS FACT ON RELATIONSHIP;
 
-DECLARE FUNCTION orphan_check FOR GLOBAL AS $$
-  WITH d AS (SELECT * FROM definition('itself')),
-  reads AS (SELECT DISTINCT split_part(r.table_name, '.', 2) AS table_name FROM d, unnest(d.reads) t(r)
-            WHERE split_part(r.table_name, '.', 1) = split_part($subject, '.', 1)),
-  n AS (SELECT count(*) AS tables, string_agg(table_name, ', ' ORDER BY table_name) AS names FROM reads),
-  -- a view that reads no loaded table, a constant, plans and has no key to check
-  plans AS (SELECT coalesce(max(len(columns)), 0) > 0 AS ok FROM d),
-  joined AS (SELECT DISTINCT side AS column_path FROM d, unnest(d.joins) t(j), unnest([j.left_column, j.right_column]) u(side)),
-  coherence AS (
-    SELECT asset AS relationship, value,
-           regexp_extract(asset, '^[^.]+\.([^.]+)\.', 1) AS left_table,
-           regexp_extract(asset, ' <?-> [^.]+\.([^.]+)\.', 1) AS right_table
-    FROM results('relationship_coherence', 'its relationships')),
-  endpoints AS (
-    SELECT c.relationship, regexp_extract(e.side, '^([^.]+\.[^.]+)\.', 1) || '.' || trim(k.name) AS column_path
-    FROM coherence c, unnest(regexp_split_to_array(c.relationship, ' <?-> ')) e(side),
-         unnest(string_split(trim(regexp_replace(e.side, '^[^.]+\.[^.]+\.', ''), '()'), ',')) k(name)),
-  rels AS (
-    SELECT * FROM coherence c
-    WHERE NOT EXISTS (SELECT 1 FROM endpoints e WHERE e.relationship = c.relationship
-                      AND e.column_path NOT IN (SELECT column_path FROM joined))),
-  declared AS (SELECT * FROM rels WHERE left_table <> right_table),
-  mine AS (
-    SELECT relationship, try_cast(json_extract(value, '$.orphan_rate') AS DOUBLE) AS orphan_rate,
-           coalesce(from_json(value->'orphan_keys', '[{"key": "VARCHAR", "rows": "BIGINT"}]'), []) AS orphan_keys,
-           try_cast(value->>'orphan_distinct' AS BIGINT) AS orphan_distinct
-    FROM rels WHERE value IS NOT NULL)
-  SELECT CASE WHEN n.tables = 0 THEN plans.ok WHEN n.tables = 1 THEN true
-              WHEN NOT EXISTS (SELECT 1 FROM declared) THEN true
-              ELSE NOT EXISTS (SELECT 1 FROM declared WHERE value IS NULL) END AS applicable,
-         CASE WHEN n.tables = 0 AND NOT plans.ok THEN 'its definition does not plan'
-              WHEN n.tables > 1 AND NOT EXISTS (SELECT 1 FROM declared) THEN 'no declared relationship is among the joins of the tables the view scans (' || n.names || '): nothing to check'
-              WHEN n.tables > 1 AND EXISTS (SELECT 1 FROM declared WHERE value IS NULL)
-                THEN 'no coherence result is stored for ' || (SELECT string_agg(relationship, ', ' ORDER BY relationship) FROM declared WHERE value IS NULL)
-                     || ': run relationship_coherence() over each' END AS reason,
-         CASE WHEN n.tables = 1 OR (n.tables = 0 AND plans.ok) THEN 0.0
-              WHEN n.tables > 1 AND NOT EXISTS (SELECT 1 FROM declared) THEN 0.0
-              WHEN n.tables > 1 AND NOT EXISTS (SELECT 1 FROM declared WHERE value IS NULL) THEN coalesce((SELECT max(orphan_rate) FROM mine), 0.0) END AS breach_rate,
-         (SELECT list({'relationship': relationship, 'orphan_rate': orphan_rate, 'orphan_keys': orphan_keys, 'orphan_distinct': orphan_distinct}
-                      ORDER BY relationship) FROM mine) AS edges,
-         CASE WHEN EXISTS (SELECT 1 FROM mine WHERE orphan_rate > 0)
-              THEN (SELECT string_agg(round(orphan_rate * 100, 1) || '% of rows on ' || relationship
-                                      || CASE WHEN len(orphan_keys) > 0
-                                              THEN ' (' || list_aggregate(list_transform(orphan_keys, lambda k: k.key || ': ' || k.rows
-                                                         || CASE WHEN k.rows = 1 THEN ' row' ELSE ' rows' END), 'string_agg', ', ')
-                                                   || CASE WHEN orphan_distinct > len(orphan_keys) THEN '; ' || orphan_distinct || ' keys in all' ELSE '' END || ')'
-                                              ELSE '' END, ', ' ORDER BY relationship) FROM mine WHERE orphan_rate > 0)
-                   || ' find no parent: an inner join drops them, an outer join keeps them with empty parent columns' END AS finding,
-         CASE WHEN EXISTS (SELECT 1 FROM mine WHERE orphan_rate > 0)
-              THEN concat_ws(chr(10),
-                '-- add each key to the parent table at its source (a code table, a mapping table), then load that table again:',
-                (SELECT string_agg(DISTINCT 'IMPORT ' || regexp_extract(relationship, ' <?-> ([^.]+\.[^.]+)\.', 1) || ';', chr(10))
-                 FROM mine WHERE orphan_rate > 0),
-                '-- where a person accepts the rows without a parent, record the rate with their reason:',
-                '-- ' || main.gloss_statement('orphan_check', $subject, '{"tolerance": ' || (SELECT max(orphan_rate) FROM mine) || ', "basis": "<why these rows have no parent>"}')) END AS fix
-  FROM n, plans
-$$ RETURNS orphan_check;
+DECLARE FUNCTION referential_integrity_check FOR GLOBAL AS $$
+  WITH m AS (
+    SELECT coalesce((value->>'applicable')::BOOLEAN, false) AS applicable, value->>'reason' AS reason,
+           coalesce(try_cast(value->>'orphan_rate' AS DOUBLE), 0.0) AS orphan_rate,
+           coalesce(try_cast(value->>'orphans' AS BIGINT), 0) AS orphans,
+           coalesce(from_json(value->'orphan_keys', '[{"key": "VARCHAR", "rows": "BIGINT"}]'), []) AS keys,
+           try_cast(value->>'orphan_distinct' AS BIGINT) AS distinct_keys
+    FROM results('relationship_coherence', 'itself') WHERE value IS NOT NULL),
+  sides AS (
+    SELECT split_part(split_part($subject, ' -> ', 1), '.', 2) || '.' || regexp_replace(split_part($subject, ' -> ', 1), '^[^.]+\.[^.]+\.', '') AS many,
+           split_part(split_part($subject, ' -> ', 2), '.', 2) AS other,
+           contains($subject, ' -> ') AS pair),
+  j AS (SELECT m.*, sides.* FROM sides LEFT JOIN m ON true)
+  SELECT coalesce(applicable, false) AND pair AS applicable,
+         CASE WHEN NOT pair THEN 'a one-to-one relationship has no many side to test'
+              WHEN applicable IS NULL THEN 'no coherence result is stored yet'
+              WHEN NOT applicable THEN reason END AS reason,
+         CASE WHEN applicable AND pair THEN orphan_rate END AS breach_rate,
+         CASE WHEN applicable AND pair THEN orphans END AS rows,
+         CASE WHEN applicable AND pair THEN keys END AS keys,
+         CASE WHEN applicable AND pair AND orphans > 0
+              THEN orphans || CASE WHEN orphans = 1 THEN ' row' ELSE ' rows' END || ' of ' || many
+                   || CASE WHEN orphans = 1 THEN ' holds' ELSE ' hold' END || ' a key with no row in ' || other
+                   || CASE WHEN len(keys) > 0 THEN ': ' || array_to_string(list_transform(keys[1:5], lambda k: k.key || ' (' || k.rows || ')'), ', ') ELSE '' END
+                   || coalesce(CASE WHEN distinct_keys > len(keys) THEN '; ' || distinct_keys || ' keys in all' END, '') END AS finding,
+         CASE WHEN applicable AND pair AND orphans > 0 THEN concat_ws(chr(10),
+           '-- add each key to ' || other || ' at its source and load it again, or correct the key at the source of ' || split_part(many, '.', 1) || ':',
+           'IMPORT ' || main.quoted_name(other) || ';',
+           '-- where a person accepts the rows without a match, record the rate with their reason:',
+           '-- ' || main.gloss_statement('referential_integrity_check', $subject, '{"tolerance": ' || ceil(orphan_rate * 1000) / 1000
+                    || ', "basis": "<why these keys have no row>"}')) END AS fix
+  FROM j
+$$ RETURNS referential_integrity_check;
 
-DECLARE TEST orphan_test ON orphan_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
+DECLARE TEST referential_integrity_test ON referential_integrity_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
 
 -- completeness_check: a column a view serves that a load or a new
 -- definition emptied, one result per column: whether a column can be used
@@ -1034,23 +908,26 @@ CREATE OR REPLACE MACRO main.relationship_side(ds, t, cols, quoted) AS
   || CASE WHEN len(cols) = 1 THEN '' ELSE ')' END;
 
 -- relationship_check: each join the view makes between two loaded tables
--- has a declared relationship, so the orphan check
--- can test its keys. A join is the pairs of columns of one join between two
+-- has a declared relationship, which referential_integrity_test tests at
+-- each load. A join is the pairs of columns of one join between two
 -- tables; a relationship covers it where its pairs are the join's, either
--- way round. Where one is missing, the result has no rate (yellow), the
--- finding names the join and the fix declares the relationship: from the
--- side that repeats the key to the side that holds it once, as a stored
--- column_profile (a unique column) or the table's stated grain says; where
--- neither does, in the join's order, left to right. Green where every join
--- is covered. It is computed again when the view's definition, the
+-- way round. Where one is missing, the result has no rate (yellow), and the
+-- finding says per join what the stored column_profile of its columns and
+-- the grains of its tables tell: which side holds each key once, that the
+-- values repeat on both sides so each match multiplies rows (`repeating`),
+-- or that nothing tells. The fix declares the relationship, from the side
+-- that repeats the key to the side that holds it once, or, where no side
+-- does, states the grain that settles it. Green where every join is
+-- covered. It is computed again when the view's definition, the
 -- relationships of the tables it reads, the profiles of its join columns
 -- or the grains of its tables change.
 DECLARE PROPERTY relationship_check WITH $${
-  "description": "Each join the view makes between two loaded tables has a declared relationship.",
+  "description": "Each join the view makes between two loaded tables has a declared relationship; where none is, the join says which side holds each key once, or that each match multiplies rows.",
   "type": "object", "x-subject": "view",
   "properties": {"applicable": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
                  "breach_rate": {"type": ["number", "null"]},
                  "joins": {"type": ["array", "null"], "items": {"type": "string"}},
+                 "repeating": {"type": ["array", "null"], "items": {"type": "string"}},
                  "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
                  "tolerance": {"type": "number"}, "basis": {"type": "string"}}
 }$$ AS FACT ON TABLE;
@@ -1081,44 +958,60 @@ DECLARE FUNCTION relationship_check FOR GLOBAL AS $$
     SELECT * FROM (SELECT *, main.pairs_key(lt, rt, lc, rc) AS key FROM joined)
     WHERE key NOT IN (SELECT key FROM declared WHERE key IS NOT NULL)
     QUALIFY row_number() OVER (PARTITION BY key ORDER BY join_number) = 1),
+  -- each join column's stored profile: whether its values repeat
+  profiled AS (
+    SELECT split_part(asset, '.', 2) AS t, split_part(asset, '.', 3) AS c,
+           (value->>'distinct')::BIGINT < round((value->>'total')::DOUBLE * (1 - coalesce((value->>'null_ratio')::DOUBLE, 0))) AS repeats
+    FROM results('column_profile', 'the columns it joins on') WHERE value IS NOT NULL AND (value->>'total')::BIGINT > 0),
+  entities AS (
+    SELECT split_part(asset, '.', 2) AS t, value AS entity,
+           CASE WHEN json_array_length(value->'grain') > 0 THEN from_json(value->'grain', '["VARCHAR"]') END AS grain
+    FROM annotations('entity', 'its sources') WHERE value IS NOT NULL AND state IN ('current', 'stale')),
   -- a side holds each key once: a unique column by its stored profile, or the grain its table's entity states
   held_once AS (
-    SELECT split_part(asset, '.', 2) AS t, [split_part(asset, '.', 3)] AS cols
-    FROM results('column_profile', 'the columns it joins on')
-    WHERE value IS NOT NULL AND (value->>'total')::BIGINT > 0
-      AND (value->>'distinct')::BIGINT >= round((value->>'total')::DOUBLE * (1 - coalesce((value->>'null_ratio')::DOUBLE, 0)))
+    SELECT t, [c] AS cols FROM profiled WHERE NOT repeats
     UNION ALL
-    SELECT split_part(asset, '.', 2), from_json(value->'grain', '["VARCHAR"]') FROM annotations('entity', 'its sources')
-    WHERE value IS NOT NULL AND state IN ('current', 'stale') AND json_array_length(value->'grain') > 0),
+    SELECT t, grain FROM entities WHERE grain IS NOT NULL),
   sided AS (
     SELECT u.*,
            EXISTS (SELECT 1 FROM held_once h WHERE h.t = u.lt AND list_has_all(u.lc, h.cols)) AS left_once,
-           EXISTS (SELECT 1 FROM held_once h WHERE h.t = u.rt AND list_has_all(u.rc, h.cols)) AS right_once
+           EXISTS (SELECT 1 FROM held_once h WHERE h.t = u.rt AND list_has_all(u.rc, h.cols)) AS right_once,
+           -- a key of one column whose values repeat on both sides by their profiles: each match multiplies rows
+           len(u.lc) = 1 AND EXISTS (SELECT 1 FROM profiled p WHERE p.t = u.lt AND p.c = u.lc[1] AND p.repeats)
+             AND EXISTS (SELECT 1 FROM profiled p WHERE p.t = u.rt AND p.c = u.rc[1] AND p.repeats) AS both_repeat
     FROM undeclared u),
   -- from the side that repeats the key to the side that holds it once
   directed AS (
-    SELECT key, left_once, right_once,
+    SELECT key, left_once, right_once, both_repeat AND NOT left_once AND NOT right_once AS fans,
            CASE WHEN left_once AND NOT right_once THEN rt ELSE lt END AS ft, CASE WHEN left_once AND NOT right_once THEN rc ELSE lc END AS fc,
            CASE WHEN left_once AND NOT right_once THEN lt ELSE rt END AS tt, CASE WHEN left_once AND NOT right_once THEN lc ELSE rc END AS tc,
            CASE WHEN left_once AND right_once THEN ' <-> ' ELSE ' -> ' END AS op
     FROM sided),
   said AS (
-    SELECT key, main.relationship_side(ds.d, ft, fc, false) || op || main.relationship_side(ds.d, tt, tc, false) AS relationship,
+    SELECT d.key, d.fans, main.relationship_side(ds.d, ft, fc, false) || op || main.relationship_side(ds.d, tt, tc, false) AS relationship,
            'the join of ' || ft || ' and ' || tt || ' on '
-             || array_to_string(list_transform(range(1, len(fc) + 1), lambda i: ft || '.' || fc[i] || ' = ' || tt || '.' || tc[i]), ' and ') AS join_,
-           CASE WHEN left_once AND right_once THEN '-- each side holds each key once'
-                WHEN left_once OR right_once THEN '-- ' || tt || ' holds each key once'
-                ELSE '-- no stored profile or grain says which side holds each key once: the direction is the join''s, left to right; where '
-                     || ft || ' holds each key once, write it the other way round' END
-             || '. Declare the relationship, and the server checks each key against the data:' || chr(10)
-             || 'DECLARE RELATIONSHIP ' || main.relationship_side(ds.d, ft, fc, true) || op || main.relationship_side(ds.d, tt, tc, true) || ';' AS statement
-    FROM directed, ds)
+             || array_to_string(list_transform(range(1, len(fc) + 1), lambda i: ft || '.' || fc[i] || ' = ' || tt || '.' || tc[i]), ' and ')
+             || CASE WHEN left_once AND right_once THEN ' (each side holds each key once)'
+                     WHEN left_once OR right_once THEN ' (' || tt || ' holds each key once)'
+                     WHEN fans THEN ' (the values repeat on both sides, so each match multiplies rows)'
+                     ELSE ' (no stored profile or grain says which side holds each key once)' END AS join_,
+           CASE WHEN left_once OR right_once
+                THEN '-- declare the relationship, and the server tests each key against the data at each load:' || chr(10)
+                     || 'DECLARE RELATIONSHIP ' || main.relationship_side(ds.d, ft, fc, true) || op || main.relationship_side(ds.d, tt, tc, true) || ';'
+                ELSE '-- where ' || tt || ' holds each key once, state its grain; the server tests it at each load, and the relationship follows:' || chr(10)
+                     || main.gloss_statement('entity', ds.d || '.' || tt,
+                          json_merge_patch(coalesce(e.entity::VARCHAR, '{"value": "<what one row is>", "role": "<fact|dimension>"}'),
+                                           json_object('grain', tc))::VARCHAR) || chr(10)
+                     || '-- ' || CASE WHEN fans THEN 'where the join is meant to repeat rows, make one side one row per key in the definition (GROUP BY the key, or the latest row per key)'
+                                      ELSE 'where ' || ft || ' holds each key once instead, state its grain' END END AS statement
+    FROM directed d, ds LEFT JOIN entities e ON e.t = d.tt)
   SELECT true AS applicable,
          CAST(NULL AS VARCHAR) AS reason,
          CASE WHEN EXISTS (SELECT 1 FROM said) THEN NULL ELSE 0.0 END AS breach_rate,
          (SELECT list(relationship ORDER BY key) FROM said) AS joins,
+         (SELECT list(relationship ORDER BY key) FILTER (WHERE fans) FROM said) AS repeating,
          (SELECT 'no relationship is declared for ' || string_agg(join_, '; ' ORDER BY key)
-                 || ': the orphan check names no keys on it' FROM said HAVING count(*) > 0) AS finding,
+                 || ': referential integrity is not tested on it' FROM said HAVING count(*) > 0) AS finding,
          (SELECT string_agg(statement, chr(10) ORDER BY key) FROM said HAVING count(*) > 0) AS fix
 $$ RETURNS relationship_check;
 

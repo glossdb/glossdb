@@ -101,7 +101,8 @@ async fn the_server_runs_a_metrics_tests_after_each_write() {
 /// The server runs a table view's tests after each write, as a
 /// metric's: its join columns are profiled and the relationship it
 /// joins over is checked with no statement by the agent, and a key
-/// without a parent turns the orphan test red under "test" in `next`;
+/// without a parent turns the relationship's referential integrity test
+/// red under "test" in `next`;
 /// the funds loaded again with no label empty a column the view serves,
 /// and the completeness test on that column turns red with no statement
 /// either, the other columns green.
@@ -159,6 +160,10 @@ async fn the_server_runs_a_table_views_tests_after_each_write() {
             row("relationship_test", "fin.ledger_funds", "green"),
         ]
     );
+    let open = open_tests(&app).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(text(&open[0], "asset"), "fin.ledger.fund -> fin.funds.fund");
+    assert_eq!(text(&open[0], "state"), "red");
 
     say(
         &app,

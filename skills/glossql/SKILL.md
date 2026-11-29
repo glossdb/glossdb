@@ -251,15 +251,16 @@ contract), metric shapes, stopping a view:
 ## Test: check what you stated
 
 The server runs the built-in tests on each table, value and metric
-view after you define it or load a table it reads: join fan-out,
-referential integrity on declared relationships, effective-dated
-tables, completeness, and for a metric additivity and its series. A
+view after you define it or load a table it reads: a join with no
+declared relationship, effective-dated tables, completeness, and for a
+metric additivity and its series; on each declared relationship its
+referential integrity, and on each stated grain the rows. A
 test that is not green is a row of `next` with its finding and a fix.
 Fix the load or the definition. Where the number is right as it is,
 accept the rate with a reason; a person can overrule it:
 
 ```glossql
-GLOSS orphan_check ON logistics.parcels_delivered AS $${"tolerance": 0.1, "basis": "depot 099 closed in 2025 and is not in the depot list"}$$;
+GLOSS referential_integrity_check ON logistics.parcels.depot_id -> logistics.depots.depot_id AS $${"tolerance": 0.1, "basis": "depot 099 closed in 2025 and is not in the depot list"}$$;
 ```
 
 A rule of your own is a `rule` view, as above. Its test runs after

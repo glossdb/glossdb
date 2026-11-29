@@ -154,7 +154,7 @@ The manifest names the kit, its version and the kits it requires:
 
 | Add-on | Adds |
 |---|---|
-| `harmonise` | several systems of record made comparable: `maps_to`, the common column a source column delivers and the factor to the common unit; `value_profile` at each load; `peer_test`, each table's mapped columns against their peers; `load_test`, against the load before; `coverage_test`, a code with no row in its crosswalk; `contract_test`, a target view's data contract |
+| `harmonise` | several systems of record made comparable: `maps_to`, the common column a source column delivers and the factor to the common unit; `value_profile` at each load; `peer_test`, each table's mapped columns against their peers; `load_test`, against the load before; `peer_keys_test`, the grain and the relationships a peer table states, handed in this table's names; `contract_test`, a target view's data contract |
 
 ## Test a kit
 

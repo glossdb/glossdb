@@ -57,7 +57,7 @@ or the dataset's endpoint):
 ```
 status: done — order_value: served, sliced by region
 next: must test 1 · should describe 5 · waiting for a person 1
-first: must test sales.order_value (red): orphan_test: 4.6% of rows … find no parent (next://sales/test)
+first: must test sales.orders.customer_id -> sales.customers.customer_id (red): referential_integrity_test: 412 rows of orders.customer_id hold a key with no row in customers … (next://sales/test)
 ```
 
 - `status:` says whether the last statement ran or was refused. For a

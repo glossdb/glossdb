@@ -188,13 +188,13 @@ month, January to June: 200.5, 210, 225.25, 235, 140, 220.
 
 ## 5. Test
 
-The server ran the built-in tests when the views were defined. The
-orphan test is red on the table and on the metric that reads it. A red
-test is a `must`, and `next` puts it first:
+The server ran the built-in tests when the relationship was declared
+and when the views were defined. The referential integrity test on the
+relationship is red. A red test is a `must`, and `next` puts it first:
 
 ```
-next: must test 2 · should describe 5 · waiting for a person 1
-first: must test shop.order_value (red): orphan_test: 8.3% of rows on shop.orders.customer_id -> shop.customers.customer_id find no parent: an inner join drops them, an outer join keeps them with empty parent columns (next://shop/test)
+next: must test 1 · should describe 5 · waiting for a person 1
+first: must test shop.orders.customer_id -> shop.customers.customer_id (red): referential_integrity_test: 1 row of orders.customer_id holds a key with no row in customers: C9 (1) (next://shop/test)
 ```
 
 Order `O10` is missing from May: the inner join dropped it. Each test
@@ -204,21 +204,19 @@ with its state:
 SELECT test, subject, state, score FROM view_tests();
 ```
 
-`orphan_test` is red; `join_test` and `measure_additivity_test` are
-green. The `statement` column of `next` carries
-the fix: repair the load, or accept the rate with a reason.
+`referential_integrity_test` is red; `join_test` and
+`measure_additivity_test` are green. The `statement` column of `next`
+carries the fix: repair the load, or accept the rate with a reason.
 
 ## 6. Review
 
-Two things wait for a person: the red tests, and the assumption in
+Two things wait for a person: the red test, and the assumption in
 `shipped_orders`. A person answers in the console
 (`http://127.0.0.1:8080/shop/app`) or with statements over the query
 endpoint, which writes as a person:
 
 ```glossql
-GLOSS orphan_check ON shop.order_value AS $${"tolerance": 0.1,
-  "basis": "C9 is a walk-in customer without a master record"}$$;
-GLOSS orphan_check ON shop.shipped_orders AS $${"tolerance": 0.1,
+GLOSS referential_integrity_check ON shop.orders.customer_id -> shop.customers.customer_id AS $${"tolerance": 0.1,
   "basis": "C9 is a walk-in customer without a master record"}$$;
 GLOSS review_decision ON shop AS $${"decisions": [
   {"property": "shipped_orders", "key": "shipped-only", "stance": "confirmed",
