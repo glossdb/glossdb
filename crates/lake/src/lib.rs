@@ -334,24 +334,50 @@ const LEDGER_SQL: &[&str] = &[
     // a property: a key a comment may carry, and the shape of its value
     // as DuckDB writes a structure (`"VARCHAR"`, `{"x":"DOUBLE"}`); no
     // shape admits any JSON value
-    "CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR)",
-    // the ledger: every fact as it was stated or withdrawn (value NULL)
+    //
+    // Every table a caller writes closes with who wrote the row and when
+    // (`actor_kind`, `actor`, `stated_at`), and most open with an `id`.
+    // A caller leaves those out; the server fills them before the commit
+    // (STAMPED).
+    "CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR, \
+     actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
+    // the ledger: every fact as it was stated or withdrawn (value NULL),
+    // with the reason its comment gave
     "CREATE TABLE gloss.statement (id VARCHAR, subject VARCHAR, key VARCHAR, value VARCHAR, \
-     actor_kind VARCHAR, actor VARCHAR, reason VARCHAR, stated_at TIMESTAMPTZ)",
+     reason VARCHAR, actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
     "CREATE TABLE gloss.relationship (id VARCHAR, from_table VARCHAR, from_columns VARCHAR[], \
-     to_table VARCHAR, to_columns VARCHAR[], note VARCHAR)",
+     to_table VARCHAR, to_columns VARCHAR[], note VARCHAR, \
+     actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
     "CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[], question VARCHAR, \
-     alternatives VARCHAR[], evidence VARCHAR, assumed VARCHAR)",
-    "CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR)",
-    "CREATE TABLE gloss.approval (subject VARCHAR, note VARCHAR)",
-    "CREATE TABLE gloss.check_result (check_view VARCHAR, snapshot_id BIGINT, broken_rows BIGINT, \
-     sample VARCHAR, error VARCHAR, checked_at TIMESTAMPTZ)",
+     alternatives VARCHAR[], evidence VARCHAR, assumed VARCHAR, \
+     actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
+    "CREATE TABLE gloss.decision (id VARCHAR, question_id VARCHAR, answer VARCHAR, note VARCHAR, \
+     actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
+    // an approval is of a subject as it stood at a snapshot
+    "CREATE TABLE gloss.approval (id VARCHAR, subject VARCHAR, note VARCHAR, snapshot_id BIGINT, \
+     actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
+    "CREATE TABLE gloss.check_result (check_view VARCHAR, rule VARCHAR, snapshot_id BIGINT, \
+     broken_rows BIGINT, sample VARCHAR, error VARCHAR, checked_at TIMESTAMPTZ)",
     "INSERT INTO gloss.property VALUES ('check', '{\"rule\":\"VARCHAR\"}', \
      'On a view: each row it returns breaks the rule stated here. It is run after every write \
-and its count stored with the snapshot.')",
+and its count stored with the snapshot.', 'server', 'glossdb', now())",
     // the newest stated value of one key on one subject, for a query to read
     "CREATE MACRO gloss.fact(s, k) AS (SELECT value::JSON FROM lake.gloss.statement \
      WHERE subject = s AND key = k ORDER BY stated_at DESC LIMIT 1)",
+];
+
+/// The key of a comment that says why its facts are so. It is no
+/// property: it goes with each fact into the ledger.
+const REASON: &str = "reason";
+
+/// The tables a caller writes and the server stamps: whether the table
+/// has an `id`, and whether it records the snapshot the caller saw.
+const STAMPED: &[(&str, bool, bool)] = &[
+    ("property", false, false),
+    ("relationship", true, false),
+    ("question", true, false),
+    ("decision", true, false),
+    ("approval", true, true),
 ];
 
 /// The tables only the server or a person writes.
@@ -464,11 +490,23 @@ fn properties(conn: &Connection) -> Result<BTreeMap<String, Option<String>>, Lak
     .collect())
 }
 
-/// One fact the call changed: stated anew, or withdrawn.
+/// One fact the call changed: stated anew, or withdrawn, with the
+/// reason its comment gives.
 struct Change {
     subject: String,
     key: String,
     value: Option<serde_json::Value>,
+    reason: Option<String>,
+}
+
+/// A comment's reason: the text under `reason`, where it says something.
+fn reason_of(facts: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    facts
+        .get(REASON)
+        .and_then(|r| r.as_str())
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(str::to_string)
 }
 
 /// One changed key of one comment, checked: a declared property, its
@@ -487,7 +525,8 @@ fn checked(
             format!(
                 "the comment on {subject} carries the key `{key}`, which is not a declared \
                  property (declared: {}). Declare it first, in this call or before: \
-                 INSERT INTO gloss.property VALUES ('{key}', '<shape>', '<what it states>'); \
+                 INSERT INTO gloss.property (name, shape, description) VALUES ('{key}', '<shape>', \
+                 '<what it states>'); \
                  a shape is written as DuckDB writes a structure, for example '\"VARCHAR\"' or \
                  '{{\"<field>\":\"DOUBLE\"}}', or NULL for any value.",
                 names.join(", ")
@@ -544,7 +583,9 @@ fn changes(
             .get(subject)
             .and_then(|c| facts(c))
             .unwrap_or_default();
-        for (key, value) in &new {
+        let reason = reason_of(&new);
+        let from = out.len();
+        for (key, value) in new.iter().filter(|(k, _)| k.as_str() != REASON) {
             if old.get(key) == Some(value) {
                 continue;
             }
@@ -553,14 +594,30 @@ fn changes(
                 subject: subject.clone(),
                 key: key.clone(),
                 value: Some(value.clone()),
+                reason: reason.clone(),
             });
         }
-        for key in old.keys().filter(|k| !new.contains_key(*k)) {
+        for key in old
+            .keys()
+            .filter(|k| k.as_str() != REASON && !new.contains_key(*k))
+        {
             out.push(Change {
                 subject: subject.clone(),
                 key: key.clone(),
                 value: None,
+                reason: reason.clone(),
             });
+        }
+        if out.len() > from && reason.is_none() {
+            return Err(refused(
+                "no_reason_on_comment",
+                format!(
+                    "the comment on {subject} states facts and gives no reason. Add the key \
+                     `reason` to it: one sentence on why these facts are so, or where they come \
+                     from: '{{\"<property>\": <value>, \"reason\": \"<why>\"}}'. It is kept with \
+                     each fact."
+                ),
+            ));
         }
     }
     // a comment that is gone: its facts are withdrawn
@@ -568,11 +625,16 @@ fn changes(
         if after.contains_key(subject) {
             continue;
         }
-        for key in facts(comment).unwrap_or_default().keys() {
+        for key in facts(comment)
+            .unwrap_or_default()
+            .keys()
+            .filter(|k| k.as_str() != REASON)
+        {
             out.push(Change {
                 subject: subject.clone(),
                 key: key.clone(),
                 value: None,
+                reason: None,
             });
         }
     }
@@ -610,18 +672,19 @@ fn stated_by_a_person(conn: &Connection, change: &Change) -> Result<(), LakeErro
     }
 }
 
-/// The changes as rows of the ledger.
+/// The changes as rows of the ledger, each with its comment's reason; a
+/// fact withdrawn with its comment takes the call's.
 fn record(
     conn: &Connection,
     actor: &Actor,
-    reason: &str,
+    call_reason: &str,
     changes: &[Change],
 ) -> Result<(), LakeError> {
     for change in changes {
         let value = change.value.as_ref().map(serde_json::Value::to_string);
         let sql = format!(
             "INSERT INTO {LAKE}.{LEDGER}.statement VALUES (uuid()::VARCHAR, $subject, $key, {}, \
-             $kind, $actor, $reason, now())",
+             $reason, $kind, $actor, now())",
             if value.is_some() { "$value" } else { "NULL" }
         );
         let mut params: Vec<(&str, &str)> = vec![
@@ -629,7 +692,7 @@ fn record(
             ("key", &change.key),
             ("kind", actor.kind.as_str()),
             ("actor", &actor.id),
-            ("reason", reason),
+            ("reason", change.reason.as_deref().unwrap_or(call_reason)),
         ];
         if let Some(value) = &value {
             params.push(("value", value));
@@ -639,13 +702,34 @@ fn record(
     Ok(())
 }
 
+/// The rows a caller wrote without saying who and when, stamped: an id
+/// where the table has one, the caller, the time, and for an approval
+/// the snapshot the caller saw.
+fn stamp(conn: &Connection, actor: &Actor, seen: Option<i64>) -> Result<(), LakeError> {
+    for (table, has_id, has_snapshot) in STAMPED {
+        let mut set = String::from("actor_kind = $kind, actor = $actor, stated_at = now()");
+        if *has_id {
+            set.push_str(", id = coalesce(id, uuid()::VARCHAR)");
+        }
+        if *has_snapshot && let Some(seen) = seen {
+            set.push_str(&format!(", snapshot_id = coalesce(snapshot_id, {seen})"));
+        }
+        rows(
+            conn,
+            &format!("UPDATE {LAKE}.{LEDGER}.{table} SET {set} WHERE stated_at IS NULL"),
+            &[("kind", actor.kind.as_str()), ("actor", &actor.id)],
+        )?;
+    }
+    Ok(())
+}
+
 /// Every view whose comment carries `check`, run: the rows it returns
 /// break its rule.
-fn count_checks(conn: &Connection) -> Vec<(Check, String)> {
+fn count_checks(conn: &Connection) -> Vec<(Check, String, Option<String>)> {
     let listed = text_rows(
         conn,
         &format!(
-            "SELECT schema_name, view_name FROM duckdb_views() \
+            "SELECT schema_name, view_name, comment::JSON->'check'->>'rule' FROM duckdb_views() \
              WHERE database_name = '{LAKE}' AND NOT internal AND comment IS NOT NULL \
                AND json_valid(comment) AND json_exists(comment::JSON, '$.check') \
              ORDER BY 1, 2"
@@ -655,7 +739,7 @@ fn count_checks(conn: &Connection) -> Vec<(Check, String)> {
     .unwrap_or_default();
     let mut checks = Vec::new();
     for row in listed {
-        let [Some(schema), Some(view)] = row.as_slice() else {
+        let [Some(schema), Some(view), rule] = row.as_slice() else {
             continue;
         };
         let name = format!("{schema}.{view}");
@@ -675,7 +759,7 @@ fn count_checks(conn: &Connection) -> Vec<(Check, String)> {
                 error: Some(e.to_string()),
             },
         };
-        checks.push((check, from));
+        checks.push((check, from, rule.clone()));
     }
     checks
 }
@@ -689,7 +773,7 @@ fn run_checks(conn: &Connection, snapshot: Option<i64>) -> Vec<Check> {
     let at = snapshot.map_or("NULL".to_string(), |s| s.to_string());
     let stored = (|| -> Result<(), LakeError> {
         run(conn, "BEGIN")?;
-        for (check, from) in &checks {
+        for (check, from, rule) in &checks {
             let sample = match check.broken_rows {
                 Some(n) if n > 0 => text_rows(
                     conn,
@@ -703,7 +787,8 @@ fn run_checks(conn: &Connection, snapshot: Option<i64>) -> Vec<Check> {
                 _ => None,
             };
             let sql = format!(
-                "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ($view, {at}, {}, {}, {}, now())",
+                "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ($view, {}, {at}, {}, {}, {}, now())",
+                rule.as_deref().map_or("NULL".to_string(), quote_text),
                 check
                     .broken_rows
                     .map_or("NULL".to_string(), |n| n.to_string()),
@@ -728,7 +813,7 @@ fn run_checks(conn: &Connection, snapshot: Option<i64>) -> Vec<Check> {
         let _ = run(conn, "ROLLBACK");
         tracing::warn!(error = %e, "the check results were not stored");
     }
-    checks.into_iter().map(|(check, _)| check).collect()
+    checks.into_iter().map(|(check, _, _)| check).collect()
 }
 
 /// One statement, run: a read answers rows under the cap, anything else
@@ -953,9 +1038,11 @@ fn call(
         ));
     };
     let before = comments(conn)?;
+    let seen = newest_snapshot(conn);
     run(conn, "BEGIN")?;
     let ran = (|| -> Result<(Vec<Outcome>, usize), LakeError> {
         let outcomes = run_all()?;
+        stamp(conn, actor, seen)?;
         let changed = changes(conn, actor, &before, &comments(conn)?)?;
         record(conn, actor, reason, &changed)?;
         run(

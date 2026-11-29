@@ -1,7 +1,7 @@
 //! The call as an agent and a person make it, on a new lake. The schema
 //! `s`, the table `t`, its columns and the property `p` carry no meaning.
 
-use glossdb_lake::{Actor, ActorKind, Called, Config, LakeError, Outcome, Plane, rows_as_text};
+use glossdb_lake::{Actor, ActorKind, Called, Config, Outcome, Plane, rows_as_text};
 
 fn agent() -> Actor {
     Actor {
@@ -40,10 +40,15 @@ async fn read(plane: &Plane, sql: &str) -> Vec<Vec<Option<String>>> {
     )
 }
 
+fn text(cells: &[&str]) -> Vec<Option<String>> {
+    cells.iter().map(|c| Some((*c).to_string())).collect()
+}
+
 const SETUP: &str = "CREATE SCHEMA s; \
     CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0), (2, 96.0)) v(a, n);";
 
-const DECLARE_P: &str = r#"INSERT INTO gloss.property VALUES ('p', '{"x":"DOUBLE"}', 'a number a query multiplies by');"#;
+const DECLARE_P: &str =
+    r#"INSERT INTO gloss.property (name, shape, description) VALUES ('p', '{"x":"DOUBLE"}', 'd');"#;
 
 #[tokio::test]
 async fn a_write_without_a_reason_is_refused_and_stores_nothing() {
@@ -67,70 +72,62 @@ async fn a_call_writes_who_and_why_to_the_snapshot() {
         ),
     )
     .await;
-    assert_eq!(row[0][0].as_deref(), Some("agent:a1"));
-    assert_eq!(row[0][1].as_deref(), Some("r1"));
+    assert_eq!(row[0], text(&["agent:a1", "r1"]));
     assert_eq!(plane.schemas().await.unwrap(), vec!["s".to_string()]);
 }
 
 #[tokio::test]
-async fn a_comment_is_facts_by_declared_key_in_their_shape_or_the_whole_call_rolls_back() {
+async fn a_comment_is_facts_by_declared_key_in_their_shape_with_a_reason() {
     let dir = tempfile::tempdir().unwrap();
     let plane = lake(dir.path()).await;
     plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
-
-    let plain = plane
-        .call(
-            agent(),
-            None,
-            "COMMENT ON COLUMN s.t.n IS 'text'",
-            Some("r2"),
+    for (comment, code) in [
+        ("text", "comment_not_facts"),
+        (r#"{"p": {"x": 48}, "reason": "w"}"#, "undeclared_property"),
+    ] {
+        let refused = plane
+            .call(
+                agent(),
+                None,
+                &format!("COMMENT ON COLUMN s.t.n IS '{comment}'"),
+                Some("r2"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{comment}");
+    }
+    // the property declared in the same call counts; a wrong value, or a
+    // comment without a reason, rolls the declaration back with the view
+    for (comment, code) in [
+        (r#"{"p": {"x": "many"}, "reason": "w"}"#, "wrong_shape"),
+        (r#"{"p": {"x": 48}}"#, "no_reason_on_comment"),
+        (r#"{"p": {"x": 48}, "reason": " "}"#, "no_reason_on_comment"),
+    ] {
+        let refused = plane
+            .call(
+                agent(),
+                None,
+                &format!(
+                    "{DECLARE_P} CREATE VIEW s.v AS SELECT a, n FROM s.t; \
+                     COMMENT ON COLUMN s.t.n IS '{comment}'"
+                ),
+                Some("r2"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{comment}");
+        let left = read(
+            &plane,
+            "SELECT (SELECT count(*) FROM gloss.property WHERE name = 'p'), \
+                    (SELECT count(*) FROM duckdb_views() WHERE database_name = 'lake' AND view_name = 'v')",
         )
-        .await
-        .unwrap_err();
-    assert_eq!(plain.code(), Some("comment_not_facts"));
-
-    let undeclared = plane
-        .call(
-            agent(),
-            None,
-            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}}'"#,
-            Some("r2"),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(undeclared.code(), Some("undeclared_property"));
-
-    // the property declared in the same call counts; a wrong value rolls the
-    // declaration back with the comment and the view
-    let wrong = plane
-        .call(
-            agent(),
-            None,
-            &format!(
-                r#"{DECLARE_P}
-                   CREATE VIEW s.v AS SELECT a, n FROM s.t;
-                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": "many"}}}}'"#
-            ),
-            Some("r2"),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(wrong.code(), Some("wrong_shape"));
-    assert!(matches!(
-        wrong,
-        LakeError::Statement { .. } | LakeError::Refused { .. }
-    ));
-    let left = read(
-        &plane,
-        "SELECT (SELECT count(*) FROM gloss.property WHERE name = 'p'), \
-                (SELECT count(*) FROM duckdb_views() WHERE database_name = 'lake' AND view_name = 'v')",
-    )
-    .await;
-    assert_eq!(left[0], vec![Some("0".to_string()), Some("0".to_string())]);
+        .await;
+        assert_eq!(left[0], text(&["0", "0"]), "{comment}");
+    }
 }
 
 #[tokio::test]
-async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
+async fn a_stated_fact_is_in_the_ledger_with_its_own_reason_and_a_query_reads_it() {
     let dir = tempfile::tempdir().unwrap();
     let plane = lake(dir.path()).await;
     plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
@@ -140,7 +137,8 @@ async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
             None,
             &format!(
                 r#"{DECLARE_P}
-                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 48}}}}';
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 48}}, "reason": "w1"}}';
+                   COMMENT ON COLUMN s.t.a IS '{{"p": {{"x": 1}}, "reason": "w2"}}';
                    CREATE VIEW s.v AS
                      SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS m FROM s.t;"#
             ),
@@ -148,16 +146,15 @@ async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
         )
         .await
         .unwrap();
-    assert_eq!(called.stated, 1);
+    assert_eq!(called.stated, 2);
+    // each fact carries its comment's reason, not the call's
     let ledger = read(
         &plane,
-        "SELECT subject, key, actor_kind, actor, reason FROM gloss.statement",
+        "SELECT subject, key, reason, actor_kind, actor FROM gloss.statement ORDER BY subject",
     )
     .await;
-    assert_eq!(
-        ledger[0],
-        ["s.t.n", "p", "agent", "a1", "r2"].map(|c| Some(c.to_string()))
-    );
+    assert_eq!(ledger[0], text(&["s.t.a", "p", "w2", "agent", "a1"]));
+    assert_eq!(ledger[1], text(&["s.t.n", "p", "w1", "agent", "a1"]));
     let m = read(&plane, "SELECT m FROM s.v WHERE a = 1").await;
     assert_eq!(m[0][0].as_deref(), Some("96.0"));
 
@@ -166,7 +163,7 @@ async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
         .call(
             person(),
             None,
-            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}}'"#,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}, "reason": "w3"}'"#,
             Some("r3"),
         )
         .await
@@ -188,7 +185,7 @@ async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
         .call(
             agent(),
             None,
-            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}}'"#,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}, "reason": "w4"}'"#,
             Some("r4"),
         )
         .await
@@ -196,18 +193,16 @@ async fn a_stated_fact_is_in_the_ledger_and_a_query_reads_it() {
     assert_eq!(refused.code(), Some("stated_by_a_person"));
     let history = read(
         &plane,
-        "SELECT actor_kind, value::JSON->>'x' FROM gloss.statement WHERE key = 'p' ORDER BY stated_at",
+        "SELECT actor_kind, value::JSON->>'x', reason FROM gloss.statement \
+         WHERE subject = 's.t.n' ORDER BY stated_at",
     )
     .await;
     assert_eq!(history.len(), 2);
-    assert_eq!(
-        history[1],
-        vec![Some("person".to_string()), Some("40".to_string())]
-    );
+    assert_eq!(history[1], text(&["person", "40", "w3"]));
 }
 
 #[tokio::test]
-async fn a_check_is_a_view_run_after_each_write_with_its_count_stored() {
+async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored() {
     let dir = tempfile::tempdir().unwrap();
     let plane = lake(dir.path()).await;
     plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
@@ -216,7 +211,7 @@ async fn a_check_is_a_view_run_after_each_write_with_its_count_stored() {
             agent(),
             None,
             r#"CREATE VIEW s.c AS SELECT * FROM s.t WHERE n < 10;
-               COMMENT ON VIEW s.c IS '{"check": {"rule": "n is at least 10"}}';"#,
+               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
             Some("r2"),
         )
         .await
@@ -226,13 +221,12 @@ async fn a_check_is_a_view_run_after_each_write_with_its_count_stored() {
     assert_eq!(called.checks[0].broken_rows, Some(1));
     let stored = read(
         &plane,
-        "SELECT broken_rows, sample IS NOT NULL, snapshot_id FROM gloss.check_result \
+        "SELECT rule, broken_rows, sample IS NOT NULL, snapshot_id FROM gloss.check_result \
          ORDER BY checked_at DESC LIMIT 1",
     )
     .await;
-    assert_eq!(stored[0][0].as_deref(), Some("1"));
-    assert_eq!(stored[0][1].as_deref(), Some("true"));
-    assert_eq!(stored[0][2], called.snapshot.map(|s| s.to_string()));
+    assert_eq!(stored[0][..3], text(&["k1", "1", "true"])[..]);
+    assert_eq!(stored[0][3], called.snapshot.map(|s| s.to_string()));
 
     // the row that broke the rule is corrected: the check is green
     let called = plane
@@ -248,12 +242,63 @@ async fn a_check_is_a_view_run_after_each_write_with_its_count_stored() {
 }
 
 #[tokio::test]
+async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    let asked = plane
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question, alternatives) VALUES (['s.t.n'], 'q1', ['x', 'y']); \
+             INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns) VALUES ('s.t', ['a'], 's.u', ['a']);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    for table in ["question", "relationship"] {
+        let row = read(
+            &plane,
+            &format!(
+                "SELECT id IS NOT NULL, actor_kind, actor, stated_at IS NOT NULL FROM gloss.{table}"
+            ),
+        )
+        .await;
+        assert_eq!(row[0], text(&["true", "agent", "a1", "true"]), "{table}");
+    }
+    // a person answers and approves; the approval names the snapshot they saw
+    plane
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'x' FROM gloss.question; \
+             INSERT INTO gloss.approval (subject, note) VALUES ('s.t', 'n1');",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let decided = read(
+        &plane,
+        "SELECT d.actor_kind, d.actor, q.question FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id",
+    )
+    .await;
+    assert_eq!(decided[0], text(&["person", "p1", "q1"]));
+    let approved = read(&plane, "SELECT actor_kind, snapshot_id FROM gloss.approval").await;
+    assert_eq!(
+        approved[0],
+        vec![
+            Some("person".to_string()),
+            asked.snapshot.map(|s| s.to_string())
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
     let dir = tempfile::tempdir().unwrap();
     let plane = lake(dir.path()).await;
     for (statement, code) in [
         (
-            "INSERT INTO gloss.approval VALUES ('s.t', 'n1')",
+            "INSERT INTO gloss.approval (subject) VALUES ('s.t')",
             "kept_table",
         ),
         ("DELETE FROM gloss.statement", "kept_table"),
@@ -270,14 +315,4 @@ async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
             .unwrap_err();
         assert_eq!(refused.code(), Some(code), "{statement}");
     }
-    // a person approves
-    plane
-        .call(
-            person(),
-            None,
-            "INSERT INTO gloss.approval VALUES ('s.t', 'n1')",
-            Some("r2"),
-        )
-        .await
-        .unwrap();
 }

@@ -12,13 +12,16 @@ approve it, and nobody finds it next time.
 ## The rules
 
 1. **A call is one transaction.** Every statement of a call is stored,
-   or none. `BEGIN` and `COMMIT` are not written.
+   or none: one statement that fails takes the call with it. `BEGIN`
+   and `COMMIT` are not written. A call holds what belongs together.
 2. **A call that changes anything carries a `reason`.** One sentence,
    for the person who reads the history later. The lake records the
    caller and the reason with the change.
-3. **A comment holds stated facts.** It is a JSON object. Each key is a
-   declared property, and its value has the property's shape:
-   `COMMENT ON COLUMN <schema>.<table>.<column> IS '{"<property>": <value>}'`.
+3. **A comment holds stated facts, and why.** It is a JSON object. Each
+   key is a declared property and its value has the property's shape.
+   The key `reason` says why these facts are so, or where they come
+   from; it is kept with each fact:
+   `COMMENT ON COLUMN <schema>.<table>.<column> IS '{"<property>": <value>, "reason": "<why>"}'`.
    A comment replaces the one before it, so it carries all its keys.
 4. **Whatever affects a figure is a stated fact, and the query reads
    it.** State it on the table or column it belongs to, and read it in
@@ -26,9 +29,10 @@ approve it, and nobody finds it next time.
    which returns the newest stated value as JSON. The value is not
    written into the view.
 5. **A check is a view.** It returns the rows that break a rule, and its
-   comment says so: `{"check": {"rule": "<the rule in words>"}}`. Every
-   check runs after each write. A call's result lists the checks that
-   are not green.
+   comment says so:
+   `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
+   Every check runs after each write. A call's result lists the checks
+   that are not green.
 6. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 
@@ -39,7 +43,7 @@ and says what to change.
 
 A property is a key a comment may carry, with the shape of its value.
 One is declared at the start: `check`. Every other one is declared by
-whoever needs it.
+whoever needs it. `reason` is not a property.
 
 Look first, so that one thing has one name:
 
@@ -50,12 +54,14 @@ SELECT name, shape, description FROM gloss.property;
 Declare:
 
 ```sql
-INSERT INTO gloss.property VALUES ('<name>', '<shape>', '<what it states>');
+INSERT INTO gloss.property (name, shape, description)
+VALUES ('<name>', '<shape>', '<what it states>');
 ```
 
 A shape is written as DuckDB writes a structure: `"VARCHAR"`,
-`"DOUBLE"`, `{"<field>":"VARCHAR","<field>":"DOUBLE"}`, `["VARCHAR"]`.
-`NULL` admits any value. Every field of a structure is required.
+`"DOUBLE"`, `"BOOLEAN"`, `{"<field>":"VARCHAR","<field>":"DOUBLE"}`,
+`["VARCHAR"]`. `NULL` admits any value. Every field of a structure is
+required.
 
 ## What only a person can settle
 
@@ -63,31 +69,47 @@ It is put as a question, with the columns it concerns, the
 alternatives, the evidence and the assumption worked with meanwhile:
 
 ```sql
-INSERT INTO gloss.question VALUES
-  (uuid()::VARCHAR, ['<schema>.<table>.<column>'], '<the question>',
-   ['<alternative>', '<alternative>'], '<what the data shows>', '<the assumption>');
+INSERT INTO gloss.question (subjects, question, alternatives, evidence, assumed)
+VALUES (['<schema>.<table>.<column>'], '<the question>',
+        ['<alternative>', '<alternative>'], '<what the data shows>', '<the assumption>');
 ```
 
-A person answers in `gloss.decision` and signs in `gloss.approval`.
-Both are a person's to write.
+A person answers and signs. Both are a person's to write:
+
+```sql
+INSERT INTO gloss.decision (question_id, answer, note) VALUES ('<id>', '<answer>', '<note>');
+INSERT INTO gloss.approval (subject, note) VALUES ('<schema>.<table>', '<note>');
+```
+
+An approval is of the subject as it stood at the snapshot the person
+saw; the lake records which.
 
 ## A relationship between tables
 
 ```sql
-INSERT INTO gloss.relationship VALUES
-  (uuid()::VARCHAR, '<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<what it says>');
+INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, note)
+VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<what it says>');
 ```
+
+## Who and when
+
+Every row written to `gloss.property`, `gloss.question`,
+`gloss.relationship`, `gloss.decision` and `gloss.approval` gets its
+`id`, `actor_kind`, `actor` and `stated_at` from the server. Leave them
+out of the insert, as above.
 
 ## Reading what the lake knows
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, who, why, when |
+| `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, who, when |
 | `gloss.fact('<subject>', '<property>')` | the newest value of one fact |
-| `SELECT * FROM gloss.check_result` | each check's count, per snapshot |
+| `SELECT * FROM gloss.check_result` | each check's rule and count per snapshot, with a few of its rows |
+| `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
 | `SELECT * FROM lake.snapshots()` | every change: who, why, what |
 | `SELECT * FROM <table or view> AT (VERSION => <snapshot>)` | a table or a view as it was, with the facts of then |
-| `SELECT * FROM gloss.question` | what waits for a person |
+| `SELECT * FROM gloss.question` | what was asked, by whom, when |
+| `SELECT * FROM gloss.decision`, `gloss.approval` | what a person answered and signed |
 
 ## Not run here
 
