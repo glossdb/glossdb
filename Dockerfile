@@ -18,7 +18,7 @@
 # here against the DuckDB release the Rust side compiles in, the lake
 # not beside it (it is installed below). One RUN, so the layer holds
 # the loadable and the kits, not the build.
-FROM rust:1.100-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS extension
+FROM rust:1.100-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS extension
 ARG GH_TOKEN=
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
@@ -30,7 +30,7 @@ RUN GH_TOKEN="$GH_TOKEN" sh /extension-at-pin.sh "$(cat /glossql.ref)" /out/shar
 # starts once the extension stage is done: two DuckDB builds at once
 # exhaust a builder's memory. The extension's share rides along and
 # leaves with the binary.
-FROM rust:1.100-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS build
+FROM rust:1.100-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS build
 COPY --from=extension /out/share/glossdb /out/share/glossdb
 WORKDIR /src
 COPY . .
