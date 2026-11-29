@@ -41,8 +41,10 @@ opt-level = 3
 # `preserve_order`: a JSON object keeps its authored key order, so a
 # comment reads back as it was written.
 serde_json = { version = "1", features = ["preserve_order"] }
-# `ffi`: the engine hands its rows out as an Arrow C stream.
-arrow = { version = "60", default-features = false, features = ["ffi"] }
+# `ffi`: the engine hands its rows out as an Arrow C stream. `chrono-tz`:
+# a TIMESTAMPTZ column arrives with a named time zone, and without the
+# zone database it can be neither printed nor written as JSON.
+arrow = { version = "60", default-features = false, features = ["ffi", "chrono-tz"] }
 arrow-json = "60"
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json and parquet extensions. The lake extension (ducklake) is DuckDB's

@@ -723,6 +723,44 @@ fn stamp(conn: &Connection, actor: &Actor, seen: Option<i64>) -> Result<(), Lake
     Ok(())
 }
 
+/// The declared properties as the call leaves them: each name once, and
+/// none named like the comment's own key.
+fn declared_once(conn: &Connection) -> Result<(), LakeError> {
+    let twice = text_rows(
+        conn,
+        &format!(
+            "SELECT name FROM {LAKE}.{LEDGER}.property GROUP BY name HAVING count(*) > 1 \
+             ORDER BY name LIMIT 1"
+        ),
+        &[],
+    )?;
+    if let Some(name) = twice.first().and_then(|r| r.first().cloned().flatten()) {
+        return Err(refused(
+            "property_declared_twice",
+            format!(
+                "the property `{name}` is declared already. Read it (SELECT name, shape, \
+                 description FROM gloss.property WHERE name = '{name}') and use it, or change it \
+                 with UPDATE gloss.property."
+            ),
+        ));
+    }
+    let reserved = text_rows(
+        conn,
+        &format!("SELECT 1 FROM {LAKE}.{LEDGER}.property WHERE name = '{REASON}'"),
+        &[],
+    )?;
+    if !reserved.is_empty() {
+        return Err(refused(
+            "reserved_property",
+            format!(
+                "`{REASON}` is the key of a comment that says why its facts are so. It is not \
+                 declared as a property."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Every view whose comment carries `check`, run: the rows it returns
 /// break its rule.
 fn count_checks(conn: &Connection) -> Vec<(Check, String, Option<String>)> {
@@ -1043,6 +1081,7 @@ fn call(
     let ran = (|| -> Result<(Vec<Outcome>, usize), LakeError> {
         let outcomes = run_all()?;
         stamp(conn, actor, seen)?;
+        declared_once(conn)?;
         let changed = changes(conn, actor, &before, &comments(conn)?)?;
         record(conn, actor, reason, &changed)?;
         run(

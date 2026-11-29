@@ -78,3 +78,34 @@ pub fn closing(called: &Called) -> Value {
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use glossdb_lake::{Actor, ActorKind, Config, Plane};
+
+    /// A read that returns a time with its zone, a date, a decimal and a
+    /// list is written as JSON: the types a lake's own tables hold.
+    #[tokio::test]
+    async fn the_types_a_lake_holds_are_written_as_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let plane = Plane::open(Config::directory(dir.path())).await.unwrap();
+        let actor = Actor {
+            kind: ActorKind::Person,
+            id: "p1".into(),
+        };
+        let called = plane
+            .call(
+                actor,
+                None,
+                "SELECT now() AS z, current_date AS d, 1.50::DECIMAL(9,2) AS n, ['a', 'b'] AS l, \
+                 stated_at FROM gloss.property",
+                None,
+            )
+            .await
+            .unwrap();
+        let json = super::outcomes_json(&called.outcomes).unwrap();
+        let row = &json[0]["rows"][0];
+        assert!(row["z"].is_string() && row["stated_at"].is_string());
+        assert_eq!(row["l"], serde_json::json!(["a", "b"]));
+    }
+}

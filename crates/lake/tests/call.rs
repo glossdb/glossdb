@@ -316,3 +316,50 @@ async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
         assert_eq!(refused.code(), Some(code), "{statement}");
     }
 }
+
+#[tokio::test]
+async fn a_property_is_declared_once_and_reason_is_not_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane
+        .call(agent(), None, DECLARE_P, Some("r1"))
+        .await
+        .unwrap();
+    let twice = plane
+        .call(agent(), None, DECLARE_P, Some("r2"))
+        .await
+        .unwrap_err();
+    assert_eq!(twice.code(), Some("property_declared_twice"));
+    let reserved = plane
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.property (name) VALUES ('reason')",
+            Some("r3"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(reserved.code(), Some("reserved_property"));
+    // the shape of a declared property is changed in place
+    plane
+        .call(
+            agent(),
+            None,
+            "UPDATE gloss.property SET shape = NULL WHERE name = 'p'",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_time_with_its_zone_reads_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    let stamped = read(&plane, "SELECT stated_at FROM gloss.property").await;
+    assert!(
+        stamped[0][0]
+            .as_deref()
+            .is_some_and(|t| t.starts_with("20"))
+    );
+}
