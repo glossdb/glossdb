@@ -151,7 +151,8 @@ An approval is of the subject as it stood at the snapshot the person
 saw; the lake records which.
 
 A fact that follows from a decision names it. The key `decision` of a
-comment holds the decision's id; the ledger keeps it with each fact:
+comment holds the decision's id, one id as text; the ledger keeps it
+with each fact, in the column `decision_id` of `gloss.statement`:
 
 ```sql
 COMMENT ON COLUMN <schema>.<table>.<column> IS
@@ -181,8 +182,8 @@ from the server. Leave them out of the insert, as above.
 |---|---|
 | `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, the decision it rests on, who, when |
 | `gloss.fact('<subject>', '<property>')` | the newest value of one fact |
-| `SELECT role, source_kind, source, source_key FROM gloss.lineage WHERE subject = '<schema>.<table>.<column>'` | what is in a column: the columns and the stated facts that flow into its value (`role` is `value`), through every view between |
-| `SELECT … FROM gloss.lineage WHERE subject = '<schema>.<table>'` | what decides a table's rows (`role` is `rows`), and for a kept table the view it holds (`source_kind` is `query`) |
+| `SELECT role, source_kind, source, source_key FROM gloss.lineage WHERE subject = '<schema>.<table>.<column>'` | what is in a column: the columns and the stated facts that flow into its value (`role` is `value`), through every view and macro between |
+| `SELECT … FROM gloss.lineage WHERE subject = '<schema>.<table>'` | what decides a table's rows (`role` is `rows`), and for a kept table the view it holds (`source_kind` is `query`); for a view, the macros it calls (`macro`) and the files it reads (`file`) |
 | `SELECT subject FROM gloss.lineage WHERE source_kind = 'fact' AND source = '<subject>' AND source_key = '<property>'` | every column a stated fact is in |
 | `SELECT * FROM gloss.check_result` | each check's rule and count each time it ran, with a few of its rows |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |

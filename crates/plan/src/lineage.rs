@@ -55,6 +55,9 @@ struct Walk<'a> {
 fn sources(e: &Expression, input: &Lineage, out: &mut BTreeSet<Source>) -> Result<(), Unread> {
     match e {
         Expression::Constant(_) => Ok(()),
+        Expression::Bound { .. } => Err(Unread::Expression(
+            "a column of an operator that is not the input".into(),
+        )),
         Expression::Column { index, kind } => {
             let column = input.columns.get(*index).ok_or_else(|| {
                 Unread::Layout(format!(
@@ -157,6 +160,41 @@ fn joined(
             value: matched,
         }),
     }
+    Ok(Lineage { columns, rows })
+}
+
+/// A table function over the rows of `input`: its columns take from
+/// what it is given, the input's columns it does not pass on.
+fn through(input: Lineage, function: &Scan, passed: &[usize]) -> Result<Lineage, Unread> {
+    let mut given = BTreeSet::new();
+    for (i, column) in input.columns.iter().enumerate() {
+        if !passed.contains(&i) {
+            given.extend(column.value.iter().cloned());
+        }
+    }
+    if function.function != "unnest" {
+        given.insert(Source::Function(function.function.clone()));
+    }
+    let mut columns: Vec<Column> = function
+        .columns
+        .iter()
+        .map(|(_, kind)| Column {
+            kind: kind.clone(),
+            value: given.clone(),
+        })
+        .collect();
+    for &i in passed {
+        columns.push(
+            input
+                .columns
+                .get(i)
+                .cloned()
+                .ok_or_else(|| Unread::Layout("a column passed on past the input".into()))?,
+        );
+    }
+    // how many rows come out depends on what it is given
+    let mut rows = input.rows;
+    rows.extend(given);
     Ok(Lineage { columns, rows })
 }
 
@@ -335,6 +373,11 @@ impl Walk<'_> {
                     .collect(),
                 rows: BTreeSet::new(),
             }),
+            Operator::Through {
+                input,
+                function,
+                passed,
+            } => through(self.of(input)?, function, passed),
             Operator::Dummy => Ok(Lineage {
                 columns: vec![Column {
                     kind: String::new(),

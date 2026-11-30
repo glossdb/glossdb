@@ -70,7 +70,7 @@ double quotes, so the written form reads back to the same parts.
 | Property | a key a fact may carry, with the shape of its value | a row of the ledger |
 | Fact | a stated assumption on a subject, with who and why, and the decision it rests on | a JSON comment in the lake; every statement of it a row of the ledger |
 | Question, decision, approval | what a person is asked, answers and signs | rows of the ledger |
-| Lineage edge | a subject (an object or one of its columns), a source (a column, a fact, a table function, a file, a view the query names), and whether the source flows into the value or decides the rows | rows of the ledger (`gloss.lineage`), written when a view is created or changed and when a statement fills a table |
+| Lineage edge | a subject (an object or one of its columns), a source (a column, a fact, a table function, a file, a view the query names, a macro of the lake it calls), and whether the source flows into the value or decides the rows | rows of the ledger (`gloss.lineage`), written when a view is created or changed and when a statement fills a table |
 | Measurement | one number about a subject, or a part of it | rows of the ledger |
 
 Every row carries the snapshot that wrote it; the lake provides that
@@ -251,7 +251,13 @@ Where it does not hold:
 - **Where the plan is not read down to columns**, the edges name the
   tables it scans and one edge says why (`source_kind = 'unread'`).
   Such a view counts as reading everything: its result is brought up
-  to date in every call that writes.
+  to date in every call that writes. Read down to columns are, beside
+  the plain operators, a `VALUES` list and a table function over the
+  rows of a subquery (`unnest` of a list a fact holds).
+- **A macro's body is not in the lineage**, only that a view calls
+  the macro. Which macro a macro calls is not known, so a call that
+  creates, replaces or drops any macro brings up to date every kept
+  query that calls one.
 - **A kept table without a key** is deleted and inserted whole when its
   rows differ, so the change feed shows every row. A view that returns
   floating point sums and states no key is written whole whenever a

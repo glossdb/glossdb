@@ -184,6 +184,16 @@ fn at(index: usize, total: usize, source: Refusal) -> Refusal {
     }
 }
 
+/// What a view's query names as written.
+struct Written {
+    /// The tables, views, files and table functions it reads from.
+    names: Vec<Relation>,
+    /// The functions it calls, each with the schema it names.
+    calls: Vec<(String, String)>,
+    /// The schema a name without one was looked up in.
+    schema: String,
+}
+
 /// What the statements of a call did, as far as the later stages ask.
 #[derive(Default)]
 struct Effects {
@@ -192,13 +202,15 @@ struct Effects {
     /// Tables and views a statement created, replaced, altered or
     /// dropped.
     reshaped: BTreeSet<Subject>,
-    /// Views a statement created, each with what its query names and
-    /// the schema its names were looked up in.
-    views: BTreeMap<Subject, (Vec<Relation>, String)>,
+    /// Views a statement created, each with what its query names.
+    views: BTreeMap<Subject, Written>,
+    /// Tables a statement dropped.
+    dropped: BTreeSet<Subject>,
     /// Tables a statement filled, each with the edges of the rows it
     /// wrote and whether the table was made by it.
     filled: Vec<(Subject, BTreeSet<Edge>, bool)>,
-    /// A macro was created or dropped: any view may have changed.
+    /// A macro was created or dropped: a view that calls one may have
+    /// changed.
     macros: bool,
 }
 
@@ -241,7 +253,11 @@ impl Effects {
                 self.reshaped.insert(object(name));
                 self.views.insert(
                     object(name),
-                    (statement.names.clone(), catalog::current_schema(session)?),
+                    Written {
+                        names: statement.names.clone(),
+                        calls: statement.calls.clone(),
+                        schema: catalog::current_schema(session)?,
+                    },
                 );
             }
             Kind::Alter(name) => {
@@ -250,6 +266,9 @@ impl Effects {
             Kind::Drop { entry, name } => match entry {
                 Entry::Table | Entry::View => {
                     self.reshaped.insert(object(name));
+                    if *entry == Entry::Table {
+                        self.dropped.insert(object(name));
+                    }
                 }
                 Entry::Macro => self.macros = true,
                 Entry::Schema | Entry::Other => {}
@@ -342,7 +361,13 @@ fn derive_lineage(
     let mut stale: BTreeSet<Subject> = effects.views.keys().cloned().collect();
     stale.extend(commented.iter().cloned());
     if effects.macros {
-        stale.extend(objects.keys().cloned());
+        // which macro a macro calls is not known: every view that calls
+        // one counts
+        let calling = before
+            .views
+            .iter()
+            .filter(|(_, reads)| !reads.macros.is_empty());
+        stale.extend(calling.map(|(view, _)| view.clone()));
     }
     // a view that reads something reshaped, or a view that changed,
     // reads something else now
@@ -370,22 +395,33 @@ fn derive_lineage(
     for view in before.views.keys().filter(|v| !is_view(v)) {
         lineage::forget_view(session, view, false)?;
     }
-    for table in before.filled.iter().filter(|t| !objects.contains_key(*t)) {
+    let gone = before.filled.iter().filter(|t| !objects.contains_key(*t));
+    for table in gone.chain(&effects.dropped) {
         lineage::forget_table(session, table)?;
     }
+    let macros = catalog::macros(session)?;
     let tables: BTreeMap<&Subject, &Subject> = kept
         .iter()
         .filter_map(|k| k.table().map(|t| (&k.view, t)))
         .collect();
     for view in &stale {
         let named = match effects.views.get(view) {
-            Some((names, schema)) => lineage::of_names(view, names, objects, schema),
+            Some(written) => lineage::of_names(
+                view,
+                &written.names,
+                &written.calls,
+                objects,
+                &macros,
+                &written.schema,
+            ),
             // its query is the one it had: what it names is in the ledger
             None => before.views.get(view).map_or_else(BTreeSet::new, |reads| {
                 let views = reads.views.iter().cloned().map(From::View);
                 let files = reads.files.iter().cloned().map(From::File);
+                let macros = reads.macros.iter().cloned().map(From::Macro);
                 views
                     .chain(files)
+                    .chain(macros)
                     .map(|from| Edge {
                         subject: view.clone(),
                         role: Role::Value,

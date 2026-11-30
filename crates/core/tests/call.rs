@@ -1217,7 +1217,7 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
         .await
         .unwrap();
     let load = format!(
-        r#"CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}');
+        r#"CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}', delim = ',', quote = '', header = true);
            COMMENT ON VIEW s.l IS '{{"load": "f1", "table": "s.t", "key": ["a"], "reason": "w1"}}';"#
     );
     // a file is read by a load, under the location of a declared source
@@ -1323,6 +1323,115 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Some("unknown_load"));
+}
+
+#[tokio::test]
+async fn a_macro_a_view_calls_is_in_its_lineage_and_a_change_to_one_reaches_only_such_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let file = files.path().join("f.csv");
+    std::fs::write(&file, "a,c\n1,x\n2,y\n").unwrap();
+    let (file, location) = (
+        file.display().to_string(),
+        files.path().display().to_string(),
+    );
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"CREATE SCHEMA s;
+                   INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}');
+                   CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}');
+                   COMMENT ON VIEW s.l IS '{{"load": "f1", "table": "s.t", "key": ["a"], "reason": "w1"}}';
+                   CREATE MACRO s.m(x) AS x + 1;
+                   CREATE VIEW s.v AS SELECT a, s.m(a) AS b FROM s.t;
+                   COMMENT ON VIEW s.v IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';"#
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert!(
+        edges(&lake_, "s.v")
+            .await
+            .contains(&edge("value", "macro", "s.m", None))
+    );
+    assert_eq!(
+        edges(&lake_, "s.r.b").await,
+        vec![edge("value", "column", "s.t.a", None)]
+    );
+
+    // the file changes; a macro changes: the view that calls it is
+    // brought up to date, the load is not read again
+    std::fs::write(&file, "a,c\n1,x\n").unwrap();
+    let changed = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE MACRO s.m(x) AS x + 10",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let brought: Vec<&str> = changed.brought.iter().map(|b| b.table.as_str()).collect();
+    assert_eq!(brought, vec!["s.r"]);
+    assert_eq!(changed.brought[0].updated, 2);
+    assert_eq!(rows_of(&lake_, "s.t").await.len(), 2);
+    assert!(
+        edges(&lake_, "s.v")
+            .await
+            .contains(&edge("value", "macro", "s.m", None))
+    );
+}
+
+#[tokio::test]
+async fn a_list_unnested_in_a_subquery_is_read_down_to_columns_and_a_dropped_table_leaves_no_lineage()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; \
+             CREATE TABLE s.t AS SELECT 1 AS a, [{'k': 'x', 'v': 5}] AS l, 'x' AS q; \
+             CREATE TABLE s.r AS SELECT a FROM s.t;",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert!(!edges(&lake_, "s.r.a").await.is_empty());
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"DROP TABLE s.r;
+               CREATE VIEW s.v AS SELECT a, (SELECT e.i.v FROM unnest(l) AS e(i) WHERE e.i.k = q) AS b FROM s.t;
+               COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows_of(&lake_, "s.r").await, vec![text(&["1", "5"])]);
+    assert_eq!(
+        edges(&lake_, "s.r.a").await,
+        vec![edge("value", "column", "s.t.a", None)]
+    );
+    assert_eq!(
+        edges(&lake_, "s.r.b").await,
+        vec![
+            edge("value", "column", "s.t.l", None),
+            edge("value", "column", "s.t.q", None)
+        ]
+    );
+    let unread = read(
+        &lake_,
+        "SELECT count(*) FROM gloss.lineage WHERE source_kind = 'unread'",
+    )
+    .await;
+    assert_eq!(unread[0], text(&["0"]));
 }
 
 #[tokio::test]

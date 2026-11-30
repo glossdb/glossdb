@@ -40,6 +40,8 @@ pub enum From {
     File(String),
     /// A view a view's query names.
     View(Subject),
+    /// A macro of the lake a view's query calls, as `<schema>.<name>`.
+    Macro(String),
     /// The view whose rows a kept table holds.
     Query(Subject),
     /// The plan was not read down to columns, and why. What the edges
@@ -55,6 +57,7 @@ impl From {
             From::Function(_) => "function",
             From::File(_) => "file",
             From::View(_) => "view",
+            From::Macro(_) => "macro",
             From::Query(_) => "query",
             From::Unread(_) => "unread",
         }
@@ -120,7 +123,8 @@ pub fn of_rows(
             }
         }),
         Some(Err(unread)) => Err(unread.clone()),
-        None => Err(Unread::Layout("the statement has no rows".into())),
+        // a table made without rows
+        None => return BTreeSet::new(),
     };
     let mut edges = BTreeSet::new();
     let whole = output.whole();
@@ -199,11 +203,14 @@ pub fn of_view(
 }
 
 /// The edges of a view from what its query names as written: the views
-/// it reads, and the files. Their subject is the view.
+/// it reads, the files, and the macros of the lake it calls. Their
+/// subject is the view.
 pub fn of_names(
     view: &Subject,
     names: &[Relation],
+    calls: &[(String, String)],
     objects: &BTreeMap<Subject, Object>,
+    macros: &BTreeSet<(String, String)>,
     schema: &str,
 ) -> BTreeSet<Edge> {
     let mut edges = BTreeSet::new();
@@ -251,6 +258,16 @@ pub fn of_names(
             Relation::Function { .. } => {}
         }
     }
+    for (in_schema, name) in calls {
+        let at = if in_schema.is_empty() {
+            schema
+        } else {
+            in_schema
+        };
+        if macros.contains(&(at.to_string(), name.clone())) {
+            edge(From::Macro(format!("{at}.{name}")));
+        }
+    }
     edges
 }
 
@@ -265,7 +282,9 @@ pub fn stored(edge: &Edge) -> Stored {
             (Some(source.to_string()), None)
         }
         From::Fact { subject, key } => (subject.clone(), key.clone()),
-        From::Function(name) | From::File(name) | From::Unread(name) => (Some(name.clone()), None),
+        From::Function(name) | From::File(name) | From::Macro(name) | From::Unread(name) => {
+            (Some(name.clone()), None)
+        }
     };
     let role = match edge.role {
         Role::Value => "value",
@@ -371,6 +390,8 @@ pub struct Reads {
     pub views: BTreeSet<Subject>,
     /// Files its query names.
     pub files: Vec<String>,
+    /// Macros of the lake its query calls.
+    pub macros: Vec<String>,
     /// The tables the server keeps its rows in.
     pub results: BTreeSet<Subject>,
 }
@@ -435,6 +456,7 @@ impl Graph {
                 }
                 ("fact", ..) => reads.any_fact = true,
                 ("file", _, source, _) => reads.files.push(source.clone().unwrap_or_default()),
+                ("macro", _, Some(name), _) => reads.macros.push(name.clone()),
                 ("unread", ..) => reads.unread = true,
                 _ => {}
             }

@@ -16,8 +16,8 @@ pub enum Relation {
         schema: String,
         name: String,
     },
-    /// A table function, with the texts among its arguments: for a
-    /// reader of files, the paths.
+    /// A table function, with the texts among the arguments it takes by
+    /// position: for a reader of files, the paths.
     Function { name: String, texts: Vec<String> },
 }
 
@@ -56,7 +56,18 @@ fn collect(v: &Value, out: &mut Vec<Relation>) {
                 "TABLE_FUNCTION" => {
                     let function = &v["function"];
                     let mut found = Vec::new();
-                    texts(function, &mut found);
+                    // an argument given by name is parsed as a comparison
+                    // (`delim = ','`) or carries its name
+                    for argument in function["arguments"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice)
+                    {
+                        let given = &argument["expression"];
+                        if text(argument, "name").is_empty() && text(given, "class") != "COMPARISON"
+                        {
+                            texts(given, &mut found);
+                        }
+                    }
                     out.push(Relation::Function {
                         name: text(function, "function_name").to_string(),
                         texts: found,
@@ -69,6 +80,33 @@ fn collect(v: &Value, out: &mut Vec<Relation>) {
         }
         _ => {}
     }
+}
+
+fn called(v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|i| called(i, out)),
+        Value::Object(fields) => {
+            if text(v, "class") == "FUNCTION" {
+                let call = (
+                    text(v, "schema").to_string(),
+                    text(v, "function_name").to_string(),
+                );
+                if !out.contains(&call) {
+                    out.push(call);
+                }
+            }
+            fields.values().for_each(|f| called(f, out));
+        }
+        _ => {}
+    }
+}
+
+/// Every function a parsed query calls, table functions included, each
+/// with the schema it is written with or an empty one.
+pub fn functions_in(tree: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    called(tree, &mut out);
+    out
 }
 
 /// The names the common table expressions under `v` define.

@@ -2,7 +2,7 @@
 //! `json_serialize_plan` writes on the pinned release.
 
 use crate::Unread;
-use crate::parsed::{Relation, relations_in};
+use crate::parsed::{Relation, functions_in, relations_in};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -68,6 +68,10 @@ pub struct Statement {
     pub reads: Reads,
     /// For a `CREATE VIEW`: what the view's query names, as written.
     pub names: Vec<Relation>,
+    /// For a `CREATE VIEW`: the functions its query calls, as written,
+    /// each with the schema it names or an empty one. A macro is one of
+    /// these: the bound plan holds its body in its place.
+    pub calls: Vec<(String, String)>,
 }
 
 /// What a plan reads, at the grain of tables: gathered from every
@@ -114,6 +118,15 @@ pub struct Scan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operator {
     Scan(Scan),
+    /// A table function over the rows of its input, as `unnest` of a
+    /// list in a subquery: the function's columns, then the input's
+    /// columns at `passed`. The input's other columns are what the
+    /// function is given.
+    Through {
+        input: Box<Operator>,
+        function: Scan,
+        passed: Vec<usize>,
+    },
     /// One row with one column and no source.
     Dummy,
     /// Rows the plan itself holds, as a `DESCRIBE` returns them: a
@@ -204,6 +217,15 @@ pub enum Op {
 pub enum Expression {
     /// Column `index` of the input, of this type.
     Column { index: usize, kind: String },
+    /// Column `index` of the operator below that the plan numbers
+    /// `table`: a reference the engine left by name of its operator.
+    /// [`operator`] turns it into a `Column` where the operator is the
+    /// input; one that stays is not read.
+    Bound {
+        table: u64,
+        index: usize,
+        kind: String,
+    },
     /// A constant; its text where it is one.
     Constant(Option<String>),
     Call {
@@ -224,6 +246,7 @@ impl Expression {
     pub fn kind(&self) -> &str {
         match self {
             Expression::Column { kind, .. }
+            | Expression::Bound { kind, .. }
             | Expression::Call { kind, .. }
             | Expression::Lambda { kind, .. } => kind,
             Expression::Constant(_) => "",
@@ -307,6 +330,21 @@ fn expression(v: &Value) -> Result<Expression, Unread> {
             .and_then(|i| usize::try_from(i).ok())
             .map(|index| Expression::Column { index, kind })
             .ok_or_else(|| Unread::Layout("a column reference without a position".into())),
+        "BOUND_COLUMN_REF" => {
+            let binding = &v["binding"];
+            let part = |key: &str| binding.get(key).and_then(Value::as_u64);
+            match (part("table_index"), part("column_index")) {
+                (Some(table), Some(index)) => Ok(Expression::Bound {
+                    table,
+                    index: usize::try_from(index)
+                        .map_err(|_| Unread::Layout("a column past what is counted".into()))?,
+                    kind,
+                }),
+                _ => Err(Unread::Layout(
+                    "a column reference without its operator".into(),
+                )),
+            }
+        }
         "BOUND_CONSTANT" => Ok(Expression::Constant(
             v.get("value")
                 .and_then(|c| c.get("value"))
@@ -340,6 +378,36 @@ fn expression(v: &Value) -> Result<Expression, Unread> {
             Ok(Expression::Call { op, kind, inputs })
         }
         other => Err(Unread::Expression(other.to_string())),
+    }
+}
+
+/// The operators whose output is numbered as a whole: column `i` of
+/// such an operator is its output's column `i`.
+const NUMBERED: &[&str] = &[
+    "LOGICAL_PROJECTION",
+    "LOGICAL_CTE_REF",
+    "LOGICAL_DUMMY_SCAN",
+];
+
+/// Turn the references to the operator `input`, where they name it by
+/// its number, into positions of its output.
+fn positioned(e: &mut Expression, input: &Value) {
+    match e {
+        Expression::Bound { table, index, kind } => {
+            let numbered = NUMBERED.contains(&text(input, "type"))
+                && input.get("table_index").and_then(Value::as_u64) == Some(*table);
+            if numbered {
+                *e = Expression::Column {
+                    index: *index,
+                    kind: std::mem::take(kind),
+                };
+            }
+        }
+        Expression::Call { inputs, .. } => inputs.iter_mut().for_each(|i| positioned(i, input)),
+        Expression::Lambda { captures, .. } => {
+            captures.iter_mut().for_each(|c| positioned(c, input));
+        }
+        Expression::Column { .. } | Expression::Constant(_) => {}
     }
 }
 
@@ -425,6 +493,7 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
     let kind = text(node, "type");
     let children = list(node, "children");
     let arity = match kind {
+        "LOGICAL_GET" if children.len() == 1 => Some(1),
         "LOGICAL_GET" | "LOGICAL_DUMMY_SCAN" | "LOGICAL_CTE_REF" | "LOGICAL_CHUNK_GET" => Some(0),
         "LOGICAL_CROSS_PRODUCT" | "LOGICAL_COMPARISON_JOIN" | "LOGICAL_MATERIALIZED_CTE" => Some(2),
         "LOGICAL_UNION" => None,
@@ -443,6 +512,18 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
             .ok_or_else(|| Unread::Layout(format!("{kind} without `{key}`")))
     };
     Ok(match kind {
+        "LOGICAL_GET" if children.len() == 1 => {
+            if !list(node, "projection_ids").is_empty() {
+                return Err(Unread::Layout(
+                    "a table function over rows that projects its columns".into(),
+                ));
+            }
+            Operator::Through {
+                input: child(0)?,
+                function: scan(node)?,
+                passed: positions(node, "projected_input")?,
+            }
+        }
         "LOGICAL_GET" => Operator::Scan(scan(node)?),
         "LOGICAL_DUMMY_SCAN" => Operator::Dummy,
         "LOGICAL_CHUNK_GET" => Operator::Held {
@@ -456,10 +537,14 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
                 .collect::<Result<_, _>>()?,
             kinds: kinds(node, "expr_types"),
         },
-        "LOGICAL_PROJECTION" => Operator::Projection {
-            input: child(0)?,
-            columns: expression_list(&node["expressions"])?,
-        },
+        "LOGICAL_PROJECTION" => {
+            let mut columns = expression_list(&node["expressions"])?;
+            columns.iter_mut().for_each(|c| positioned(c, &children[0]));
+            Operator::Projection {
+                input: child(0)?,
+                columns,
+            }
+        }
         "LOGICAL_FILTER" => Operator::Filter {
             input: child(0)?,
             predicates: expression_list(&node["expressions"])?,
@@ -652,15 +737,19 @@ fn statement(plan: &Value) -> Result<Statement, Unread> {
     };
     let mut read = Reads::default();
     reads(plan, true, &mut read)?;
-    let names = match kind {
-        Kind::CreateView(_) => relations_in(&plan["info"]["query"]),
-        _ => Vec::new(),
+    let (names, calls) = match kind {
+        Kind::CreateView(_) => (
+            relations_in(&plan["info"]["query"]),
+            functions_in(&plan["info"]["query"]),
+        ),
+        _ => (Vec::new(), Vec::new()),
     };
     Ok(Statement {
         kind,
         rows,
         reads: read,
         names,
+        calls,
     })
 }
 

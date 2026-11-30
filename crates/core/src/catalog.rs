@@ -1,6 +1,6 @@
 //! What the lake's catalog holds, as the open transaction sees it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glossdb_engine::{EngineError, LAKE, Session};
 
@@ -65,6 +65,24 @@ pub fn objects(session: &Session) -> Result<BTreeMap<Subject, Object>, EngineErr
                     id: id.clone(),
                 },
             )),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The macros of the lake outside the ledger's schema, each by schema
+/// and name.
+pub fn macros(session: &Session) -> Result<BTreeSet<(String, String)>, EngineError> {
+    let sql = format!(
+        "SELECT DISTINCT schema_name, function_name FROM duckdb_functions() \
+           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' \
+             AND function_type IN ('macro', 'table_macro')"
+    );
+    Ok(session
+        .texts(&sql, &[])?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(schema), Some(name)] => Some((schema.clone(), name.clone())),
             _ => None,
         })
         .collect())
