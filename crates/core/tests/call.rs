@@ -1441,7 +1441,8 @@ async fn a_list_unnested_in_a_subquery_is_read_down_to_columns_and_a_dropped_tab
             None,
             r#"DROP TABLE s.r;
                CREATE VIEW s.v AS SELECT a, (SELECT e.i.v FROM unnest(l) AS e(i) WHERE e.i.k = q) AS b FROM s.t;
-               COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';"#,
+               COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';
+               CREATE VIEW s.f AS SELECT x.a, y.q FROM s.t x FULL JOIN s.t y ON x.a = y.a;"#,
             Some("r2"),
         )
         .await

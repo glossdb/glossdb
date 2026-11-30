@@ -125,7 +125,7 @@ pub fn closing(called: &Called) -> Value {
         "moved": moved
             .iter()
             .take(MOVED_LISTED)
-            .map(|m| json!({ "subject": m.subject, "measure": m.measure, "part": m.part, "before": m.before, "now": m.now }))
+            .map(|m| json!({ "subject": m.subject, "measure": m.measure, "part": m.part, "before": m.before, "value": m.now }))
             .collect::<Vec<_>>(),
     });
     if let (true, Some(snapshot)) = (moved.len() > MOVED_LISTED, called.snapshot) {

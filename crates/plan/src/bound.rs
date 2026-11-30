@@ -578,7 +578,7 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
         },
         "LOGICAL_COMPARISON_JOIN" => {
             let join = match text(node, "join_type") {
-                "INNER" | "LEFT" | "RIGHT" | "OUTER" => Join::Both,
+                "INNER" | "LEFT" | "RIGHT" | "OUTER" | "FULL" => Join::Both,
                 "SEMI" | "ANTI" => Join::Left,
                 "MARK" => Join::Mark,
                 "SINGLE" => Join::Single,
