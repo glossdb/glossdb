@@ -357,7 +357,7 @@ async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
 }
 
 #[tokio::test]
-async fn a_property_is_declared_once_and_reason_is_not_one() {
+async fn a_property_is_declared_once_in_a_shape_that_is_json_and_reason_is_not_one() {
     let dir = tempfile::tempdir().unwrap();
     let lake_ = open(dir.path()).await;
     lake_
@@ -379,6 +379,16 @@ async fn a_property_is_declared_once_and_reason_is_not_one() {
         .await
         .unwrap_err();
     assert_eq!(reserved.code(), Some("reserved_property"));
+    let unshaped = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.property (name, shape) VALUES ('q', 'DOUBLE')",
+            Some("r3"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unshaped.code(), Some("shape_not_json"));
     // the shape of a declared property is changed in place
     lake_
         .call(

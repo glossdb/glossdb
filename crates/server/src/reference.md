@@ -213,3 +213,6 @@ from the server. Leave them out of the insert, as above.
 - A write to the schema `gloss` other than the inserts shown on this
   page. `gloss.decision` and `gloss.approval` are a person's.
 - A write to a table the server keeps for a view.
+
+The engine is DuckDB 2.0. A lambda is written `lambda x: x + 1`; the
+arrow form (`x -> x + 1`) is refused.

@@ -396,6 +396,24 @@ pub fn declared_once(session: &Session) -> Result<(), Refusal> {
             ));
         }
     }
+    let unshaped = session.texts(
+        &format!(
+            "SELECT name, shape FROM {LAKE}.{LEDGER}.property WHERE shape IS NOT NULL \
+             AND NOT json_valid(shape) ORDER BY name LIMIT 1"
+        ),
+        &[],
+    )?;
+    if let Some([Some(name), Some(shape)]) = unshaped.first().map(Vec::as_slice) {
+        return Err(refused(
+            "shape_not_json",
+            format!(
+                "the shape of the property `{name}` is `{shape}`, which is not JSON. A shape is \
+                 written as DuckDB writes a structure in JSON: one value as '\"{shape}\"' with \
+                 its double quotes, a structure as '{{\"<field>\":\"DOUBLE\"}}', a list as \
+                 '[\"VARCHAR\"]', or NULL for any value."
+            ),
+        ));
+    }
     let reserved = first(&format!(
         "SELECT name FROM {LAKE}.{LEDGER}.property WHERE name IN ('{REASON}', '{DECISION}')"
     ))?;
