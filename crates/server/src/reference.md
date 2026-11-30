@@ -36,7 +36,15 @@ approve it, and nobody finds it next time.
    Every check runs after each write. A call's result lists the checks
    that are not green. The results are stored by a snapshot of their
    own, right after the one they checked, and name the one they checked.
-6. **A person outranks an agent.** An agent does not replace a fact a
+6. **Every write is measured.** After a write the lake stores, for each
+   table and view that is no check: `row_count`, and per column
+   `null_values`, `distinct_values` and, for numbers, `sum`. A call's
+   result lists the measures that differ from the write before
+   (`measures_moved`). Read them after a change: they say what it did to
+   the data, whatever the checks say. A target is a check that reads a
+   measure:
+   `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
+7. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 
 A call that breaks a rule is refused whole. The refusal names the rule
@@ -121,6 +129,10 @@ out of the insert, as above.
 | `gloss.fact('<subject>', '<property>')` | the newest value of one fact |
 | `SELECT * FROM gloss.check_result` | each check's rule and count per snapshot, with a few of its rows |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
+| `SELECT * FROM gloss.measurement` | every measure of every table and column, per snapshot |
+| `gloss.measured('<subject>', '<measure>')` | the newest value of one measure |
+| `SELECT * FROM gloss.drift` | each measure that moved: the snapshot that moved it, the value before and after |
+| `SELECT s.subject, s.key, s.value, d.* FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id` | the facts a write stated, beside what that write moved; `snapshot_id` is a column every table of the lake has |
 | `SELECT * FROM lake.snapshots()` | every change: who, why, what |
 | `SELECT * FROM <table or view> AT (VERSION => <snapshot>)` | a table or a view as it was, with the facts of then |
 | `SELECT * FROM gloss.question` | what was asked, by whom, when |
@@ -131,4 +143,5 @@ out of the insert, as above.
 `BEGIN`, `COMMIT`, `ROLLBACK`; `SET`, `RESET`, `PRAGMA` switches;
 `ATTACH`, `DETACH`; `INSTALL`, `LOAD`; `CALL`; `COPY … TO`,
 `EXPORT DATABASE`. An agent does not write `gloss.statement`,
-`gloss.check_result`, `gloss.decision` or `gloss.approval`.
+`gloss.check_result`, `gloss.measurement`, `gloss.decision` or
+`gloss.approval`.

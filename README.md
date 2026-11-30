@@ -76,13 +76,15 @@ that name is not verified.
 | Which facts are stated, by whom, why, since when? | `gloss.statement` |
 | What changed, by whom, why? | `lake.snapshots()` |
 | What did each check say at each write? | `gloss.check_result` |
+| What did a write do to each column? | `gloss.drift` |
+| Which facts did that write state? | `gloss.statement`, by `snapshot_id` |
 | What was this table or view at an earlier snapshot? | `SELECT * FROM <name> AT (VERSION => <snapshot>)` |
 | What waits for a person? | `gloss.question` |
 
 ## Layout
 
 - `crates/lake`: the engine. One transaction per call, the validation
-  at commit, the ledger, the checks.
+  at commit, the ledger, the checks, the measures.
 - `crates/server`: the interfaces and the record of calls.
 
 ## Develop

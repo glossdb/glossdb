@@ -159,6 +159,16 @@ pub struct Check {
     pub error: Option<String>,
 }
 
+/// One measure of a table or a column that a write moved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    /// `schema.table` or `schema.table.column`
+    pub subject: String,
+    pub measure: String,
+    pub before: Option<f64>,
+    pub now: Option<f64>,
+}
+
 /// What a call left behind.
 #[derive(Debug)]
 pub struct Called {
@@ -172,6 +182,8 @@ pub struct Called {
     pub carried_over: usize,
     /// Every check, as run after the commit; empty for a read.
     pub checks: Vec<Check>,
+    /// The measures that differ from the write before; empty for a read.
+    pub moved: Vec<Moved>,
 }
 
 // -- the plane ---------------------------------------------------------
@@ -362,6 +374,23 @@ const LEDGER_SQL: &[&str] = &[
      actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
     "CREATE TABLE gloss.check_result (check_view VARCHAR, rule VARCHAR, snapshot_id BIGINT, \
      broken_rows BIGINT, sample VARCHAR, error VARCHAR, checked_at TIMESTAMPTZ)",
+    // a measurement: one number about a table or a column as a write
+    // left it. The subject is named as in the ledger.
+    "CREATE TABLE gloss.measurement (subject VARCHAR, measure VARCHAR, snapshot_id BIGINT, \
+     value DOUBLE, measured_at TIMESTAMPTZ)",
+    // drift: a measurement that differs from the one before it. The
+    // snapshot is the write that moved it; the ledger's rows of that
+    // snapshot are the facts the write stated.
+    "CREATE VIEW gloss.drift AS \
+     SELECT subject, measure, snapshot_id, snapshot_before, before, value, value - before AS change \
+     FROM (SELECT subject, measure, snapshot_id, value, lag(value) OVER w AS before, \
+                  lag(snapshot_id) OVER w AS snapshot_before, row_number() OVER w AS nth \
+           FROM lake.gloss.measurement \
+           WINDOW w AS (PARTITION BY subject, measure ORDER BY snapshot_id)) \
+     WHERE nth > 1 AND value IS DISTINCT FROM before",
+    // the newest value of one measure of one subject, for a check to read
+    "CREATE MACRO gloss.measured(s, m) AS (SELECT value FROM lake.gloss.measurement \
+     WHERE subject = s AND measure = m ORDER BY snapshot_id DESC LIMIT 1)",
     "INSERT INTO gloss.property VALUES ('check', '{\"rule\":\"VARCHAR\"}', \
      'On a view: each row it returns breaks the rule stated here. It is run after every write \
 and its count stored with the snapshot.', 'server', 'glossdb', now())",
@@ -404,6 +433,11 @@ const KEPT: &[(&str, &str)] = &[
         "CHECK_RESULT",
         "check results are written by the server after each write",
     ),
+    (
+        "MEASUREMENT",
+        "measurements are written by the server after each write",
+    ),
+    ("DRIFT", "it is the server's view of the measurements"),
     ("DECISION", "a decision is a person's"),
     ("APPROVAL", "an approval is a person's"),
 ];
@@ -432,9 +466,21 @@ fn closed(statement: &str) -> Option<String> {
 
 /// A write an agent may not make: to a table the server or a person keeps.
 fn kept(statement: &str) -> Option<String> {
-    let upper = statement.to_ascii_uppercase();
+    let words = words(statement);
+    let deletes = words.first().is_some_and(|w| w == "DELETE");
+    let written = |i: usize| {
+        i > 0
+            && match words[i - 1].as_str() {
+                "INTO" | "UPDATE" | "TABLE" | "VIEW" | "EXISTS" | "TRUNCATE" | "COLUMN" => true,
+                "FROM" => deletes,
+                _ => false,
+            }
+    };
     KEPT.iter()
-        .find(|(table, _)| upper.contains(&format!("GLOSS.{table}")))
+        .find(|(table, _)| {
+            (0..words.len().saturating_sub(1))
+                .any(|i| words[i] == "GLOSS" && words[i + 1] == *table && written(i))
+        })
         .map(|(table, why)| {
             format!(
                 "gloss.{} is not an agent's to write: {why}",
@@ -906,10 +952,9 @@ fn declared_once(conn: &Connection) -> Result<(), LakeError> {
     Ok(())
 }
 
-/// Every view whose comment carries `check`, run: the rows it returns
-/// break its rule.
-fn count_checks(conn: &Connection) -> Vec<(Check, String, Option<String>)> {
-    let listed = text_rows(
+/// Every view whose comment carries `check`: schema, name, rule.
+fn check_views(conn: &Connection) -> Vec<Vec<Option<String>>> {
+    text_rows(
         conn,
         &format!(
             "SELECT schema_name, view_name, comment::JSON->'check'->>'rule' FROM duckdb_views() \
@@ -919,7 +964,14 @@ fn count_checks(conn: &Connection) -> Vec<(Check, String, Option<String>)> {
         ),
         &[],
     )
-    .unwrap_or_default();
+    .unwrap_or_default()
+}
+
+/// The checks, run: the rows each returns break its rule.
+fn count_checks(
+    conn: &Connection,
+    listed: Vec<Vec<Option<String>>>,
+) -> Vec<(Check, String, Option<String>)> {
     let mut checks = Vec::new();
     for row in listed {
         let [Some(schema), Some(view), rule] = row.as_slice() else {
@@ -947,15 +999,141 @@ fn count_checks(conn: &Connection) -> Vec<(Check, String, Option<String>)> {
     checks
 }
 
-/// The checks, run and stored with the snapshot they were run at.
-fn run_checks(conn: &Connection, snapshot: Option<i64>) -> Vec<Check> {
-    let checks = count_checks(conn);
-    if checks.is_empty() {
-        return Vec::new();
+/// The types whose values add up.
+const NUMERIC: &[&str] = &[
+    "TINYINT",
+    "SMALLINT",
+    "INTEGER",
+    "BIGINT",
+    "HUGEINT",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "UHUGEINT",
+    "FLOAT",
+    "DOUBLE",
+    "DECIMAL",
+];
+
+/// A table or a view to measure: its name as a subject, as a query reads
+/// it, and its columns with whether their values add up.
+struct Measured {
+    name: String,
+    from: String,
+    columns: Vec<(String, bool)>,
+}
+
+/// The measures of every table and view outside the ledger's schema that
+/// is no check: its rows, and per column the empty values, the distinct
+/// values and, where the values add up, their sum. One read per object;
+/// an object that cannot be read has no measures.
+fn measure(conn: &Connection, checks: &[String]) -> Vec<(String, &'static str, Option<String>)> {
+    let columns = text_rows(
+        conn,
+        &format!(
+            "SELECT schema_name, table_name, column_name, data_type FROM duckdb_columns() \
+             WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' \
+             ORDER BY schema_name, table_name, column_index"
+        ),
+        &[],
+    )
+    .unwrap_or_default();
+    let mut objects: Vec<Measured> = Vec::new();
+    for row in columns {
+        let [Some(schema), Some(table), Some(column), Some(kind)] = row.as_slice() else {
+            continue;
+        };
+        let name = format!("{schema}.{table}");
+        if checks.contains(&name) {
+            continue;
+        }
+        let adds_up = NUMERIC.iter().any(|n| kind.starts_with(n));
+        match objects.last_mut() {
+            Some(last) if last.name == name => last.columns.push((column.clone(), adds_up)),
+            _ => objects.push(Measured {
+                name,
+                from: format!("{LAKE}.{}.{}", quote_name(schema), quote_name(table)),
+                columns: vec![(column.clone(), adds_up)],
+            }),
+        }
+    }
+    let mut measured = Vec::new();
+    for Measured {
+        name,
+        from,
+        columns,
+    } in objects
+    {
+        let mut select = vec!["count(*)::DOUBLE".to_string()];
+        let mut named = vec![(name.clone(), "row_count")];
+        for (column, adds_up) in &columns {
+            let quoted = quote_name(column);
+            let subject = format!("{name}.{column}");
+            select.push(format!("(count(*) - count({quoted}))::DOUBLE"));
+            named.push((subject.clone(), "null_values"));
+            select.push(format!("count(DISTINCT {quoted})::DOUBLE"));
+            named.push((subject.clone(), "distinct_values"));
+            if *adds_up {
+                select.push(format!("sum({quoted})::DOUBLE"));
+                named.push((subject, "sum"));
+            }
+        }
+        let sql = format!("SELECT {} FROM {from}", select.join(", "));
+        match text_rows(conn, &sql, &[]) {
+            Ok(rows) => {
+                if let Some(row) = rows.into_iter().next() {
+                    measured.extend(named.into_iter().zip(row).map(|((s, m), v)| (s, m, v)));
+                }
+            }
+            Err(e) => tracing::warn!(object = %name, error = %e, "not measured"),
+        }
+    }
+    measured
+}
+
+/// What a write left behind, looked at and stored in one snapshot of its
+/// own: every check with its count, and every measure. Answers the
+/// checks and the measures that differ from the write before.
+fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>) {
+    let listed = check_views(conn);
+    let views: Vec<String> = listed
+        .iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(schema), Some(view), _] => Some(format!("{schema}.{view}")),
+            _ => None,
+        })
+        .collect();
+    let measured = measure(conn, &views);
+    if listed.is_empty() && measured.is_empty() {
+        return (Vec::new(), Vec::new());
     }
     let at = snapshot.map_or("NULL".to_string(), |s| s.to_string());
-    let stored = (|| -> Result<(), LakeError> {
+    let stored = (|| -> Result<(Vec<Check>, Vec<Moved>), LakeError> {
         run(conn, "BEGIN")?;
+        // the measures first: a check may read them
+        if !measured.is_empty() {
+            let values: Vec<String> = measured
+                .iter()
+                .map(|(subject, measure, value)| {
+                    format!(
+                        "({}, '{measure}', {at}, {}, now())",
+                        quote_text(subject),
+                        value
+                            .as_deref()
+                            .map_or("NULL".to_string(), |v| format!("{}::DOUBLE", quote_text(v))),
+                    )
+                })
+                .collect();
+            run(
+                conn,
+                &format!(
+                    "INSERT INTO {LAKE}.{LEDGER}.measurement VALUES {}",
+                    values.join(", ")
+                ),
+            )?;
+        }
+        let checks = count_checks(conn, listed);
         for (check, from, rule) in &checks {
             let sample = match check.broken_rows {
                 Some(n) if n > 0 => text_rows(
@@ -983,20 +1161,43 @@ fn run_checks(conn: &Connection, snapshot: Option<i64>) -> Vec<Check> {
             );
             rows(conn, &sql, &[("view", &check.view)])?;
         }
+        let moved = text_rows(
+            conn,
+            &format!(
+                "SELECT subject, measure, before::VARCHAR, value::VARCHAR FROM {LAKE}.{LEDGER}.drift \
+                 WHERE snapshot_id = {at} ORDER BY subject, measure"
+            ),
+            &[],
+        )?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(subject), Some(measure), before, now] => Some(Moved {
+                subject: subject.clone(),
+                measure: measure.clone(),
+                before: before.as_deref().and_then(|v| v.parse().ok()),
+                now: now.as_deref().and_then(|v| v.parse().ok()),
+            }),
+            _ => None,
+        })
+        .collect();
         run(
             conn,
             &format!(
                 "CALL {LAKE}.set_commit_message('glossdb', {})",
-                quote_text(&format!("the checks as run after snapshot {at}"))
+                quote_text(&format!("the checks and measures after snapshot {at}"))
             ),
         )?;
-        run(conn, "COMMIT")
+        run(conn, "COMMIT")?;
+        Ok((
+            checks.into_iter().map(|(check, _, _)| check).collect(),
+            moved,
+        ))
     })();
-    if let Err(e) = stored {
+    stored.unwrap_or_else(|e| {
         let _ = run(conn, "ROLLBACK");
-        tracing::warn!(error = %e, "the check results were not stored");
-    }
-    checks.into_iter().map(|(check, _, _)| check).collect()
+        tracing::warn!(error = %e, "the checks and measures were not stored");
+        (Vec::new(), Vec::new())
+    })
 }
 
 /// One statement, run: a read answers rows under the cap, anything else
@@ -1211,6 +1412,7 @@ fn call(
             stated: 0,
             carried_over: 0,
             checks: Vec::new(),
+            moved: Vec::new(),
         });
     }
     let Some(reason) = reason else {
@@ -1251,12 +1453,13 @@ fn call(
         }
     };
     let snapshot = newest_snapshot(conn);
-    let checks = run_checks(conn, snapshot);
+    let (checks, moved) = observe(conn, snapshot);
     Ok(Called {
         outcomes,
         snapshot,
         stated,
         carried_over,
         checks,
+        moved,
     })
 }

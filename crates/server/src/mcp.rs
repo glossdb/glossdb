@@ -69,7 +69,7 @@ impl LakeMcp {
                  `{{columns, rows, row_count, truncated}}` with rows capped at {}; anything else is \
                  `{{done}}`. A call that changes the lake needs `reason` and is stored whole or not \
                  at all; a refusal says what to change. The result closes with the snapshot, the \
-                 facts stated and the checks that are not green. How the lake works: \
+                 facts stated, the checks that are not green and the measures that moved. How the lake works: \
                  `doc://glossdb/reference.md`.",
                 self.plane.row_cap()
             ),

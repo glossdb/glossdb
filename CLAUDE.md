@@ -40,6 +40,16 @@ licence and the CI workflow.
    replace what a person stated.
 5. A check is a view whose comment carries `check`. It runs after each
    write; its count is stored with the snapshot.
+6. Every write is measured. A measurement is one number about a subject
+   at a snapshot (`gloss.measurement`): `row_count` of a table or view,
+   and `null_values`, `distinct_values` and `sum` of a column. The
+   subject is named as in the ledger. Drift is a measurement that
+   differs from the one before (`gloss.drift`). Its cause is read from
+   its snapshot: the facts stated in it (`gloss.statement`, by the
+   lake's `snapshot_id`) or the rows loaded in it. A target is a check
+   that reads a measure (`gloss.measured`). A check says whether the
+   data agrees with a rule its author can rewrite; a measure does not
+   depend on the rules.
 
 Agents are observed, not restricted: every call is recorded, every
 change is a snapshot that can be read back. Closed are only what cannot
@@ -79,6 +89,12 @@ rows, and a person's word.
 - `CREATE OR REPLACE VIEW` and `CREATE OR REPLACE TABLE` make a new
   object, and its comments are gone. The engine puts them back within
   the call (`carry_over`), so a stated fact lasts until it is withdrawn.
+- Every row of a table has `snapshot_id`, the snapshot that wrote it,
+  without a column for it.
+- `AT (VERSION => n)` takes a literal only, and `query_table` takes no
+  `AT`: a macro cannot compare two snapshots of a table it is given.
+  `SUMMARIZE` failed with a conversion error on a view with date
+  columns.
 - `json_transform_strict` checks a JSON value against a structure; every
   field of the structure is required.
 - Not there: user-defined types, primary and foreign keys, `CHECK`
@@ -90,8 +106,12 @@ rows, and a person's word.
 - Sign-in. The caller's identity and kind then come from the token.
 - Roles in the lake, when DuckLake has them: today "an agent does not
   write a person's tables" is a rule on the statement's text.
-- Every check runs after every write, whether or not the write touched
-  what the check reads.
+- Every check runs and every table and view is measured after every
+  write, whether or not the write touched it.
+- A measure of single values (which cells changed) needs the table's
+  key as a stated fact the server reads.
+- A view over files outside the lake drifts without a write; it is
+  measured at the next one.
 - Tests of the interfaces; telemetry.
 - A page for people: questions to answer, facts to approve.
 - A data contract as an export of what the lake holds.

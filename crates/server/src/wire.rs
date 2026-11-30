@@ -65,7 +65,7 @@ fn open_checks(checks: &[Check]) -> Vec<Value> {
 }
 
 /// What a call left behind: the snapshot, the facts stated, the checks
-/// that are not green.
+/// that are not green, the measures that moved.
 pub fn closing(called: &Called) -> Value {
     match called.snapshot {
         None => json!({ "status": "read" }),
@@ -76,6 +76,11 @@ pub fn closing(called: &Called) -> Value {
             "comments_carried_over": called.carried_over,
             "checks_run": called.checks.len(),
             "checks_not_green": open_checks(&called.checks),
+            "measures_moved": called
+                .moved
+                .iter()
+                .map(|m| json!({ "subject": m.subject, "measure": m.measure, "before": m.before, "now": m.now }))
+                .collect::<Vec<_>>(),
         }),
     }
 }

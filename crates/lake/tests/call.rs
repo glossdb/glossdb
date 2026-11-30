@@ -303,6 +303,11 @@ async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
         ),
         ("DELETE FROM gloss.statement", "kept_table"),
         (
+            "INSERT INTO gloss.measurement (subject) VALUES ('s.t')",
+            "kept_table",
+        ),
+        ("DROP VIEW gloss.drift", "kept_table"),
+        (
             "CALL lake.set_option('require_commit_message', false)",
             "closed",
         ),
@@ -533,4 +538,146 @@ async fn a_replaced_view_or_table_keeps_its_comments_unless_the_call_writes_or_r
     )
     .await;
     assert_eq!(value[0], text(&["9", "true"]));
+}
+
+#[tokio::test]
+async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    let first = plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    // nothing to compare the first measurement with
+    assert!(first.moved.is_empty());
+    let stored = read(
+        &plane,
+        "SELECT subject, measure, value::BIGINT FROM gloss.measurement ORDER BY ALL",
+    )
+    .await;
+    assert_eq!(
+        stored,
+        vec![
+            text(&["s.t", "row_count", "2"]),
+            text(&["s.t.a", "distinct_values", "2"]),
+            text(&["s.t.a", "null_values", "0"]),
+            text(&["s.t.a", "sum", "3"]),
+            text(&["s.t.n", "distinct_values", "2"]),
+            text(&["s.t.n", "null_values", "0"]),
+            text(&["s.t.n", "sum", "98"]),
+        ]
+    );
+    let second = plane
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = NULL WHERE a = 2",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let moved: Vec<(&str, &str, Option<f64>, Option<f64>)> = second
+        .moved
+        .iter()
+        .map(|m| (m.subject.as_str(), m.measure.as_str(), m.before, m.now))
+        .collect();
+    assert_eq!(
+        moved,
+        vec![
+            ("s.t.n", "distinct_values", Some(2.0), Some(1.0)),
+            ("s.t.n", "null_values", Some(0.0), Some(1.0)),
+            ("s.t.n", "sum", Some(98.0), Some(2.0)),
+        ]
+    );
+    // a write that moves nothing names nothing
+    let third = plane
+        .call(agent(), None, "CREATE SCHEMA s2", Some("r3"))
+        .await
+        .unwrap();
+    assert!(third.moved.is_empty());
+}
+
+#[tokio::test]
+async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    plane
+        .call(agent(), None, DECLARE_P, Some("r2"))
+        .await
+        .unwrap();
+    plane
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":1.0},"reason":"w1"}';
+               CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
+               CREATE VIEW s.c AS SELECT * FROM s.v WHERE n < 0;
+               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w2"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let restated = plane
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":0.5},"reason":"w3"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let snapshot = restated.snapshot.unwrap();
+    let joined = read(
+        &plane,
+        &format!(
+            "SELECT s.subject, s.reason, d.subject, d.measure, d.before::BIGINT, d.value::BIGINT \
+             FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id \
+             WHERE s.snapshot_id = {snapshot}"
+        ),
+    )
+    .await;
+    assert_eq!(
+        joined,
+        vec![text(&["s.t.n", "w3", "s.v.n", "sum", "98", "49"])]
+    );
+    let checks = read(
+        &plane,
+        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's.c%'",
+    )
+    .await;
+    assert_eq!(checks[0], text(&["0"]));
+}
+
+#[tokio::test]
+async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let set = plane
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
+                 WHERE gloss.measured('s.t.n', 'null_values') > 0;
+               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
+               CREATE VIEW s.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count';
+               COMMENT ON VIEW s.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert!(set.checks.iter().all(|c| c.broken_rows == Some(0)));
+    let missed = plane
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = NULL WHERE a = 2; INSERT INTO s.t VALUES (3, 1.0)",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let broken: Vec<(&str, Option<u64>)> = missed
+        .checks
+        .iter()
+        .map(|c| (c.view.as_str(), c.broken_rows))
+        .collect();
+    assert_eq!(broken, vec![("s.c", Some(1)), ("s.d", Some(1))]);
 }
