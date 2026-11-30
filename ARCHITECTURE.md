@@ -174,7 +174,34 @@ process writing the lake is retried a bounded number of times; repeated
 conflicts open a circuit breaker and writes are refused until it
 closes.
 
-## 6. Open
+## 6. The rebuild
+
+| Crate | State |
+|---|---|
+| `plan` | built: statement kinds and targets, column lineage with facts, the parsed tree for file reads |
+| `engine` | built: the writer and its queue, readers, retry and pause on conflicts, statements split by the engine |
+| `core` | next. It replaces `crates/lake` |
+| `server` | then moved from `crates/lake` onto `core` |
+
+`core` is built in the order of a call's stages. What it takes over
+from `crates/lake`, as behaviour and with its tests: a write carries a
+reason; a comment is checked as facts (declared keys, shapes, `reason`,
+`decision`); the ledger rows with who and when filled in by the server;
+a property declared once; a fact a person stated is not replaced by an
+agent; a confirmed value is stated again with its decision; the
+comments of a replaced object carried over; a check's count with a few
+of its rows. What it does not take over: the rules on a statement's
+words (`text.rs`, `closed`, `kept`), which become rules on the plan;
+checks and measures written in a second snapshot; the comparison of
+two versions by key, which the change feed replaces; sums of floating
+point numbers compared for equality.
+
+Measured for it already: a plan sees objects created earlier in the
+same open transaction; the state before a call is read inside it with
+`AT (VERSION => n)`; statements of one call are analysed one by one,
+each before it runs, since a later one may depend on an earlier one.
+
+## 7. Open
 
 Left to the documentation, with nothing to build:
 
