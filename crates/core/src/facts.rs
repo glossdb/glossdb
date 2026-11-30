@@ -160,7 +160,17 @@ fn decision_of(
     let Some(named) = facts.get(DECISION) else {
         return Ok(None);
     };
-    let id = named.as_str().unwrap_or_default();
+    let Some(id) = named.as_str() else {
+        return Err(refused(
+            "decision_not_one_id",
+            format!(
+                "the comment on {subject} carries `{DECISION}` as {named}. It holds one id, as \
+                 text: the decision that settles the facts this statement changes. Where several \
+                 decisions bear on them, name the one that decides the value and say the others \
+                 in `{REASON}`."
+            ),
+        ));
+    };
     let known = session.texts(
         &format!("SELECT 1 FROM {LAKE}.{LEDGER}.decision WHERE id = $id"),
         &[("id", id)],

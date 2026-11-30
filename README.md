@@ -86,6 +86,7 @@ that name is not verified.
 | Which facts are stated, by whom, why, since when? | `gloss.statement` |
 | What changed, by whom, why? | `lake.snapshots()` |
 | What is in this column: which columns, which facts? | `gloss.lineage` |
+| Which checks are not green now? | `gloss.check_state` |
 | What did each check say each time it ran? | `gloss.check_result` |
 | Which rows and values did a write change? | `ducklake_table_changes('lake', …)` |
 | Which measures did a write move? | `gloss.drift` |

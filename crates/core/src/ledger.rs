@@ -150,6 +150,17 @@ fn statements() -> Vec<String> {
                         <= 1e-9 * greatest(abs(cur.value), abs(prev.value)))"
             .to_string(),
         // what moved in the writes that stated a fact resting on a decision
+        // the newest result of each check that is still a view of the
+        // lake: a check that was dropped leaves its history and no state
+        "CREATE VIEW gloss.check_state AS \
+         SELECT r.check_view, r.rule, r.broken_rows, r.sample, r.error, r.checked_at, \
+                r.snapshot_id \
+         FROM lake.gloss.check_result r \
+         WHERE EXISTS (SELECT 1 FROM duckdb_views() v WHERE v.database_name = current_database() \
+                       AND v.schema_name = r.schema_name AND v.view_name = r.object_name) \
+         QUALIFY row_number() OVER (PARTITION BY r.check_view \
+                                    ORDER BY r.snapshot_id DESC NULLS FIRST) = 1"
+            .to_string(),
         "CREATE VIEW gloss.decision_effect AS \
          SELECT DISTINCT s.decision_id, d.* FROM lake.gloss.statement s \
          JOIN lake.gloss.drift d ON d.snapshot_id = s.snapshot_id WHERE s.decision_id IS NOT NULL"

@@ -239,6 +239,18 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
         .await
         .unwrap();
     assert_eq!(called.checks[0].broken_rows, Some(0));
+
+    // a check's state is its newest result; a dropped check keeps its
+    // history and has no state
+    let state = "SELECT check_view, broken_rows FROM gloss.check_state";
+    assert_eq!(read(&lake_, state).await, vec![text(&["s.c", "0"])]);
+    lake_
+        .call(agent(), None, "DROP VIEW s.c", Some("r4"))
+        .await
+        .unwrap();
+    assert!(read(&lake_, state).await.is_empty());
+    let history = read(&lake_, "SELECT count(*) FROM gloss.check_result").await;
+    assert_eq!(history[0], text(&["2"]));
 }
 
 #[tokio::test]
@@ -455,6 +467,16 @@ async fn a_fact_that_rests_on_a_persons_decision_names_it_and_counts_as_a_person
         .await
         .unwrap_err();
     assert_eq!(unknown.code(), Some("unknown_decision"));
+    let several = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}, "reason": "w2", "decision": ["a", "b"]}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(several.code(), Some("decision_not_one_id"));
 
     // the agent applies the decision: the ledger keeps which one
     lake_

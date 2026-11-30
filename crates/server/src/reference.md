@@ -178,6 +178,27 @@ from the server. Leave them out of the insert, as above.
 
 ## Reading what the lake knows
 
+Start from lineage when the question is about a table's values. It
+holds, for every column, the columns and the stated facts in it,
+followed through every view and macro between; the list of facts alone
+does not say which values a fact reaches. Every assumption in a table,
+with who stated it, why, and whether a person decided it:
+
+```sql
+SELECT l.subject AS column_read, s.subject AS stated_on, s.key, s.value, s.reason,
+       s.actor_kind, s.actor, s.decision_id, s.stated_at
+FROM gloss.lineage l
+JOIN gloss.statement s ON s.subject = l.source AND s.key = l.source_key
+WHERE l.source_kind = 'fact' AND l.subject LIKE '<schema>.<table>.%'
+QUALIFY row_number() OVER (PARTITION BY l.subject, s.subject, s.key
+                           ORDER BY s.stated_at DESC) = 1
+ORDER BY 1, 2, 3;
+```
+
+A column that is missing from this read has no stated fact in it: what
+shapes it is in its view's query alone. Before a fact is changed, the
+third read of the table below says which columns the change reaches.
+
 | Read | Gives |
 |---|---|
 | `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, the decision it rests on, who, when |
@@ -185,7 +206,8 @@ from the server. Leave them out of the insert, as above.
 | `SELECT role, source_kind, source, source_key FROM gloss.lineage WHERE subject = '<schema>.<table>.<column>'` | what is in a column: the columns and the stated facts that flow into its value (`role` is `value`), through every view and macro between |
 | `SELECT … FROM gloss.lineage WHERE subject = '<schema>.<table>'` | what decides a table's rows (`role` is `rows`), and for a kept table the view it holds (`source_kind` is `query`); for a view, the macros it calls (`macro`) and the files it reads (`file`) |
 | `SELECT subject FROM gloss.lineage WHERE source_kind = 'fact' AND source = '<subject>' AND source_key = '<property>'` | every column a stated fact is in |
-| `SELECT * FROM gloss.check_result` | each check's rule and count each time it ran, with a few of its rows |
+| `SELECT * FROM gloss.check_state` | each check as it stands: the rule, the count and a few rows of its newest run. A check runs when something it reads changed, so its newest run holds for the lake as it is now |
+| `SELECT * FROM gloss.check_result` | the history: every run of every check, those of dropped checks included |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
 | `SELECT * FROM gloss.measurement` | every measure each time it was taken |
 | `gloss.measured('<subject>', '<measure>')`, `gloss.measured('<subject>', '<measure view>', '<part>')` | the newest value of one measure, or of one part of it |
