@@ -59,11 +59,15 @@ approve it, and nobody finds it next time.
    change, whatever the checks say.
    - `changed`: per table, the rows the snapshot inserted, deleted and
      updated, and per column the values that changed.
-   - `kept_tables`: the tables the server brought up to date.
+   - `kept_tables`: the tables the server created or changed while
+     bringing them up to date; `kept_tables_unchanged` counts those it
+     compared and found equal.
    - `moved`: the measures that differ from the time before. Every
      table that changed, and every plain view that reads one, gets
      `row_count` and per column `null_values`, `distinct_values` and,
-     for numbers, `sum`.
+     for numbers, `sum`. The answer lists the forty that moved
+     furthest; `moved_count` says how many moved, and `moved_all` is
+     the read that returns them all.
    - **A target is a check that reads a measure:**
      `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
 7. **A person outranks an agent.** An agent does not replace a fact a

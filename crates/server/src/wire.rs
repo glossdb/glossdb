@@ -2,7 +2,7 @@
 
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
-use glossdb_core::{Called, Check, Outcome};
+use glossdb_core::{Called, Check, Moved, Outcome};
 use serde_json::{Value, json};
 
 /// A read's rows as JSON objects, one per row.
@@ -64,6 +64,26 @@ fn open_checks(checks: &[Check]) -> Vec<Value> {
         .collect()
 }
 
+/// How many moved measures a call's answer lists. A reload of many
+/// tables moves thousands; all of them are in `gloss.drift`.
+const MOVED_LISTED: usize = 40;
+
+/// How far a measure moved, as a share of the larger of its two values;
+/// one that appeared or went away moved all the way.
+fn distance(moved: &Moved) -> f64 {
+    match (moved.before, moved.now) {
+        (Some(before), Some(now)) => {
+            let larger = before.abs().max(now.abs());
+            if larger == 0.0 {
+                0.0
+            } else {
+                (now - before).abs() / larger
+            }
+        }
+        _ => 1.0,
+    }
+}
+
 /// What a call left behind: the snapshot, the facts stated, the kept
 /// tables brought up to date, what the snapshot changed table by table,
 /// the checks that are not green, the measures that moved.
@@ -71,19 +91,25 @@ pub fn closing(called: &Called) -> Value {
     if !called.wrote {
         return json!({ "status": "read" });
     }
-    json!({
+    let (touched, same): (Vec<_>, Vec<_>) = called
+        .brought
+        .iter()
+        .partition(|b| b.created || b.deleted + b.updated + b.inserted > 0);
+    let mut moved: Vec<&Moved> = called.moved.iter().collect();
+    moved.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+    let mut answer = json!({
         "status": "committed",
         "snapshot": called.snapshot,
         "facts_stated": called.stated,
         "comments_carried_over": called.carried_over,
-        "kept_tables": called
-            .brought
+        "kept_tables": touched
             .iter()
             .map(|b| json!({
                 "table": b.table, "of": b.view, "created": b.created, "written_whole": b.whole,
                 "deleted": b.deleted, "updated": b.updated, "inserted": b.inserted,
             }))
             .collect::<Vec<_>>(),
+        "kept_tables_unchanged": same.len(),
         "changed": called
             .changed
             .iter()
@@ -95,12 +121,19 @@ pub fn closing(called: &Called) -> Value {
             .collect::<Vec<_>>(),
         "checks_run": called.checks.len(),
         "checks_not_green": open_checks(&called.checks),
-        "moved": called
-            .moved
+        "moved_count": moved.len(),
+        "moved": moved
             .iter()
+            .take(MOVED_LISTED)
             .map(|m| json!({ "subject": m.subject, "measure": m.measure, "part": m.part, "before": m.before, "now": m.now }))
             .collect::<Vec<_>>(),
-    })
+    });
+    if let (true, Some(snapshot)) = (moved.len() > MOVED_LISTED, called.snapshot) {
+        answer["moved_all"] = json!(format!(
+            "SELECT * FROM gloss.drift WHERE snapshot_id = {snapshot}"
+        ));
+    }
+    answer
 }
 
 #[cfg(test)]
