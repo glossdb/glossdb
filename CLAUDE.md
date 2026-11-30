@@ -8,8 +8,10 @@ stated fact a person can approve, each check run again at every write.
 
 ## What this repository holds
 
-The product and nothing else: the engine (`crates/lake`), the server
-(`crates/server`), the page it serves to agents
+The product and nothing else: the engine (`crates/lake`), what a
+statement is and reads (`crates/plan`), the server (`crates/server`),
+the architecture the code is being rebuilt to (`ARCHITECTURE.md`), the
+page it serves to agents
 (`crates/server/src/reference.md`), their tests, the README, the
 licence and the CI workflow.
 

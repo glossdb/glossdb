@@ -1,0 +1,88 @@
+//! What a query names before it is bound, from the tree DuckDB parses
+//! (`json_serialize_sql`). The bound plan of a query that reads a file
+//! cannot be had, so this is where a file read is seen.
+
+use crate::Unread;
+use serde_json::Value;
+
+/// Something a query reads rows from, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relation {
+    /// A table or a view by name; a part is empty where the query left
+    /// it out. A file named in place of a table is one of these too: it
+    /// is told from a table by the catalog not holding it.
+    Named {
+        catalog: String,
+        schema: String,
+        name: String,
+    },
+    /// A table function, with the texts among its arguments: for a
+    /// reader of files, the paths.
+    Function { name: String, texts: Vec<String> },
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Every text constant under `v`.
+fn texts(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|i| texts(i, out)),
+        Value::Object(fields) => {
+            if text(v, "class") == "CONSTANT" {
+                let literal = &v["literal"];
+                if text(literal, "kind") == "STRING" {
+                    out.push(text(literal, "text").to_string());
+                }
+            } else {
+                fields.values().for_each(|f| texts(f, out));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect(v: &Value, out: &mut Vec<Relation>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|i| collect(i, out)),
+        Value::Object(fields) => {
+            match text(v, "type") {
+                "BASE_TABLE" => out.push(Relation::Named {
+                    catalog: text(v, "catalog_name").to_string(),
+                    schema: text(v, "schema_name").to_string(),
+                    name: text(v, "table_name").to_string(),
+                }),
+                "TABLE_FUNCTION" => {
+                    let function = &v["function"];
+                    let mut found = Vec::new();
+                    texts(function, &mut found);
+                    out.push(Relation::Function {
+                        name: text(function, "function_name").to_string(),
+                        texts: found,
+                    });
+                }
+                _ => {}
+            }
+            // a function's arguments may hold a query of their own
+            fields.values().for_each(|f| collect(f, out));
+        }
+        _ => {}
+    }
+}
+
+/// Everything the queries of one `json_serialize_sql` result read rows
+/// from, in the order written, subqueries and common table expressions
+/// included. A name may be one the query defines itself.
+pub fn relations(json: &str) -> Result<Vec<Relation>, Unread> {
+    let value: Value = serde_json::from_str(json).map_err(|e| Unread::Format(e.to_string()))?;
+    if value.get("error").and_then(Value::as_bool) != Some(false) {
+        return Err(match value.get("error_message").and_then(Value::as_str) {
+            Some(message) => Unread::Engine(message.to_string()),
+            None => Unread::Format("neither statements nor an error".into()),
+        });
+    }
+    let mut out = Vec::new();
+    collect(&value["statements"], &mut out);
+    Ok(out)
+}
