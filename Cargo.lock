@@ -755,6 +755,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glossdb-core"
+version = "0.1.0"
+dependencies = [
+ "glossdb-engine",
+ "glossdb-plan",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "glossdb-engine"
 version = "0.1.0"
 dependencies = [
@@ -766,23 +778,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "glossdb-lake"
-version = "0.1.0"
-dependencies = [
- "arrow",
- "duckdb-neo",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "glossdb-plan"
 version = "0.1.0"
 dependencies = [
- "glossdb-lake",
+ "glossdb-core",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -796,7 +795,7 @@ dependencies = [
  "arrow",
  "arrow-json",
  "axum",
- "glossdb-lake",
+ "glossdb-core",
  "rmcp",
  "serde",
  "serde_json",

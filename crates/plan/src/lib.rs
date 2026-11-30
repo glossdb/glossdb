@@ -25,16 +25,20 @@ pub mod bound;
 pub mod lineage;
 pub mod parsed;
 
-pub use bound::{Entry, Kind, Name, Statement};
+pub use bound::{Entry, Kind, Name, Reads, Statement};
 pub use lineage::{Column, FactTable, Lineage, Source};
+pub use parsed::Relation;
 
 /// Why a plan was not read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unread {
-    /// The engine did not plan the statement, or could not write the
-    /// plan out; in its words.
+    /// The engine did not plan the statement; in its words.
     #[error("{0}")]
     Engine(String),
+    /// The engine bound the statement and could not write its plan out;
+    /// in its words. A scan of a file is the usual cause.
+    #[error("{0}")]
+    Unwritten(String),
     #[error("not the JSON of a plan: {0}")]
     Format(String),
     #[error("an operator this crate does not read: {0}")]
@@ -43,6 +47,18 @@ pub enum Unread {
     Expression(String),
     #[error("the plan is not laid out as expected: {0}")]
     Layout(String),
+}
+
+/// The error the engine put in place of a plan or a tree.
+pub(crate) fn refused_by_engine(value: &serde_json::Value, neither: &str) -> Unread {
+    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+    match (text("error_message"), text("error_type")) {
+        (Some(message), Some("not implemented" | "invalid input")) => {
+            Unread::Unwritten(message.to_string())
+        }
+        (Some(message), _) => Unread::Engine(message.to_string()),
+        (None, _) => Unread::Format(neither.to_string()),
+    }
 }
 
 /// The statements of one `json_serialize_plan` result, in order.

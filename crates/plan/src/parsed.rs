@@ -71,18 +71,46 @@ fn collect(v: &Value, out: &mut Vec<Relation>) {
     }
 }
 
+/// The names the common table expressions under `v` define.
+fn defined(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|i| defined(i, out)),
+        Value::Object(fields) => {
+            if let Some(map) = v.get("cte_map").and_then(|m| m.get("map")) {
+                for entry in map.as_array().map_or(&[][..], Vec::as_slice) {
+                    out.push(text(entry, "key").to_string());
+                }
+            }
+            fields.values().for_each(|f| defined(f, out));
+        }
+        _ => {}
+    }
+}
+
+/// Everything a parsed query reads rows from, in the order written,
+/// subqueries and common table expressions included. A name the query
+/// defines itself, as a common table expression, is left out.
+pub fn relations_in(tree: &Value) -> Vec<Relation> {
+    let mut out = Vec::new();
+    collect(tree, &mut out);
+    let mut own = Vec::new();
+    defined(tree, &mut own);
+    out.retain(|r| {
+        !matches!(r, Relation::Named { catalog, schema, name }
+            if catalog.is_empty() && schema.is_empty() && own.contains(name))
+    });
+    out
+}
+
 /// Everything the queries of one `json_serialize_sql` result read rows
-/// from, in the order written, subqueries and common table expressions
-/// included. A name may be one the query defines itself.
+/// from: see [`relations_in`].
 pub fn relations(json: &str) -> Result<Vec<Relation>, Unread> {
     let value: Value = serde_json::from_str(json).map_err(|e| Unread::Format(e.to_string()))?;
     if value.get("error").and_then(Value::as_bool) != Some(false) {
-        return Err(match value.get("error_message").and_then(Value::as_str) {
-            Some(message) => Unread::Engine(message.to_string()),
-            None => Unread::Format("neither statements nor an error".into()),
-        });
+        return Err(crate::refused_by_engine(
+            &value,
+            "neither statements nor an error",
+        ));
     }
-    let mut out = Vec::new();
-    collect(&value["statements"], &mut out);
-    Ok(out)
+    Ok(relations_in(&value["statements"]))
 }

@@ -22,8 +22,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use glossdb_lake::text::{is_read, split_statements};
-use glossdb_lake::{Actor, ActorKind, Called, Caller, LakeError, Outcome, Plane};
+use glossdb_core::{Actor, ActorKind, Called, Caller, Lake, Outcome, Refusal};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::json;
@@ -70,16 +69,16 @@ impl CallLog {
 
 /// One call through an interface, recorded whatever came of it.
 pub(crate) async fn call(
-    plane: &Plane,
+    lake: &Lake,
     log: &CallLog,
     interface: &str,
     actor: Actor,
     schema: Option<&str>,
     statements: &str,
     reason: Option<&str>,
-) -> Result<Called, LakeError> {
+) -> Result<Called, Refusal> {
     let started = std::time::Instant::now();
-    let called = plane.call(actor.clone(), schema, statements, reason).await;
+    let called = lake.call(actor.clone(), schema, statements, reason).await;
     let mut line = json!({
         "at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -108,7 +107,7 @@ pub(crate) async fn call(
 
 #[derive(Clone)]
 struct Interfaces {
-    plane: Arc<Plane>,
+    lake: Arc<Lake>,
     log: Arc<CallLog>,
 }
 
@@ -117,9 +116,11 @@ struct QueryParams {
     reason: Option<String>,
 }
 
-fn status_of(e: &LakeError) -> StatusCode {
-    match e {
-        LakeError::UnknownSchema(_) => StatusCode::NOT_FOUND,
+fn status_of(e: &Refusal) -> StatusCode {
+    match e.code() {
+        Some("unknown_schema") => StatusCode::NOT_FOUND,
+        // the writer's queue is full, or writes are paused: send it again
+        Some("busy" | "paused" | "conflict") => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
@@ -137,7 +138,7 @@ async fn query(
 ) -> Response {
     let schema = schema.map(|s| s.0);
     let called = call(
-        &interfaces.plane,
+        &interfaces.lake,
         &interfaces.log,
         "query",
         actor,
@@ -156,9 +157,8 @@ async fn query(
                 .into_response();
         }
     };
-    let pieces = split_statements(&body);
-    let rendered = match (pieces.as_slice(), called.outcomes.as_slice()) {
-        ([one], [Outcome::Rows { batches, .. }]) if is_read(one) => wire::rows_json(batches),
+    let rendered = match called.outcomes.as_slice() {
+        [Outcome::Rows { batches, .. }] if !called.wrote => wire::rows_json(batches),
         _ => wire::outcomes_json(&called.outcomes)
             .map(|outcomes| json!({ "outcomes": outcomes, "call": wire::closing(&called) })),
     };
@@ -173,7 +173,7 @@ async fn query(
 }
 
 async fn schemas(State(interfaces): State<Interfaces>) -> Response {
-    match interfaces.plane.schemas().await {
+    match interfaces.lake.schemas().await {
         Ok(schemas) => Json(json!({ "schemas": schemas })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -209,7 +209,7 @@ async fn stamp(
 
 /// The interfaces, served open: a fixed name in place of a verified one,
 /// the interface still saying which kind of caller speaks.
-pub fn router(plane: Arc<Plane>, log: Arc<CallLog>, allowed_hosts: Option<Vec<String>>) -> Router {
+pub fn router(lake: Arc<Lake>, log: Arc<CallLog>, allowed_hosts: Option<Vec<String>>) -> Router {
     // Stateless for every revision of the protocol: no session id, no
     // GET stream, a JSON response. A request without the version marker
     // is served at the server's own revision.
@@ -221,15 +221,15 @@ pub fn router(plane: Arc<Plane>, log: Arc<CallLog>, allowed_hosts: Option<Vec<St
         config.allowed_hosts = hosts;
     }
     let mcp = {
-        let plane = Arc::clone(&plane);
+        let lake = Arc::clone(&lake);
         let log = Arc::clone(&log);
         StreamableHttpService::new(
-            move || Ok(LakeMcp::new(Arc::clone(&plane), Arc::clone(&log))),
+            move || Ok(LakeMcp::new(Arc::clone(&lake), Arc::clone(&log))),
             Arc::new(NeverSessionManager::default()),
             config,
         )
     };
-    let interfaces = Interfaces { plane, log };
+    let interfaces = Interfaces { lake, log };
     let person = Router::new()
         .route("/", get(schemas))
         .route("/query", post(query))

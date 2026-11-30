@@ -13,7 +13,7 @@ name = "glossdb"
 path = "src/main.rs"
 
 [dependencies]
-glossdb-lake = { path = "../lake" }
+glossdb-core = { path = "../core" }
 arrow = { workspace = true }
 arrow-json = { workspace = true }
 axum = { workspace = true }

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use glossdb_lake::{Config, Plane};
+use glossdb_core::{Config, Lake};
 use glossdb_server::{CallLog, router};
 
 const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] | glossdb --version | glossdb --help
@@ -102,8 +102,8 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
     if let Some(cap) = flags.row_cap {
         config.row_cap = cap;
     }
-    config.memory_limit_mb = flags.memory_limit_mb;
-    let plane = Arc::new(Plane::open(config).await?);
+    config.engine.memory_limit_mb = flags.memory_limit_mb;
+    let lake = Arc::new(Lake::open(config).await?);
     let log = Arc::new(CallLog::open(&flags.workspace)?);
     let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {
         hosts
@@ -112,7 +112,7 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
             .filter(|h| !h.is_empty())
             .collect()
     });
-    let app = router(plane, log, allowed_hosts);
+    let app = router(lake, log, allowed_hosts);
     let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
     tracing::info!(addr = %flags.addr, "glossdb listening: / (schemas), /mcp, /<schema>/mcp, /query, /<schema>/query");
     axum::serve(listener, app)

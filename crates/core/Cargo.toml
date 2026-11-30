@@ -1,20 +1,18 @@
 [package]
-name = "glossdb-lake"
+name = "glossdb-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The engine of glossdb: DuckDB and DuckLake as they ship, one transaction per call, the ledger, validation at commit, checks as views"
+description = "What glossdb adds to the lake: the ledger, the stages of a call, stated facts, lineage, and the results the server keeps up to date"
 
 [dependencies]
-duckdb-neo = { workspace = true }
-arrow = { workspace = true }
+glossdb-engine = { path = "../engine" }
+glossdb-plan = { path = "../plan" }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
-tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

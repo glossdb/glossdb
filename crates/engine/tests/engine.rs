@@ -1,7 +1,7 @@
 //! The engine on a new lake. The schema `s`, the table `t` and its
 //! columns carry no meaning.
 
-use glossdb_engine::{Commit, Config, Engine, EngineError, Piece, Session, Write};
+use glossdb_engine::{Commit, Config, Engine, EngineError, Parsed, Piece, Session, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -306,8 +306,8 @@ async fn the_engine_splits_a_text_into_its_statements() {
         .await
         .unwrap();
     assert_eq!(
-        pieces.iter().map(|p: &Piece| p.query).collect::<Vec<_>>(),
-        vec![true, false, true]
+        pieces.iter().map(|p: &Piece| p.parsed).collect::<Vec<_>>(),
+        vec![Parsed::Select, Parsed::Update, Parsed::Select]
     );
     assert!(
         pieces[1].text.contains("UPDATE s.t SET n = 1"),
@@ -316,6 +316,57 @@ async fn the_engine_splits_a_text_into_its_statements() {
     );
     let unparsed: Result<Vec<Piece>, EngineError> = engine.read(|s| s.pieces("SELEC 1")).await;
     assert!(matches!(unparsed, Err(EngineError::Refused(_))));
+}
+
+#[tokio::test]
+async fn the_parser_names_each_kind_of_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = lake(dir.path(), |_| {}).await;
+    for (sql, parsed) in [
+        ("SELECT 1", Parsed::Select),
+        ("DESCRIBE s.t", Parsed::Select),
+        ("SHOW TABLES", Parsed::Select),
+        ("SUMMARIZE s.t", Parsed::Select),
+        ("INSERT INTO s.t VALUES (1)", Parsed::Insert),
+        ("DELETE FROM s.t", Parsed::Delete),
+        ("TRUNCATE s.t", Parsed::Delete),
+        (
+            "MERGE INTO s.t USING s.u ON true WHEN MATCHED THEN DELETE",
+            Parsed::Merge,
+        ),
+        ("CREATE SCHEMA q", Parsed::Create),
+        ("CREATE TABLE s.k AS SELECT 1", Parsed::Create),
+        ("CREATE VIEW s.v AS SELECT 1", Parsed::Create),
+        ("CREATE MACRO s.m(a) AS a + 1", Parsed::Create),
+        ("COMMENT ON TABLE s.t IS 'x'", Parsed::Alter),
+        ("ALTER TABLE s.t ADD COLUMN z INTEGER", Parsed::Alter),
+        ("DROP TABLE s.t", Parsed::Drop),
+        ("USE lake.s", Parsed::Set),
+        ("SET threads = 2", Parsed::Set),
+        ("RESET threads", Parsed::Set),
+        ("BEGIN", Parsed::Transaction),
+        ("COMMIT", Parsed::Transaction),
+        ("PRAGMA table_info('s.t')", Parsed::Pragma),
+        ("CALL lake.set_option('x', 1)", Parsed::Call),
+        ("COPY s.t TO 'x.csv'", Parsed::Copy),
+        ("COPY s.t FROM 'x.csv'", Parsed::Copy),
+        ("ATTACH ':memory:' AS x", Parsed::Attach),
+        ("DETACH x", Parsed::Detach),
+        ("INSTALL json", Parsed::Load),
+        ("LOAD json", Parsed::Load),
+        ("EXPORT DATABASE 'x'", Parsed::Export),
+        ("EXPLAIN SELECT 1", Parsed::Explain),
+        ("PREPARE p AS SELECT 1", Parsed::Prepare),
+        ("EXECUTE p", Parsed::Execute),
+        ("CHECKPOINT", Parsed::Call),
+        ("VACUUM", Parsed::Other("VACUUM")),
+    ] {
+        let pieces = engine
+            .read(move |s| s.pieces(sql))
+            .await
+            .unwrap_or_else(|e: EngineError| panic!("{sql}: {e}"));
+        assert_eq!(pieces[0].parsed, parsed, "{sql}");
+    }
 }
 
 #[tokio::test]

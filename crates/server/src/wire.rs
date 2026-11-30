@@ -2,7 +2,7 @@
 
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
-use glossdb_lake::{Called, Check, Outcome};
+use glossdb_core::{Called, Check, Outcome};
 use serde_json::{Value, json};
 
 /// A read's rows as JSON objects, one per row.
@@ -64,42 +64,60 @@ fn open_checks(checks: &[Check]) -> Vec<Value> {
         .collect()
 }
 
-/// What a call left behind: the snapshot, the facts stated, the checks
-/// that are not green, the measures that moved.
+/// What a call left behind: the snapshot, the facts stated, the kept
+/// tables brought up to date, what the snapshot changed table by table,
+/// the checks that are not green, the measures that moved.
 pub fn closing(called: &Called) -> Value {
-    match called.snapshot {
-        None => json!({ "status": "read" }),
-        Some(snapshot) => json!({
-            "status": "committed",
-            "snapshot": snapshot,
-            "facts_stated": called.stated,
-            "comments_carried_over": called.carried_over,
-            "checks_run": called.checks.len(),
-            "checks_not_green": open_checks(&called.checks),
-            "moved": called
-                .moved
-                .iter()
-                .map(|m| json!({ "subject": m.subject, "measure": m.measure, "part": m.part, "before": m.before, "now": m.now }))
-                .collect::<Vec<_>>(),
-        }),
+    if !called.wrote {
+        return json!({ "status": "read" });
     }
+    json!({
+        "status": "committed",
+        "snapshot": called.snapshot,
+        "facts_stated": called.stated,
+        "comments_carried_over": called.carried_over,
+        "kept_tables": called
+            .brought
+            .iter()
+            .map(|b| json!({
+                "table": b.table, "of": b.view, "created": b.created, "written_whole": b.whole,
+                "deleted": b.deleted, "updated": b.updated, "inserted": b.inserted,
+            }))
+            .collect::<Vec<_>>(),
+        "changed": called
+            .changed
+            .iter()
+            .map(|c| json!({
+                "table": c.table, "rows_inserted": c.inserted, "rows_deleted": c.deleted,
+                "rows_updated": c.updated,
+                "values_changed": c.values.iter().map(|(column, n)| (column.clone(), json!(n))).collect::<serde_json::Map<String, Value>>(),
+            }))
+            .collect::<Vec<_>>(),
+        "checks_run": called.checks.len(),
+        "checks_not_green": open_checks(&called.checks),
+        "moved": called
+            .moved
+            .iter()
+            .map(|m| json!({ "subject": m.subject, "measure": m.measure, "part": m.part, "before": m.before, "now": m.now }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use glossdb_lake::{Actor, ActorKind, Config, Plane};
+    use glossdb_core::{Actor, ActorKind, Config, Lake};
 
     /// A read that returns a time with its zone, a date, a decimal and a
     /// list is written as JSON: the types a lake's own tables hold.
     #[tokio::test]
     async fn the_types_a_lake_holds_are_written_as_json() {
         let dir = tempfile::tempdir().unwrap();
-        let plane = Plane::open(Config::directory(dir.path())).await.unwrap();
+        let lake = Lake::open(Config::directory(dir.path())).await.unwrap();
         let actor = Actor {
             kind: ActorKind::Person,
             id: "p1".into(),
         };
-        let called = plane
+        let called = lake
             .call(
                 actor,
                 None,

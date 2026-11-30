@@ -160,6 +160,35 @@ fn joined(
     Ok(Lineage { columns, rows })
 }
 
+/// Columns of these types that take from nothing.
+fn unsourced(kinds: &[String]) -> Vec<Column> {
+    kinds
+        .iter()
+        .map(|kind| Column {
+            kind: kind.clone(),
+            value: BTreeSet::new(),
+        })
+        .collect()
+}
+
+/// The rows of a `VALUES` list: a column takes from what any row's
+/// expression for it reads.
+fn values(input: Lineage, rows: &[Vec<Expression>], kinds: &[String]) -> Result<Lineage, Unread> {
+    let mut columns = unsourced(kinds);
+    for row in rows {
+        if row.len() != columns.len() {
+            return Err(Unread::Layout("a row of values of another width".into()));
+        }
+        for (column, e) in columns.iter_mut().zip(row) {
+            sources(e, &input, &mut column.value)?;
+        }
+    }
+    Ok(Lineage {
+        columns,
+        rows: input.rows,
+    })
+}
+
 fn united(branches: Vec<Lineage>) -> Result<Lineage, Unread> {
     let mut branches = branches.into_iter();
     let mut out = branches
@@ -313,6 +342,14 @@ impl Walk<'_> {
                 }],
                 rows: BTreeSet::new(),
             }),
+            Operator::Held { kinds } => Ok(Lineage {
+                columns: unsourced(kinds),
+                rows: BTreeSet::new(),
+            }),
+            Operator::Values { input, rows, kinds } => {
+                let input = self.of(input)?;
+                values(input, rows, kinds)
+            }
             Operator::Projection { input, columns } => {
                 let input = self.of(input)?;
                 Ok(Lineage {

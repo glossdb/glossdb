@@ -1,0 +1,745 @@
+//! The stage "bring up to date": what the server keeps of a kept
+//! query's result, made current in the call that changed something the
+//! query reads. Tables first, in the order they read each other, then
+//! measures, then checks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use glossdb_engine::{LAKE, Session, quote_name, quote_text};
+
+use crate::catalog::{self, Object};
+use crate::kept::{Keeps, Kept};
+use crate::ledger::{KEY, LEDGER, LOAD, TABLE};
+use crate::lineage::{Graph, Reads};
+use crate::refusal::{Refusal, refused};
+use crate::subject::Subject;
+
+/// The rows of a kept query as read in this call, before they are
+/// compared with its table. It lives in the writing connection's
+/// temporary schema and is replaced by the next.
+const FRESH: &str = "temp.main.glossdb_fresh";
+
+/// Two floating point numbers closer than this, relative to the larger,
+/// are the same value: a sum does not come out the same twice.
+const SAME: &str = "1e-9";
+
+/// One check as run in a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    /// `schema.view`
+    pub view: String,
+    /// The rows that break the rule; none where the view could not run.
+    pub broken_rows: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// One table the server brought up to date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brought {
+    /// `schema.table`
+    pub table: String,
+    /// The view whose rows it holds.
+    pub view: String,
+    pub created: bool,
+    /// Every row was deleted and inserted: the view states no key, or
+    /// the key's columns changed.
+    pub whole: bool,
+    pub deleted: u64,
+    pub updated: u64,
+    pub inserted: u64,
+}
+
+/// What a call changed, as far as a kept query can depend on it.
+#[derive(Debug, Default)]
+pub struct Changed {
+    /// Tables and views whose rows or shape changed.
+    pub objects: BTreeSet<Subject>,
+    /// Facts stated or withdrawn, by subject and key.
+    pub facts: BTreeSet<(String, String)>,
+    /// Views that were created, or whose query or comment changed.
+    pub views: BTreeSet<Subject>,
+    /// Loads a row of `gloss.load` asked for.
+    pub asked: BTreeSet<Subject>,
+}
+
+impl Changed {
+    fn reaches(&self, view: &Subject, reads: Option<&Reads>) -> bool {
+        self.views.contains(view)
+            || reads.is_some_and(|reads| {
+                reads.unread
+                    || reads.objects.iter().any(|o| self.objects.contains(o))
+                    || reads.facts.iter().any(|f| self.facts.contains(f))
+                    || (reads.any_fact && !self.facts.is_empty())
+            })
+    }
+}
+
+fn count(session: &Session, sql: &str) -> Result<u64, Refusal> {
+    Ok(session
+        .text(sql, &[])?
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0))
+}
+
+fn names(columns: &[String]) -> String {
+    columns
+        .iter()
+        .map(|c| quote_name(c))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `a.<column>` and `b.<column>` hold another value.
+fn differs(column: &str, kind: &str, a: &str, b: &str) -> String {
+    let c = quote_name(column);
+    if kind == "DOUBLE" || kind == "FLOAT" {
+        format!(
+            "({a}.{c} IS DISTINCT FROM {b}.{c} AND NOT ({a}.{c} IS NOT NULL AND {b}.{c} IS NOT NULL \
+             AND abs({a}.{c} - {b}.{c}) <= {SAME} * greatest(abs({a}.{c}), abs({b}.{c}))))"
+        )
+    } else {
+        format!("{a}.{c} IS DISTINCT FROM {b}.{c}")
+    }
+}
+
+fn same_key(key: &[String], a: &str, b: &str) -> String {
+    key.iter()
+        .map(|k| format!("{a}.{0} IS NOT DISTINCT FROM {b}.{0}", quote_name(k)))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+fn failed(view: &Subject, table: &Subject, why: impl std::fmt::Display) -> Refusal {
+    refused(
+        "result_failed",
+        format!(
+            "{table} holds the rows of {view}, and after this call they cannot be brought up to \
+             date: {why}. A kept table equals its query, so the call is not stored. Change the \
+             view in the same call, or drop it."
+        ),
+    )
+}
+
+/// The table's columns made those of the fresh rows: columns added,
+/// dropped, and of another type dropped and added. Answers whether a
+/// column of the key was among them.
+fn reshape(
+    session: &Session,
+    to: &str,
+    fresh: &[(String, String)],
+    held: &[(String, String)],
+    key: &[String],
+) -> Result<bool, Refusal> {
+    let mut key_changed = false;
+    let add = |name: &str, kind: &str| {
+        session.run(&format!(
+            "ALTER TABLE {to} ADD COLUMN {} {kind}",
+            quote_name(name)
+        ))
+    };
+    for (name, kind) in fresh {
+        if !held.iter().any(|(n, _)| n == name) {
+            add(name, kind)?;
+            key_changed |= key.contains(name);
+        }
+    }
+    for (name, kind) in held {
+        let now = fresh.iter().find(|(n, _)| n == name).map(|(_, k)| k);
+        if now == Some(kind) {
+            continue;
+        }
+        session.run(&format!(
+            "ALTER TABLE {to} DROP COLUMN {}",
+            quote_name(name)
+        ))?;
+        if let Some(kind) = now {
+            add(name, kind)?;
+        }
+        key_changed |= key.contains(name);
+    }
+    Ok(key_changed)
+}
+
+/// One kept table made equal to the rows its view returns now.
+pub(crate) fn bring(
+    session: &Session,
+    view: &Subject,
+    table: &Subject,
+    key: &[String],
+    exists: bool,
+) -> Result<Brought, Refusal> {
+    let (Some(from), Some(to)) = (view.from(), table.from()) else {
+        return Err(failed(view, table, "one of them is no object of the lake"));
+    };
+    session
+        .run(&format!(
+            "CREATE OR REPLACE TEMP TABLE glossdb_fresh AS SELECT * FROM {from}"
+        ))
+        .map_err(|e| failed(view, table, e))?;
+    let fresh = catalog::columns_in(session, "temp", "main", "glossdb_fresh")?;
+    if let Some(missing) = key.iter().find(|k| !fresh.iter().any(|(n, _)| n == *k)) {
+        return Err(refused(
+            "unknown_key_column",
+            format!("`{KEY}` on {view} names `{missing}`, and the view returns no such column"),
+        ));
+    }
+    if !key.is_empty() {
+        let twice = count(
+            session,
+            &format!(
+                "SELECT (SELECT count(*) FROM {FRESH}) - \
+                 (SELECT count(*) FROM (SELECT DISTINCT {} FROM {FRESH}))",
+                names(key)
+            ),
+        )?;
+        if twice > 0 {
+            return Err(refused(
+                "key_not_unique",
+                format!(
+                    "`{KEY}` on {view} is {key:?}, and {twice} of the rows the view returns \
+                     share their key with another. A key tells the rows apart: name the columns \
+                     that do, or leave `{KEY}` out and the table is written whole each time."
+                ),
+            ));
+        }
+    }
+    let mut brought = Brought {
+        table: table.to_string(),
+        view: view.to_string(),
+        created: !exists,
+        whole: key.is_empty(),
+        deleted: 0,
+        updated: 0,
+        inserted: 0,
+    };
+    let engine = |e| failed(view, table, e);
+    if !exists {
+        session
+            .run(&format!("CREATE TABLE {to} AS SELECT * FROM {FRESH}"))
+            .map_err(engine)?;
+        brought.inserted = count(session, &format!("SELECT count(*) FROM {to}"))?;
+        return Ok(brought);
+    }
+    let held = catalog::columns(session, table)?;
+    let reshaped = fresh.iter().any(|c| !held.contains(c)) || held.len() != fresh.len();
+    if reshaped {
+        brought.whole |=
+            reshape(session, &to, &fresh, &held, key).map_err(|e| failed(view, table, e))?;
+    }
+    let all: Vec<String> = fresh.iter().map(|(n, _)| n.clone()).collect();
+    if brought.whole {
+        let list = names(&all);
+        let unequal = reshaped
+            || count(
+                session,
+                &format!(
+                    "SELECT count(*) FROM ((SELECT {list} FROM {to} EXCEPT ALL SELECT {list} FROM {FRESH}) \
+                     UNION ALL (SELECT {list} FROM {FRESH} EXCEPT ALL SELECT {list} FROM {to}))"
+                ),
+            )? > 0;
+        if unequal {
+            brought.deleted = count(session, &format!("DELETE FROM {to}"))?;
+            brought.inserted = count(
+                session,
+                &format!("INSERT INTO {to} BY NAME SELECT * FROM {FRESH}"),
+            )?;
+        }
+        return Ok(brought);
+    }
+    let matched = same_key(key, "f", "r");
+    brought.deleted = count(
+        session,
+        &format!(
+            "DELETE FROM {to} AS r WHERE NOT EXISTS (SELECT 1 FROM {FRESH} f WHERE {matched})"
+        ),
+    )?;
+    let values: Vec<&(String, String)> = fresh.iter().filter(|(n, _)| !key.contains(n)).collect();
+    if !values.is_empty() {
+        let set = values
+            .iter()
+            .map(|(n, _)| format!("{0} = f.{0}", quote_name(n)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let any = values
+            .iter()
+            .map(|(n, k)| differs(n, k, "r", "f"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        brought.updated = count(
+            session,
+            &format!("UPDATE {to} AS r SET {set} FROM {FRESH} f WHERE {matched} AND ({any})"),
+        )?;
+    }
+    brought.inserted = count(
+        session,
+        &format!(
+            "INSERT INTO {to} BY NAME SELECT f.* FROM {FRESH} f \
+             WHERE NOT EXISTS (SELECT 1 FROM {to} r WHERE {matched})"
+        ),
+    )?;
+    Ok(brought)
+}
+
+/// The kept tables in the order they read each other.
+fn ordered<'a>(kept: &'a [Kept], graph: &Graph) -> Result<Vec<&'a Kept>, Refusal> {
+    let mut waiting: Vec<&Kept> = kept.iter().filter(|k| k.table().is_some()).collect();
+    let mut order = Vec::new();
+    while !waiting.is_empty() {
+        let targets: BTreeSet<&Subject> = waiting.iter().filter_map(|k| k.table()).collect();
+        let (ready, rest): (Vec<&Kept>, Vec<&Kept>) = waiting.iter().partition(|k| {
+            graph.views.get(&k.view).is_none_or(|reads| {
+                !reads
+                    .objects
+                    .iter()
+                    .any(|o| targets.contains(o) && Some(o) != k.table())
+            })
+        });
+        if ready.is_empty() {
+            return Err(refused(
+                "kept_in_a_circle",
+                format!(
+                    "these kept tables read each other in a circle, so none can be brought up \
+                     to date first: {}",
+                    rest.iter()
+                        .filter_map(|k| k.table())
+                        .map(Subject::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
+        order.extend(ready);
+        waiting = rest;
+    }
+    Ok(order)
+}
+
+fn text(value: Option<&str>) -> String {
+    value.map_or("NULL".to_string(), quote_text)
+}
+
+/// The types whose values add up.
+const NUMERIC: &[&str] = &[
+    "TINYINT",
+    "SMALLINT",
+    "INTEGER",
+    "BIGINT",
+    "HUGEINT",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "UHUGEINT",
+    "FLOAT",
+    "DOUBLE",
+    "DECIMAL",
+];
+
+/// One stored number, or why there is none.
+struct Measurement {
+    subject: Subject,
+    measure: String,
+    part: String,
+    value: Option<String>,
+    error: Option<String>,
+}
+
+fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(), Refusal> {
+    let rows: Vec<String> = measured
+        .iter()
+        .map(|m| {
+            format!(
+                "({}, {}, {}, {}, {}, {}, {}, {}, now())",
+                quote_text(&m.subject.to_string()),
+                quote_text(&m.subject.schema),
+                text(m.subject.object.as_deref()),
+                text(m.subject.column.as_deref()),
+                quote_text(&m.measure),
+                quote_text(&m.part),
+                m.value
+                    .as_deref()
+                    .map_or("NULL".to_string(), |v| format!("{}::DOUBLE", quote_text(v))),
+                text(m.error.as_deref()),
+            )
+        })
+        .collect();
+    for chunk in rows.chunks(500) {
+        session.run(&format!(
+            "INSERT INTO {LAKE}.{LEDGER}.measurement VALUES {}",
+            chunk.join(", ")
+        ))?;
+    }
+    Ok(())
+}
+
+/// The measures every table and view has: its rows, and per column the
+/// empty values, the distinct values and, where the values add up,
+/// their sum. One read of the object.
+fn measure_object(session: &Session, object: &Subject) -> Result<Vec<Measurement>, Refusal> {
+    let Some(from) = object.from() else {
+        return Ok(Vec::new());
+    };
+    let mut select = vec!["count(*)::DOUBLE".to_string()];
+    let mut named = vec![(object.clone(), "row_count")];
+    for (column, kind) in catalog::columns(session, object)? {
+        let quoted = quote_name(&column);
+        let subject = object.with_column(&column);
+        select.push(format!("(count(*) - count({quoted}))::DOUBLE"));
+        named.push((subject.clone(), "null_values"));
+        select.push(format!("count(DISTINCT {quoted})::DOUBLE"));
+        named.push((subject.clone(), "distinct_values"));
+        if NUMERIC.iter().any(|n| kind.starts_with(n)) {
+            select.push(format!("sum({quoted})::DOUBLE"));
+            named.push((subject, "sum"));
+        }
+    }
+    let read = session.texts(&format!("SELECT {} FROM {from}", select.join(", ")), &[]);
+    Ok(match read {
+        Ok(rows) => named
+            .into_iter()
+            .zip(rows.into_iter().next().unwrap_or_default())
+            .map(|((subject, measure), value)| Measurement {
+                subject,
+                measure: measure.to_string(),
+                part: String::new(),
+                value,
+                error: None,
+            })
+            .collect(),
+        Err(e) => vec![Measurement {
+            subject: object.clone(),
+            measure: "row_count".to_string(),
+            part: String::new(),
+            value: None,
+            error: Some(e.to_string()),
+        }],
+    })
+}
+
+/// The numbers a view that carries `measure` returns.
+fn measure_view(
+    session: &Session,
+    view: &Subject,
+    of: &Subject,
+) -> Result<Vec<Measurement>, Refusal> {
+    let Some(from) = view.from() else {
+        return Ok(Vec::new());
+    };
+    let part = if catalog::columns(session, view)?
+        .iter()
+        .any(|(c, _)| c == "part")
+    {
+        "coalesce(part::VARCHAR, '')"
+    } else {
+        "''"
+    };
+    let one = |part: String, value: Option<String>, error: Option<String>| Measurement {
+        subject: of.clone(),
+        measure: view.to_string(),
+        part,
+        value,
+        error,
+    };
+    let read = session.texts(
+        &format!("SELECT {part}, value::DOUBLE FROM {from} ORDER BY 1"),
+        &[],
+    );
+    Ok(match read {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|row| match row.as_slice() {
+                [Some(part), value] => Some(one(part.clone(), value.clone(), None)),
+                _ => None,
+            })
+            .collect(),
+        Err(e) => vec![one(String::new(), None, Some(e.to_string()))],
+    })
+}
+
+/// One check, run and stored: the rows it returns break its rule.
+fn check(session: &Session, view: &Subject, rule: Option<&str>) -> Result<Check, Refusal> {
+    let from = view.from().unwrap_or_default();
+    let (broken_rows, error) = match session.text(&format!("SELECT count(*) FROM {from}"), &[]) {
+        Ok(n) => (n.and_then(|n| n.parse::<u64>().ok()), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let sample = match broken_rows {
+        Some(n) if n > 0 => session
+            .text(
+                &format!("SELECT to_json(list(t))::VARCHAR FROM (SELECT * FROM {from} LIMIT 5) t"),
+                &[],
+            )
+            .ok()
+            .flatten(),
+        _ => None,
+    };
+    session.run(&format!(
+        "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ({}, {}, {}, {}, {}, {}, {}, now())",
+        quote_text(&view.to_string()),
+        quote_text(&view.schema),
+        text(view.object.as_deref()),
+        text(rule),
+        broken_rows.map_or("NULL".to_string(), |n| n.to_string()),
+        text(sample.as_deref()),
+        text(error.as_deref()),
+    ))?;
+    Ok(Check {
+        view: view.to_string(),
+        broken_rows,
+        error,
+    })
+}
+
+/// What the stage did.
+#[derive(Debug, Default)]
+pub struct UpToDate {
+    pub brought: Vec<Brought>,
+    pub checks: Vec<Check>,
+}
+
+/// The stage. `before` is the lineage as the call found it, `graph` the
+/// lineage and `objects` the catalog as its statements left them;
+/// `made` are the kept tables the call created while it ran.
+pub fn bring_up_to_date(
+    session: &Session,
+    kept: &[Kept],
+    graph: &Graph,
+    before: &Graph,
+    objects: &BTreeMap<Subject, Object>,
+    made: &BTreeSet<Subject>,
+    changed: &mut Changed,
+) -> Result<UpToDate, Refusal> {
+    let mut done = UpToDate::default();
+    for one in ordered(kept, graph)? {
+        let Keeps::Table { table, key, source } = &one.keeps else {
+            continue;
+        };
+        let exists = objects.contains_key(table);
+        let own = made.contains(table)
+            || before
+                .views
+                .get(&one.view)
+                .is_some_and(|reads| reads.results.contains(table));
+        if exists && !own {
+            return Err(refused(
+                "table_exists",
+                format!(
+                    "`{TABLE}` on {} names {table}, which is there already and does not hold \
+                     this view's rows. Name a table that is not there yet: the server creates \
+                     it.",
+                    one.view
+                ),
+            ));
+        }
+        // a load reads outside the lake: nothing in the lake says when
+        // it is out of date, a caller does
+        let due = !exists
+            || changed.asked.contains(&one.view)
+            || if source.is_some() {
+                changed.views.contains(&one.view)
+            } else {
+                changed.reaches(&one.view, graph.views.get(&one.view))
+            };
+        if !due {
+            continue;
+        }
+        let mut brought = bring(session, &one.view, table, key, exists)?;
+        if made.contains(table) {
+            // created earlier in this call: what the call leaves is a
+            // new table with these rows
+            brought = Brought {
+                created: true,
+                deleted: 0,
+                updated: 0,
+                inserted: count(
+                    session,
+                    &format!("SELECT count(*) FROM {}", table.from().unwrap_or_default()),
+                )?,
+                ..brought
+            };
+        }
+        if brought.created || brought.deleted + brought.updated + brought.inserted > 0 {
+            changed.objects.insert(table.clone());
+        }
+        done.brought.push(brought);
+    }
+    session.run("DROP TABLE IF EXISTS temp.main.glossdb_fresh")?;
+
+    // every table the call changed, and every plain view that reads one
+    let now = catalog::objects(session)?;
+    let kept_views: BTreeSet<&Subject> = kept.iter().map(|k| &k.view).collect();
+    let mut measured = Vec::new();
+    for (object, found) in &now {
+        if object.schema == LEDGER {
+            continue;
+        }
+        let due = if found.view {
+            !kept_views.contains(object) && changed.reaches(object, graph.views.get(object))
+        } else {
+            changed.objects.contains(object)
+        };
+        if due {
+            measured.extend(measure_object(session, object)?);
+        }
+    }
+    let measurements = Subject::object(LEDGER, "measurement");
+    if !measured.is_empty() {
+        store_measurements(session, &measured)?;
+        changed.objects.insert(measurements.clone());
+    }
+    let mut own = Vec::new();
+    for one in kept {
+        if let Keeps::Measure { of } = &one.keeps
+            && changed.reaches(&one.view, graph.views.get(&one.view))
+        {
+            own.extend(measure_view(session, &one.view, of)?);
+        }
+    }
+    if !own.is_empty() {
+        store_measurements(session, &own)?;
+        changed.objects.insert(measurements);
+    }
+    for one in kept {
+        if let Keeps::Check { rule } = &one.keeps
+            && changed.reaches(&one.view, graph.views.get(&one.view))
+        {
+            done.checks
+                .push(check(session, &one.view, rule.as_deref())?);
+        }
+    }
+    Ok(done)
+}
+
+/// The rules on kept queries, on the state the call leaves: a measure
+/// returns `value`; a kept table is no view; a view that reads a file is
+/// a load, and reads under the location of its declared source.
+pub fn validate(
+    session: &Session,
+    kept: &[Kept],
+    graph: &Graph,
+    objects: &BTreeMap<Subject, Object>,
+) -> Result<(), Refusal> {
+    let sources: BTreeMap<String, String> = session
+        .texts(
+            &format!("SELECT name, location FROM {LAKE}.{LEDGER}.source"),
+            &[],
+        )?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(name), Some(location)] => Some((name.clone(), location.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut loads: BTreeMap<&Subject, &str> = BTreeMap::new();
+    let mut tables: BTreeMap<&Subject, &Subject> = BTreeMap::new();
+    for one in kept {
+        if let Some(table) = one.table()
+            && let Some(other) = tables.insert(table, &one.view)
+        {
+            return Err(refused(
+                "table_kept_twice",
+                format!(
+                    "{other} and {} both name {table} under `{TABLE}`. A kept table holds the                      rows of one view.",
+                    one.view
+                ),
+            ));
+        }
+        match &one.keeps {
+            Keeps::Measure { .. } => {
+                if !catalog::columns(session, &one.view)?
+                    .iter()
+                    .any(|(c, _)| c == "value")
+                {
+                    return Err(refused(
+                        "measure_without_value",
+                        format!(
+                            "{} carries `measure` and returns no column `value`. A measure \
+                             returns one number as `value`, or one per part as `part` and \
+                             `value`.",
+                            one.view
+                        ),
+                    ));
+                }
+            }
+            Keeps::Table { table, source, .. } => {
+                if objects.get(table).is_some_and(|o| o.view) {
+                    return Err(refused(
+                        "wrong_table_name",
+                        format!("`{TABLE}` on {} names {table}, which is a view", one.view),
+                    ));
+                }
+                let Some(source) = source else { continue };
+                let Some(location) = sources.get(source) else {
+                    return Err(refused(
+                        "unknown_source",
+                        format!(
+                            "`{LOAD}` on {} names the source `{source}`, and gloss.source holds \
+                             none of that name. Declare it, in this call or before: INSERT INTO \
+                             gloss.source (name, location, description) VALUES ('{source}', \
+                             '<directory or URL prefix>', '<what it is>').",
+                            one.view
+                        ),
+                    ));
+                };
+                loads.insert(&one.view, location);
+            }
+            Keeps::Check { .. } => {}
+        }
+    }
+    for (view, reads) in &graph.views {
+        if reads.files.is_empty() || !objects.contains_key(view) {
+            continue;
+        }
+        let Some(location) = loads.get(view) else {
+            return Err(refused(
+                "file_outside_load",
+                format!(
+                    "{view} reads a file ({}). A file is read by a load: give the view's \
+                     comment `{LOAD}` with the name of a declared source and `{TABLE}` with \
+                     the table for its rows, in the call that creates the view.",
+                    reads.files.join(", ")
+                ),
+            ));
+        };
+        if let Some(file) = reads.files.iter().find(|f| !under(f, location)) {
+            return Err(refused(
+                "file_outside_source",
+                format!(
+                    "{view} reads `{file}`, which is not under the location of its source \
+                     (`{location}`). A load reads under its source's location."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a file a query names lies under a source's location: a path
+/// below a directory, part by part, or a URL that starts with a prefix.
+fn under(file: &str, location: &str) -> bool {
+    use std::path::{Component, Path};
+    if location.contains("://") {
+        return file.starts_with(location) && !file.contains("/../");
+    }
+    let file = Path::new(file);
+    !location.is_empty()
+        && file.starts_with(Path::new(location))
+        && !file.components().any(|c| c == Component::ParentDir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::under;
+
+    #[test]
+    fn a_file_is_under_a_location_part_by_part() {
+        assert!(under("/d/x/f.csv", "/d/x"));
+        assert!(under("/d/x/*.csv", "/d/x/"));
+        assert!(!under("/d/xy/f.csv", "/d/x"));
+        assert!(!under("/d/x/../y/f.csv", "/d/x"));
+        assert!(!under("f.csv", "/d/x"));
+        assert!(!under("/d/x/f.csv", ""));
+        assert!(under("s3://b/p/f.parquet", "s3://b/p/"));
+        assert!(!under("s3://b/q/f.parquet", "s3://b/p/"));
+    }
+}

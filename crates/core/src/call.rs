@@ -1,0 +1,778 @@
+//! A call: its statements in one transaction, one snapshot. The stages
+//! in order: analyse and admit each statement before it runs, execute
+//! it, derive facts and lineage from what the call changed, validate the
+//! state it leaves, bring the kept results up to date, commit, answer.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use glossdb_engine::arrow::array::RecordBatch;
+use glossdb_engine::arrow::datatypes::SchemaRef;
+use glossdb_engine::{Commit, LAKE, Parsed, Session, Write, quote_name, quote_text};
+use glossdb_plan::{Entry, Kind, Name, Relation, Statement};
+
+use crate::actor::Actor;
+use crate::admit::{Analysed, admit, analyse};
+use crate::catalog::{self, Object};
+use crate::facts;
+use crate::kept::{self, Kept};
+use crate::ledger::LEDGER;
+use crate::lineage::{self, Edge, From, Graph, Role};
+use crate::refusal::{Refusal, refused};
+use crate::results::{self, Brought, Changed, Check, UpToDate};
+use crate::subject::Subject;
+
+/// What one statement produced.
+#[derive(Debug)]
+pub enum Outcome {
+    Done(String),
+    Rows {
+        schema: SchemaRef,
+        batches: Vec<RecordBatch>,
+        truncated: bool,
+    },
+}
+
+/// One measure that differs from the one before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    /// `schema.table` or `schema.table.column`
+    pub subject: String,
+    pub measure: String,
+    /// The part of the subject the number is about; empty for the whole.
+    pub part: String,
+    pub before: Option<f64>,
+    pub now: Option<f64>,
+}
+
+/// What a call's snapshot changed in one table, from the lake's change
+/// feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableChange {
+    /// `schema.table`
+    pub table: String,
+    pub inserted: u64,
+    pub deleted: u64,
+    pub updated: u64,
+    /// Per column, the updated rows whose value in it changed.
+    pub values: Vec<(String, u64)>,
+}
+
+/// What a call left behind.
+#[derive(Debug, Default)]
+pub struct Called {
+    pub outcomes: Vec<Outcome>,
+    /// Whether the call changed the lake; a call that only read did not.
+    pub wrote: bool,
+    /// The snapshot the call committed; none for a call that only read.
+    pub snapshot: Option<i64>,
+    /// Facts the call stated or withdrew, as rows of the ledger.
+    pub stated: usize,
+    /// Comments the call would have lost by replacing a table or a view,
+    /// and that were put back.
+    pub carried_over: usize,
+    /// The kept tables the call brought up to date.
+    pub brought: Vec<Brought>,
+    /// The checks the call ran: those that read something it changed.
+    pub checks: Vec<Check>,
+    /// The measures that differ from the one before.
+    pub moved: Vec<Moved>,
+    /// What the snapshot changed, table by table.
+    pub changed: Vec<TableChange>,
+}
+
+/// The lake, or one schema of it, as where names are looked up.
+fn enter(session: &Session, schema: Option<&str>) -> Result<(), Refusal> {
+    match schema {
+        Some(schema) => session
+            .run(&format!("USE {LAKE}.{}", quote_name(schema)))
+            .map_err(|_| {
+                refused(
+                    "unknown_schema",
+                    format!("no schema `{schema}` in the lake"),
+                )
+            }),
+        None => Ok(session.run(&format!("USE {LAKE}"))?),
+    }
+}
+
+/// Cut `batches` at `cap` rows; says whether it cut.
+fn cut(batches: Vec<RecordBatch>, cap: usize) -> (Vec<RecordBatch>, bool) {
+    let mut kept = Vec::new();
+    let mut shipped = 0usize;
+    let mut truncated = false;
+    for batch in batches {
+        if shipped >= cap {
+            truncated |= batch.num_rows() > 0;
+            continue;
+        }
+        let room = cap - shipped;
+        if batch.num_rows() > room {
+            kept.push(batch.slice(0, room));
+            shipped += room;
+            truncated = true;
+        } else {
+            shipped += batch.num_rows();
+            kept.push(batch);
+        }
+    }
+    (kept, truncated)
+}
+
+fn written(name: &Name) -> String {
+    let parts: Vec<&str> = [name.schema.as_str(), name.object.as_str()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.join(".")
+}
+
+/// What a statement that returns no rows of a query did, in a few words.
+fn label(kind: &Kind) -> String {
+    match kind {
+        Kind::Insert(name) => format!("INSERT INTO {}", written(name)),
+        Kind::Update(name) => format!("UPDATE {}", written(name)),
+        Kind::Delete(name) => format!("DELETE FROM {}", written(name)),
+        Kind::Merge(name) => format!("MERGE INTO {}", written(name)),
+        Kind::CreateTable(name) => format!("CREATE TABLE {}", written(name)),
+        Kind::CreateView(name) => format!("CREATE VIEW {}", written(name)),
+        Kind::CreateSchema(name) => format!("CREATE SCHEMA {}", written(name)),
+        Kind::CreateMacro(name) => format!("CREATE MACRO {}", written(name)),
+        Kind::Drop { name, .. } => format!("DROP {}", written(name)),
+        Kind::Comment { name, column, .. } => match column {
+            Some(column) => format!("COMMENT ON {}.{column}", written(name)),
+            None => format!("COMMENT ON {}", written(name)),
+        },
+        Kind::Alter(name) => format!("ALTER {}", written(name)),
+        Kind::Set(_) => "USE".to_string(),
+        Kind::Query | Kind::Other(_) => String::new(),
+    }
+}
+
+/// The stage "execute": one statement, run. A query answers rows under
+/// the cap, anything else what it did.
+fn execute(session: &Session, analysed: &Analysed, cap: usize) -> Result<Outcome, Refusal> {
+    let rows = session.rows(&analysed.text, &[])?;
+    if analysed.statement.kind == Kind::Query {
+        let (batches, truncated) = cut(rows.batches, cap);
+        return Ok(Outcome::Rows {
+            schema: rows.schema,
+            batches,
+            truncated,
+        });
+    }
+    // a write answers a count where the engine gives one
+    let count = glossdb_engine::rows_as_text(&rows.batches)
+        .first()
+        .filter(|r| r.len() == 1)
+        .and_then(|r| r[0].clone());
+    let head = label(&analysed.statement.kind);
+    Ok(Outcome::Done(match count {
+        Some(n) if n.parse::<u64>().is_ok() => format!("{head}: {n} rows"),
+        _ => head,
+    }))
+}
+
+fn at(index: usize, total: usize, source: Refusal) -> Refusal {
+    if total == 1 {
+        source
+    } else {
+        Refusal::Statement {
+            index: index + 1,
+            total,
+            source: Box::new(source),
+        }
+    }
+}
+
+/// What the statements of a call did, as far as the later stages ask.
+#[derive(Default)]
+struct Effects {
+    /// Tables whose rows a statement changed.
+    written: BTreeSet<Subject>,
+    /// Tables and views a statement created, replaced, altered or
+    /// dropped.
+    reshaped: BTreeSet<Subject>,
+    /// Views a statement created, each with what its query names and
+    /// the schema its names were looked up in.
+    views: BTreeMap<Subject, (Vec<Relation>, String)>,
+    /// Tables a statement filled, each with the edges of the rows it
+    /// wrote and whether the table was made by it.
+    filled: Vec<(Subject, BTreeSet<Edge>, bool)>,
+    /// A macro was created or dropped: any view may have changed.
+    macros: bool,
+}
+
+impl Effects {
+    fn fill(
+        &mut self,
+        session: &Session,
+        table: &Subject,
+        statement: &Statement,
+        made: bool,
+    ) -> Result<(), Refusal> {
+        if table.schema != LEDGER {
+            let columns = catalog::columns(session, table)?;
+            self.filled.push((
+                table.clone(),
+                lineage::of_rows(table, &columns, statement),
+                made,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Take note of a statement that ran.
+    fn note(&mut self, session: &Session, statement: &Statement) -> Result<(), Refusal> {
+        let object = |name: &Name| Subject::object(&name.schema, &name.object);
+        match &statement.kind {
+            Kind::Insert(name) => {
+                self.written.insert(object(name));
+                self.fill(session, &object(name), statement, false)?;
+            }
+            Kind::Update(name) | Kind::Delete(name) | Kind::Merge(name) => {
+                self.written.insert(object(name));
+            }
+            Kind::CreateTable(name) => {
+                self.written.insert(object(name));
+                self.reshaped.insert(object(name));
+                self.fill(session, &object(name), statement, true)?;
+            }
+            Kind::CreateView(name) => {
+                self.reshaped.insert(object(name));
+                self.views.insert(
+                    object(name),
+                    (statement.names.clone(), catalog::current_schema(session)?),
+                );
+            }
+            Kind::Alter(name) => {
+                self.reshaped.insert(object(name));
+            }
+            Kind::Drop { entry, name } => match entry {
+                Entry::Table | Entry::View => {
+                    self.reshaped.insert(object(name));
+                }
+                Entry::Macro => self.macros = true,
+                Entry::Schema | Entry::Other => {}
+            },
+            Kind::CreateMacro(_) => self.macros = true,
+            Kind::CreateSchema(_)
+            | Kind::Comment { .. }
+            | Kind::Set(_)
+            | Kind::Query
+            | Kind::Other(_) => {}
+        }
+        Ok(())
+    }
+}
+
+/// A comment that makes a view a kept table takes effect at once: the
+/// table is there for the statements that follow in the same call.
+/// Answers the table where the statement created one.
+fn keep_at_once(session: &Session, statement: &Statement) -> Result<Option<Subject>, Refusal> {
+    let Kind::Comment {
+        entry: Entry::View,
+        name,
+        column: None,
+    } = &statement.kind
+    else {
+        return Ok(None);
+    };
+    let view = Subject::object(&name.schema, &name.object);
+    let objects = catalog::objects(session)?;
+    let comments = catalog::comments(session)?;
+    let Some(comment) = comments.get(&view) else {
+        return Ok(None);
+    };
+    let one = kept::kept(&BTreeMap::from([(view.clone(), comment.clone())]), &objects)?;
+    let Some(kept::Keeps::Table { table, key, .. }) = one.first().map(|k| &k.keeps) else {
+        return Ok(None);
+    };
+    if objects.contains_key(table) {
+        return Ok(None);
+    }
+    results::bring(session, &view, table, key, false)?;
+    Ok(Some(table.clone()))
+}
+
+/// The edges a statement left on a table, without those the ledger
+/// holds already.
+fn store_new(session: &Session, table: &Subject, edges: BTreeSet<Edge>) -> Result<(), Refusal> {
+    let held: BTreeSet<lineage::Stored> = session
+        .texts(
+            &format!(
+                "SELECT subject, role, source_kind, source, source_key FROM {LAKE}.{LEDGER}.lineage \
+                 WHERE query IS NULL AND schema_name = $schema AND object_name = $object"
+            ),
+            &[
+                ("schema", &table.schema),
+                ("object", table.object.as_deref().unwrap_or("")),
+            ],
+        )?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(subject), Some(role), Some(kind), source, key] => Some((
+                subject.clone(),
+                role.clone(),
+                kind.clone(),
+                source.clone(),
+                key.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let new: BTreeSet<Edge> = edges
+        .into_iter()
+        .filter(|edge| !held.contains(&lineage::stored(edge)))
+        .collect();
+    lineage::store(session, &new, None)
+}
+
+/// The stage "derive", for lineage: the ledger's edges made those of
+/// the state the call leaves. Answers the views whose result may have
+/// changed with them.
+fn derive_lineage(
+    session: &Session,
+    effects: Effects,
+    before: &Graph,
+    objects: &BTreeMap<Subject, Object>,
+    kept: &[Kept],
+    commented: &BTreeSet<Subject>,
+) -> Result<BTreeSet<Subject>, Refusal> {
+    let is_view = |s: &Subject| s.schema != LEDGER && objects.get(s).is_some_and(|o| o.view);
+    let mut stale: BTreeSet<Subject> = effects.views.keys().cloned().collect();
+    stale.extend(commented.iter().cloned());
+    if effects.macros {
+        stale.extend(objects.keys().cloned());
+    }
+    // a view that reads something reshaped, or a view that changed,
+    // reads something else now
+    loop {
+        let more: Vec<Subject> = before
+            .views
+            .iter()
+            .filter(|(view, reads)| {
+                !stale.contains(*view)
+                    && (reads
+                        .views
+                        .iter()
+                        .any(|v| stale.contains(v) || effects.reshaped.contains(v))
+                        || reads.objects.iter().any(|o| effects.reshaped.contains(o))
+                        || (reads.unread && !effects.reshaped.is_empty()))
+            })
+            .map(|(view, _)| view.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        stale.extend(more);
+    }
+    stale.retain(is_view);
+    for view in before.views.keys().filter(|v| !is_view(v)) {
+        lineage::forget_view(session, view, false)?;
+    }
+    for table in before.filled.iter().filter(|t| !objects.contains_key(*t)) {
+        lineage::forget_table(session, table)?;
+    }
+    let tables: BTreeMap<&Subject, &Subject> = kept
+        .iter()
+        .filter_map(|k| k.table().map(|t| (&k.view, t)))
+        .collect();
+    for view in &stale {
+        let named = match effects.views.get(view) {
+            Some((names, schema)) => lineage::of_names(view, names, objects, schema),
+            // its query is the one it had: what it names is in the ledger
+            None => before.views.get(view).map_or_else(BTreeSet::new, |reads| {
+                let views = reads.views.iter().cloned().map(From::View);
+                let files = reads.files.iter().cloned().map(From::File);
+                views
+                    .chain(files)
+                    .map(|from| Edge {
+                        subject: view.clone(),
+                        role: Role::Value,
+                        from,
+                    })
+                    .collect()
+            }),
+        };
+        let output = tables.get(view).copied().unwrap_or(view);
+        let mut edges = lineage::of_view(session, view, output)?;
+        // the plan of a view over a file cannot be had: its file says
+        // what it reads
+        if named.iter().any(|e| matches!(e.from, From::File(_))) {
+            edges.retain(|e| !matches!(e.from, From::Unread(_)));
+        }
+        if output != view {
+            edges.insert(Edge {
+                subject: output.clone(),
+                role: Role::Rows,
+                from: From::Query(view.clone()),
+            });
+        }
+        edges.extend(named);
+        lineage::forget_view(session, view, false)?;
+        lineage::store(session, &edges, Some(view))?;
+    }
+    for (table, edges, made) in effects.filled {
+        if !objects.contains_key(&table) {
+            continue;
+        }
+        if made {
+            lineage::forget_table(session, &table)?;
+        }
+        store_new(session, &table, edges)?;
+    }
+    Ok(stale)
+}
+
+/// The loads this call asks for: the rows it wrote to `gloss.load`.
+fn asked(session: &Session, kept: &[Kept]) -> Result<BTreeSet<Subject>, Refusal> {
+    let rows = session.texts(
+        &format!("SELECT query FROM {LAKE}.{LEDGER}.load WHERE stated_at IS NULL"),
+        &[],
+    )?;
+    let mut out = BTreeSet::new();
+    for named in rows.into_iter().filter_map(|r| r.into_iter().next()) {
+        let named = named.unwrap_or_default();
+        let load = Subject::parse(&named).filter(|view| {
+            kept.iter().any(|k| {
+                k.view == *view
+                    && matches!(
+                        &k.keeps,
+                        kept::Keeps::Table {
+                            source: Some(_),
+                            ..
+                        }
+                    )
+            })
+        });
+        let Some(load) = load else {
+            return Err(refused(
+                "unknown_load",
+                format!(
+                    "gloss.load names `{named}` under `query`, and no view of that name carries \
+                     `load`. It names the view of a load, as `<schema>.<view>`."
+                ),
+            ));
+        };
+        out.insert(load);
+    }
+    Ok(out)
+}
+
+/// What the run of a call hands to its answer.
+struct Ran {
+    outcomes: Vec<Outcome>,
+    stated: usize,
+    carried_over: usize,
+    up: UpToDate,
+    /// The tables whose change feed the answer reads.
+    touched: BTreeSet<Subject>,
+}
+
+/// One call that writes, as the engine runs it.
+pub(crate) struct Call {
+    pub actor: Actor,
+    pub schema: Option<String>,
+    pub statements: String,
+    pub reason: Option<String>,
+    pub cap: usize,
+    ran: Option<Ran>,
+}
+
+impl Call {
+    pub fn new(
+        actor: Actor,
+        schema: Option<String>,
+        statements: String,
+        reason: Option<String>,
+        cap: usize,
+    ) -> Call {
+        Call {
+            actor,
+            schema,
+            statements,
+            reason,
+            cap,
+            ran: None,
+        }
+    }
+
+    fn stages(&self, session: &Session, reason: &str) -> Result<Ran, Refusal> {
+        enter(session, self.schema.as_deref())?;
+        let pieces = session.pieces(&self.statements)?;
+        let seen = session.snapshot()?;
+        let comments = catalog::comments(session)?;
+        let made = catalog::objects(session)?;
+        let before = Graph::load(session)?;
+        let mut results: BTreeSet<Subject> = kept::kept(&comments, &made)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|k| k.table().cloned())
+            .collect();
+        let mut kept_here = BTreeSet::new();
+
+        // analyse, admit, execute: one statement after the other, since
+        // a later one may read what an earlier one made
+        let mut effects = Effects::default();
+        let mut outcomes = Vec::new();
+        for (i, piece) in pieces.iter().enumerate() {
+            let one = analyse(session, piece)
+                .and_then(|analysed| {
+                    admit(&self.actor, &analysed, &results)?;
+                    let outcome = execute(session, &analysed, self.cap)?;
+                    effects.note(session, &analysed.statement)?;
+                    if let Some(table) = keep_at_once(session, &analysed.statement)? {
+                        results.insert(table.clone());
+                        kept_here.insert(table);
+                    }
+                    Ok(outcome)
+                })
+                .map_err(|e| at(i, pieces.len(), e))?;
+            outcomes.push(one);
+        }
+
+        // derive
+        let carried_over = facts::carry_over(session, &comments, &made)?;
+        let after = catalog::comments(session)?;
+        let objects = catalog::objects(session)?;
+        let kept = kept::kept(&after, &objects)?;
+        let asked = asked(session, &kept)?;
+        facts::stamp(session, &self.actor, seen)?;
+        let stated = facts::changes(session, &self.actor, &comments, &after)?;
+        facts::record(session, &self.actor, reason, &stated)?;
+        let commented: BTreeSet<Subject> = after
+            .iter()
+            .filter(|(subject, comment)| {
+                subject.column.is_none() && comments.get(*subject) != Some(*comment)
+            })
+            .map(|(subject, _)| subject.clone())
+            .chain(
+                comments
+                    .keys()
+                    .filter(|s| s.column.is_none() && !after.contains_key(*s))
+                    .cloned(),
+            )
+            .collect();
+        let mut changed = Changed {
+            objects: effects.written.union(&effects.reshaped).cloned().collect(),
+            facts: stated
+                .iter()
+                .map(|s| (s.subject.to_string(), s.key.clone()))
+                .collect(),
+            views: BTreeSet::new(),
+            asked,
+        };
+        if !stated.is_empty() {
+            changed.objects.insert(Subject::object(LEDGER, "statement"));
+        }
+        changed.views = derive_lineage(session, effects, &before, &objects, &kept, &commented)?;
+        let graph = Graph::load(session)?;
+
+        // validate, on the state the call leaves
+        facts::declared_once(session)?;
+        results::validate(session, &kept, &graph, &objects)?;
+
+        // bring up to date
+        let up = results::bring_up_to_date(
+            session,
+            &kept,
+            &graph,
+            &before,
+            &objects,
+            &kept_here,
+            &mut changed,
+        )?;
+        Ok(Ran {
+            outcomes,
+            stated: stated.len(),
+            carried_over,
+            up,
+            touched: changed
+                .objects
+                .into_iter()
+                .filter(|o| o.schema != LEDGER)
+                .collect(),
+        })
+    }
+}
+
+/// What a snapshot changed in one table, from the change feed.
+fn table_change(session: &Session, table: &Subject, snapshot: i64) -> Option<TableChange> {
+    let feed = format!(
+        "ducklake_table_changes('{LAKE}', {}, {}, {snapshot}, {snapshot})",
+        quote_text(&table.schema),
+        quote_text(table.object.as_deref()?)
+    );
+    let counts: BTreeMap<String, u64> = session
+        .texts(
+            &format!("SELECT change_type, count(*) FROM {feed} GROUP BY 1"),
+            &[],
+        )
+        .ok()?
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(kind), Some(n)] => Some((kind.clone(), n.parse().ok()?)),
+            _ => None,
+        })
+        .collect();
+    let of = |kind: &str| counts.get(kind).copied().unwrap_or(0);
+    let mut change = TableChange {
+        table: table.to_string(),
+        inserted: of("insert"),
+        deleted: of("delete"),
+        updated: of("update_postimage"),
+        values: Vec::new(),
+    };
+    if change.inserted + change.deleted + change.updated == 0 {
+        return None;
+    }
+    if change.updated > 0 {
+        let columns = catalog::columns(session, table).ok()?;
+        let select: Vec<String> = columns
+            .iter()
+            .map(|(c, _)| {
+                format!(
+                    "count(*) FILTER (a.{0} IS DISTINCT FROM b.{0})",
+                    quote_name(c)
+                )
+            })
+            .collect();
+        let row = session
+            .texts(
+                &format!(
+                    "WITH c AS (SELECT * FROM {feed}) SELECT {} \
+                     FROM (SELECT * FROM c WHERE change_type = 'update_preimage') a \
+                     JOIN (SELECT * FROM c WHERE change_type = 'update_postimage') b USING (rowid)",
+                    select.join(", ")
+                ),
+                &[],
+            )
+            .ok()?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        change.values = columns
+            .into_iter()
+            .zip(row)
+            .filter_map(|((column, _), n)| Some((column, n?.parse().ok()?)))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+    }
+    Some(change)
+}
+
+/// The measures the snapshot moved.
+fn moved(session: &Session, snapshot: i64) -> Vec<Moved> {
+    session
+        .texts(
+            &format!(
+                "SELECT subject, measure, part, before::VARCHAR, value::VARCHAR \
+                 FROM {LAKE}.{LEDGER}.drift WHERE snapshot_id = {snapshot} \
+                 ORDER BY subject, measure, part"
+            ),
+            &[],
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(subject), Some(measure), Some(part), before, now] => Some(Moved {
+                subject: subject.clone(),
+                measure: measure.clone(),
+                part: part.clone(),
+                before: before.as_deref().and_then(|v| v.parse().ok()),
+                now: now.as_deref().and_then(|v| v.parse().ok()),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Write for Call {
+    type Output = Called;
+    type Error = Refusal;
+
+    fn run(&mut self, session: &Session) -> Result<Option<Commit>, Refusal> {
+        self.ran = None;
+        let Some(reason) = self.reason.clone() else {
+            return Err(refused(
+                "no_reason",
+                "this call changes the lake and carries no reason. Send it again with `reason`: \
+                 one sentence on why, as a person reading the history would need it. Nothing was \
+                 stored."
+                    .to_string(),
+            ));
+        };
+        self.ran = Some(self.stages(session, &reason)?);
+        Ok(Some(Commit {
+            author: self.actor.author(),
+            message: reason,
+        }))
+    }
+
+    /// The stage "answer": after the commit, what the snapshot changed
+    /// and moved.
+    fn finish(self, session: &Session, snapshot: Option<i64>) -> Called {
+        let Some(ran) = self.ran else {
+            return Called::default();
+        };
+        let (changed, moved) = match snapshot {
+            Some(snapshot) => (
+                ran.touched
+                    .iter()
+                    .filter_map(|table| table_change(session, table, snapshot))
+                    .collect(),
+                moved(session, snapshot),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        Called {
+            outcomes: ran.outcomes,
+            wrote: true,
+            snapshot,
+            stated: ran.stated,
+            carried_over: ran.carried_over,
+            brought: ran.up.brought,
+            checks: ran.up.checks,
+            moved,
+            changed,
+        }
+    }
+}
+
+/// A call that only reads, on a reading connection: none where one of
+/// its statements is of a kind that writes, and the call goes to the
+/// writer.
+pub(crate) fn read(
+    session: &Session,
+    actor: &Actor,
+    schema: Option<&str>,
+    statements: &str,
+    cap: usize,
+) -> Result<Option<Called>, Refusal> {
+    enter(session, schema)?;
+    let pieces = session.pieces(statements)?;
+    if pieces
+        .iter()
+        .any(|p| !matches!(p.parsed, Parsed::Select | Parsed::Set))
+    {
+        return Ok(None);
+    }
+    session.run("BEGIN TRANSACTION READ ONLY")?;
+    let ran: Result<Vec<Outcome>, Refusal> = pieces
+        .iter()
+        .enumerate()
+        .map(|(i, piece)| {
+            analyse(session, piece)
+                .and_then(|analysed| {
+                    admit(actor, &analysed, &BTreeSet::new())?;
+                    execute(session, &analysed, cap)
+                })
+                .map_err(|e| at(i, pieces.len(), e))
+        })
+        .collect();
+    let _ = session.run("ROLLBACK");
+    Ok(Some(Called {
+        outcomes: ran?,
+        ..Called::default()
+    }))
+}

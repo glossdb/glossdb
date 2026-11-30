@@ -12,7 +12,7 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler};
 
-use glossdb_lake::{Actor, Caller, Plane};
+use glossdb_core::{Actor, Caller, Lake};
 
 use crate::{CallLog, wire};
 
@@ -28,13 +28,13 @@ property; a view whose comment carries `check` is run after every write. Read \
 its rules.";
 
 pub struct LakeMcp {
-    plane: Arc<Plane>,
+    lake: Arc<Lake>,
     log: Arc<CallLog>,
 }
 
 impl LakeMcp {
-    pub fn new(plane: Arc<Plane>, log: Arc<CallLog>) -> Self {
-        LakeMcp { plane, log }
+    pub fn new(lake: Arc<Lake>, log: Arc<CallLog>) -> Self {
+        LakeMcp { lake, log }
     }
 
     fn tool(&self, bound: Option<&str>) -> Tool {
@@ -69,9 +69,10 @@ impl LakeMcp {
                  `{{columns, rows, row_count, truncated}}` with rows capped at {}; anything else is \
                  `{{done}}`. A call that changes the lake needs `reason` and is stored whole or not \
                  at all; a refusal says what to change. The result closes with the snapshot, the \
-                 facts stated, the checks that are not green and the measures that moved. How the lake works: \
+                 facts stated, what changed table by table, the checks that are not green and the \
+                 measures that moved. How the lake works: \
                  `doc://glossdb/reference.md`.",
-                self.plane.row_cap()
+                self.lake.row_cap()
             ),
             schema,
         )
@@ -177,7 +178,7 @@ impl ServerHandler for LakeMcp {
         let actor = caller(&context)?;
         let bound = bound(&context);
         let called = crate::call(
-            &self.plane,
+            &self.lake,
             &self.log,
             "mcp",
             actor,

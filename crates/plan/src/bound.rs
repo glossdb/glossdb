@@ -2,7 +2,9 @@
 //! `json_serialize_plan` writes on the pinned release.
 
 use crate::Unread;
+use crate::parsed::{Relation, relations_in};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// A table, a view or a macro of a catalog.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,6 +64,23 @@ pub struct Statement {
     /// TABLE AS` writes. None where the statement has no such rows, or
     /// where they could not be read.
     pub rows: Option<Result<Operator, Unread>>,
+    /// What the whole plan reads, whether or not `rows` could be read.
+    pub reads: Reads,
+    /// For a `CREATE VIEW`: what the view's query names, as written.
+    pub names: Vec<Relation>,
+}
+
+/// What a plan reads, at the grain of tables: gathered from every
+/// operator of the plan, so it holds where the column lineage does not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reads {
+    /// The lake tables it scans.
+    pub tables: BTreeSet<Name>,
+    /// The table functions it calls that are no scan of a lake table.
+    pub functions: BTreeSet<String>,
+    /// Operators below the statement's own that return no rows of a
+    /// query as this crate knows them.
+    pub unknown: BTreeSet<String>,
 }
 
 /// How two inputs are joined, by which columns come out.
@@ -97,6 +116,18 @@ pub enum Operator {
     Scan(Scan),
     /// One row with one column and no source.
     Dummy,
+    /// Rows the plan itself holds, as a `DESCRIBE` returns them: a
+    /// column of each of these types, and no source.
+    Held {
+        kinds: Vec<String>,
+    },
+    /// The rows of a `VALUES` list: each row an expression per column
+    /// over the input.
+    Values {
+        input: Box<Operator>,
+        rows: Vec<Vec<Expression>>,
+        kinds: Vec<String>,
+    },
     Projection {
         input: Box<Operator>,
         columns: Vec<Expression>,
@@ -216,6 +247,13 @@ fn kind_of(v: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn kinds(v: &Value, key: &str) -> Vec<String> {
+    list(v, key)
+        .iter()
+        .map(|t| text(t, "id").to_string())
+        .collect()
+}
+
 fn positions(v: &Value, key: &str) -> Result<Vec<usize>, Unread> {
     list(v, key)
         .iter()
@@ -312,6 +350,12 @@ fn name(v: &Value) -> Result<Name, Unread> {
             schema: schema.as_str().unwrap_or("").to_string(),
             object: object.as_str().unwrap_or("").to_string(),
         }),
+        // a schema, where the plan names it by itself
+        [catalog, schema] => Ok(Name {
+            catalog: catalog.as_str().unwrap_or("").to_string(),
+            schema: schema.as_str().unwrap_or("").to_string(),
+            object: String::new(),
+        }),
         other => Err(Unread::Layout(format!("a name of {} parts", other.len()))),
     }
 }
@@ -381,7 +425,7 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
     let kind = text(node, "type");
     let children = list(node, "children");
     let arity = match kind {
-        "LOGICAL_GET" | "LOGICAL_DUMMY_SCAN" | "LOGICAL_CTE_REF" => Some(0),
+        "LOGICAL_GET" | "LOGICAL_DUMMY_SCAN" | "LOGICAL_CTE_REF" | "LOGICAL_CHUNK_GET" => Some(0),
         "LOGICAL_CROSS_PRODUCT" | "LOGICAL_COMPARISON_JOIN" | "LOGICAL_MATERIALIZED_CTE" => Some(2),
         "LOGICAL_UNION" => None,
         _ => Some(1),
@@ -401,6 +445,17 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
     Ok(match kind {
         "LOGICAL_GET" => Operator::Scan(scan(node)?),
         "LOGICAL_DUMMY_SCAN" => Operator::Dummy,
+        "LOGICAL_CHUNK_GET" => Operator::Held {
+            kinds: kinds(node, "chunk_types"),
+        },
+        "LOGICAL_EXPRESSION_GET" => Operator::Values {
+            input: child(0)?,
+            rows: list(node, "expressions")
+                .iter()
+                .map(expression_list)
+                .collect::<Result<_, _>>()?,
+            kinds: kinds(node, "expr_types"),
+        },
         "LOGICAL_PROJECTION" => Operator::Projection {
             input: child(0)?,
             columns: expression_list(&node["expressions"])?,
@@ -523,6 +578,37 @@ const RELATIONAL: &[&str] = &[
     "LOGICAL_INTERSECT",
 ];
 
+/// Operators that hold rows without reading anything: the rows of a
+/// `VALUES` list or of a `DESCRIBE`.
+const HOLDS_ROWS: &[&str] = &["LOGICAL_CHUNK_GET"];
+
+fn reads(v: &Value, top: bool, out: &mut Reads) -> Result<(), Unread> {
+    match v {
+        Value::Array(items) => items.iter().try_for_each(|i| reads(i, false, out)),
+        Value::Object(fields) => {
+            match text(v, "type") {
+                "LOGICAL_GET" => {
+                    let found = scan(v)?;
+                    match found.table {
+                        Some(table) => out.tables.insert(table),
+                        None => out.functions.insert(found.function),
+                    };
+                }
+                kind if kind.starts_with("LOGICAL_")
+                    && !top
+                    && !RELATIONAL.contains(&kind)
+                    && !HOLDS_ROWS.contains(&kind) =>
+                {
+                    out.unknown.insert(kind.to_string());
+                }
+                _ => {}
+            }
+            fields.values().try_for_each(|f| reads(f, false, out))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn statement(plan: &Value) -> Result<Statement, Unread> {
     let children = list(plan, "children");
     let written = || children.first().map(operator);
@@ -564,16 +650,27 @@ fn statement(plan: &Value) -> Result<Statement, Unread> {
         kind if RELATIONAL.contains(&kind) => (Kind::Query, Some(operator(plan))),
         other => (Kind::Other(other.to_string()), None),
     };
-    Ok(Statement { kind, rows })
+    let mut read = Reads::default();
+    reads(plan, true, &mut read)?;
+    let names = match kind {
+        Kind::CreateView(_) => relations_in(&plan["info"]["query"]),
+        _ => Vec::new(),
+    };
+    Ok(Statement {
+        kind,
+        rows,
+        reads: read,
+        names,
+    })
 }
 
 /// The statements of one `json_serialize_plan` result.
 pub fn statements(value: &Value) -> Result<Vec<Statement>, Unread> {
     if value.get("error").and_then(Value::as_bool) != Some(false) {
-        return Err(match value.get("error_message").and_then(Value::as_str) {
-            Some(message) => Unread::Engine(message.to_string()),
-            None => Unread::Format("neither plans nor an error".into()),
-        });
+        return Err(crate::refused_by_engine(
+            value,
+            "neither plans nor an error",
+        ));
     }
     list(value, "plans").iter().map(statement).collect()
 }

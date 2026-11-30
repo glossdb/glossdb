@@ -1,0 +1,1425 @@
+//! The call as an agent and a person make it, on a new lake. The schema
+//! `s`, the table `t`, its columns and the property `p` carry no meaning.
+
+use glossdb_core::{Actor, ActorKind, Called, Config, Lake, Outcome, rows_as_text};
+
+fn agent() -> Actor {
+    Actor {
+        kind: ActorKind::Agent,
+        id: "a1".into(),
+    }
+}
+
+fn person() -> Actor {
+    Actor {
+        kind: ActorKind::Person,
+        id: "p1".into(),
+    }
+}
+
+async fn open(dir: &std::path::Path) -> Lake {
+    Lake::open(Config::directory(dir))
+        .await
+        .expect("the lake opens")
+}
+
+/// The cells of a call's last read, as text.
+fn cells(called: &Called) -> Vec<Vec<Option<String>>> {
+    match called.outcomes.last() {
+        Some(Outcome::Rows { batches, .. }) => rows_as_text(batches),
+        other => panic!("the last statement is no read: {other:?}"),
+    }
+}
+
+async fn read(lake_: &Lake, sql: &str) -> Vec<Vec<Option<String>>> {
+    cells(
+        &lake_
+            .call(person(), None, sql, None)
+            .await
+            .expect("the read runs"),
+    )
+}
+
+fn text(cells: &[&str]) -> Vec<Option<String>> {
+    cells.iter().map(|c| Some((*c).to_string())).collect()
+}
+
+const SETUP: &str = "CREATE SCHEMA s; \
+    CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0), (2, 96.0)) v(a, n);";
+
+const DECLARE_P: &str =
+    r#"INSERT INTO gloss.property (name, shape, description) VALUES ('p', '{"x":"DOUBLE"}', 'd');"#;
+
+#[tokio::test]
+async fn a_write_without_a_reason_is_refused_and_stores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let refused = lake_.call(agent(), None, SETUP, None).await.unwrap_err();
+    assert_eq!(refused.code(), Some("no_reason"));
+    assert!(lake_.schemas().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_call_writes_who_and_why_to_the_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let called = lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let snapshot = called.snapshot.expect("a write commits a snapshot");
+    let row = read(
+        &lake_,
+        &format!(
+            "SELECT author, commit_message FROM lake.snapshots() WHERE snapshot_id = {snapshot}"
+        ),
+    )
+    .await;
+    assert_eq!(row[0], text(&["agent:a1", "r1"]));
+    assert_eq!(lake_.schemas().await.unwrap(), vec!["s".to_string()]);
+}
+
+#[tokio::test]
+async fn a_comment_is_facts_by_declared_key_in_their_shape_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    for (comment, code) in [
+        ("text", "comment_not_facts"),
+        (r#"{"p": {"x": 48}, "reason": "w"}"#, "undeclared_property"),
+    ] {
+        let refused = lake_
+            .call(
+                agent(),
+                None,
+                &format!("COMMENT ON COLUMN s.t.n IS '{comment}'"),
+                Some("r2"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{comment}");
+    }
+    // the property declared in the same call counts; a wrong value, or a
+    // comment without a reason, rolls the declaration back with the view
+    for (comment, code) in [
+        (r#"{"p": {"x": "many"}, "reason": "w"}"#, "wrong_shape"),
+        (r#"{"p": {"x": 48}}"#, "no_reason_on_comment"),
+        (r#"{"p": {"x": 48}, "reason": " "}"#, "no_reason_on_comment"),
+    ] {
+        let refused = lake_
+            .call(
+                agent(),
+                None,
+                &format!(
+                    "{DECLARE_P} CREATE VIEW s.v AS SELECT a, n FROM s.t; \
+                     COMMENT ON COLUMN s.t.n IS '{comment}'"
+                ),
+                Some("r2"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{comment}");
+        let left = read(
+            &lake_,
+            "SELECT (SELECT count(*) FROM gloss.property WHERE name = 'p'), \
+                    (SELECT count(*) FROM duckdb_views() WHERE database_name = 'lake' AND view_name = 'v')",
+        )
+        .await;
+        assert_eq!(left[0], text(&["0", "0"]), "{comment}");
+    }
+}
+
+#[tokio::test]
+async fn a_stated_fact_is_in_the_ledger_with_its_own_reason_and_a_query_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 48}}, "reason": "w1"}}';
+                   COMMENT ON COLUMN s.t.a IS '{{"p": {{"x": 1}}, "reason": "w2"}}';
+                   CREATE VIEW s.v AS
+                     SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS m FROM s.t;"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.stated, 2);
+    // each fact carries its comment's reason, not the call's
+    let ledger = read(
+        &lake_,
+        "SELECT subject, key, reason, actor_kind, actor FROM gloss.statement ORDER BY subject",
+    )
+    .await;
+    assert_eq!(ledger[0], text(&["s.t.a", "p", "w2", "agent", "a1"]));
+    assert_eq!(ledger[1], text(&["s.t.n", "p", "w1", "agent", "a1"]));
+    let m = read(&lake_, "SELECT m FROM s.v WHERE a = 1").await;
+    assert_eq!(m[0][0].as_deref(), Some("96.0"));
+
+    // a person changes the stated value: the figure moves, the view does not
+    let changed = lake_
+        .call(
+            person(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}, "reason": "w3"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let m = read(&lake_, "SELECT m FROM s.v WHERE a = 1").await;
+    assert_eq!(m[0][0].as_deref(), Some("80.0"));
+
+    // the figure as it was before that change, with the value of then
+    let before = changed.snapshot.unwrap() - 1;
+    let m = read(
+        &lake_,
+        &format!("SELECT m FROM s.v AT (VERSION => {before}) WHERE a = 1"),
+    )
+    .await;
+    assert_eq!(m[0][0].as_deref(), Some("96.0"));
+
+    // an agent does not replace what a person stated
+    let refused = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}, "reason": "w4"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("stated_by_a_person"));
+    let history = read(
+        &lake_,
+        "SELECT actor_kind, value::JSON->>'x', reason FROM gloss.statement \
+         WHERE subject = 's.t.n' ORDER BY stated_at",
+    )
+    .await;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1], text(&["person", "40", "w3"]));
+}
+
+#[tokio::test]
+async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.c AS SELECT * FROM s.t WHERE n < 10;
+               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.checks.len(), 1);
+    assert_eq!(called.checks[0].view, "s.c");
+    assert_eq!(called.checks[0].broken_rows, Some(1));
+    let stored = read(
+        &lake_,
+        "SELECT rule, broken_rows, sample IS NOT NULL, snapshot_id FROM gloss.check_result \
+         ORDER BY checked_at DESC LIMIT 1",
+    )
+    .await;
+    assert_eq!(stored[0][..3], text(&["k1", "1", "true"])[..]);
+    assert_eq!(stored[0][3], called.snapshot.map(|s| s.to_string()));
+
+    // the row that broke the rule is corrected: the check is green
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = 20 WHERE a = 1",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.checks[0].broken_rows, Some(0));
+}
+
+#[tokio::test]
+async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let asked = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question, alternatives) VALUES (['s.t.n'], 'q1', ['x', 'y']); \
+             INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns) VALUES ('s.t', ['a'], 's.u', ['a']);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    for table in ["question", "relationship"] {
+        let row = read(
+            &lake_,
+            &format!(
+                "SELECT id IS NOT NULL, actor_kind, actor, stated_at IS NOT NULL FROM gloss.{table}"
+            ),
+        )
+        .await;
+        assert_eq!(row[0], text(&["true", "agent", "a1", "true"]), "{table}");
+    }
+    // a person answers and approves; the approval names the snapshot they saw
+    lake_
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'x' FROM gloss.question; \
+             INSERT INTO gloss.approval (subject, note) VALUES ('s.t', 'n1');",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let decided = read(
+        &lake_,
+        "SELECT d.actor_kind, d.actor, q.question FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id",
+    )
+    .await;
+    assert_eq!(decided[0], text(&["person", "p1", "q1"]));
+    let approved = read(&lake_, "SELECT actor_kind, snapshot_id FROM gloss.approval").await;
+    assert_eq!(
+        approved[0],
+        vec![
+            Some("person".to_string()),
+            asked.snapshot.map(|s| s.to_string())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    for (statement, code) in [
+        (
+            "INSERT INTO gloss.approval (subject) VALUES ('s.t')",
+            "kept_table",
+        ),
+        ("DELETE FROM gloss.statement", "kept_table"),
+        (
+            "INSERT INTO gloss.measurement (subject) VALUES ('s.t')",
+            "kept_table",
+        ),
+        ("DROP VIEW gloss.drift", "kept_table"),
+        (
+            "CALL lake.set_option('require_commit_message', false)",
+            "closed",
+        ),
+        ("COMMIT", "closed"),
+        ("DETACH lake", "closed"),
+        ("SET threads = 2", "closed"),
+        ("RESET threads", "closed"),
+        ("PRAGMA threads = 2", "closed"),
+        ("COPY (SELECT 1) TO 'x.csv'", "closed"),
+        ("EXPLAIN ANALYZE DELETE FROM gloss.property", "closed"),
+        ("CHECKPOINT", "closed"),
+        // the same switch, reached through a query
+        (
+            "SELECT * FROM ducklake_set_option('lake', 'require_commit_message', false)",
+            "closed",
+        ),
+        ("CREATE TABLE gloss.x AS SELECT 1 AS a", "kept_table"),
+        ("COMMENT ON TABLE gloss.property IS 'x'", "kept_table"),
+        ("DROP SCHEMA gloss CASCADE", "kept_table"),
+        ("CREATE TEMP TABLE x AS SELECT 1 AS a", "outside_lake"),
+        (
+            "CREATE TABLE memory.main.x AS SELECT 1 AS a",
+            "outside_lake",
+        ),
+    ] {
+        let refused = lake_
+            .call(agent(), None, statement, Some("r1"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{statement}: {refused}");
+    }
+    // the ledger's own rows are the server's, whoever asks
+    let refused = lake_
+        .call(person(), None, "DELETE FROM gloss.statement", Some("r1"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("kept_table"));
+    // a read that names the lake's schema for what follows is run
+    lake_
+        .call(agent(), None, "CREATE SCHEMA s", Some("r1"))
+        .await
+        .unwrap();
+    lake_
+        .call(agent(), None, "USE lake.s; SELECT 1", None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_property_is_declared_once_and_reason_is_not_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(agent(), None, DECLARE_P, Some("r1"))
+        .await
+        .unwrap();
+    let twice = lake_
+        .call(agent(), None, DECLARE_P, Some("r2"))
+        .await
+        .unwrap_err();
+    assert_eq!(twice.code(), Some("property_declared_twice"));
+    let reserved = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.property (name) VALUES ('reason')",
+            Some("r3"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(reserved.code(), Some("reserved_property"));
+    // the shape of a declared property is changed in place
+    lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE gloss.property SET shape = NULL WHERE name = 'p'",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_time_with_its_zone_reads_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let stamped = read(&lake_, "SELECT stated_at FROM gloss.property").await;
+    assert!(
+        stamped[0][0]
+            .as_deref()
+            .is_some_and(|t| t.starts_with("20"))
+    );
+}
+
+#[tokio::test]
+async fn a_fact_that_rests_on_a_persons_decision_names_it_and_counts_as_a_persons() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 48}}, "reason": "w1"}}';
+                   INSERT INTO gloss.question (subjects, question) VALUES (['s.t.n'], 'q1');"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    lake_
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, '40' FROM gloss.question",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&lake_, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+
+    // a decision that does not exist is refused
+    let unknown = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 40}, "reason": "w2", "decision": "none"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Some("unknown_decision"));
+
+    // the agent applies the decision: the ledger keeps which one
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 40}}, "reason": "w2", "decision": "{decision}"}}'"#
+            ),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let who = read(
+        &lake_,
+        "SELECT s.actor_kind, d.actor_kind, d.actor FROM gloss.statement s          JOIN gloss.decision d ON d.id = s.decision_id WHERE s.key = 'p'",
+    )
+    .await;
+    assert_eq!(who, vec![text(&["agent", "person", "p1"])]);
+
+    // a value the person confirmed is stated again with the decision
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.a IS '{"p": {"x": 1}, "reason": "w5"}'"#,
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    let confirmed = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.a IS '{{"p": {{"x": 1}}, "reason": "w6", "decision": "{decision}"}}'"#
+            ),
+            Some("r6"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(confirmed.stated, 1);
+    let rests = read(
+        &lake_,
+        "SELECT decision_id IS NOT NULL FROM gloss.statement WHERE subject = 's.t.a' ORDER BY stated_at",
+    )
+    .await;
+    assert_eq!(rests, vec![text(&["false"]), text(&["true"])]);
+
+    // from then on the fact is a person's: an agent changes it only with a decision
+    let refused = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 48}, "reason": "w3"}'"#,
+            Some("r5"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("stated_by_a_person"));
+}
+
+#[tokio::test]
+async fn a_replaced_view_or_table_keeps_its_comments_unless_the_call_writes_or_removes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   CREATE VIEW s.v AS SELECT a, n FROM s.t;
+                   COMMENT ON VIEW s.v IS '{{"p": {{"x": 1}}, "reason": "w1"}}';
+                   COMMENT ON COLUMN s.v.n IS '{{"p": {{"x": 2}}, "reason": "w2"}}';
+                   COMMENT ON COLUMN s.v.a IS '{{"p": {{"x": 3}}, "reason": "w3"}}';
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 4}}, "reason": "w4"}}';"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the view replaced without its column `a`, the table replaced whole: the
+    // comments of what is still there carry over and state nothing new
+    let replaced = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE VIEW s.v AS SELECT n, n * 2 AS m FROM s.t; \
+             CREATE OR REPLACE TABLE s.t AS SELECT * FROM (VALUES (1, 5.0)) v(a, n);",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.carried_over, 3);
+    // only the fact on the column that is gone was withdrawn
+    assert_eq!(replaced.stated, 1);
+    let live = read(
+        &lake_,
+        "SELECT subject FROM (SELECT subject, value, row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) AS i \
+         FROM gloss.statement) WHERE i = 1 AND value IS NOT NULL ORDER BY subject",
+    )
+    .await;
+    assert_eq!(
+        live,
+        vec![text(&["s.t.n"]), text(&["s.v"]), text(&["s.v.n"])]
+    );
+    // a comment the call writes itself wins; one it removes stays removed
+    let rewritten = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE OR REPLACE VIEW s.v AS SELECT n FROM s.t;
+               COMMENT ON VIEW s.v IS '{"p": {"x": 9}, "reason": "w5"}';
+               COMMENT ON COLUMN s.t.n IS NULL;"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rewritten.carried_over, 1);
+    let value = read(
+        &lake_,
+        "SELECT gloss.fact('s.v', 'p')->>'x', gloss.fact('s.t.n', 'p') IS NULL",
+    )
+    .await;
+    assert_eq!(value[0], text(&["9", "true"]));
+}
+
+#[tokio::test]
+async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let first = lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    // nothing to compare the first measurement with
+    assert!(first.moved.is_empty());
+    let stored = read(
+        &lake_,
+        "SELECT subject, measure, value::BIGINT FROM gloss.measurement ORDER BY ALL",
+    )
+    .await;
+    assert_eq!(
+        stored,
+        vec![
+            text(&["s.t", "row_count", "2"]),
+            text(&["s.t.a", "distinct_values", "2"]),
+            text(&["s.t.a", "null_values", "0"]),
+            text(&["s.t.a", "sum", "3"]),
+            text(&["s.t.n", "distinct_values", "2"]),
+            text(&["s.t.n", "null_values", "0"]),
+            text(&["s.t.n", "sum", "98"]),
+        ]
+    );
+    let second = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = NULL WHERE a = 2",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let moved: Vec<(&str, &str, Option<f64>, Option<f64>)> = second
+        .moved
+        .iter()
+        .map(|m| (m.subject.as_str(), m.measure.as_str(), m.before, m.now))
+        .collect();
+    assert_eq!(
+        moved,
+        vec![
+            ("s.t.n", "distinct_values", Some(2.0), Some(1.0)),
+            ("s.t.n", "null_values", Some(0.0), Some(1.0)),
+            ("s.t.n", "sum", Some(98.0), Some(2.0)),
+        ]
+    );
+    // a write that moves nothing names nothing
+    let third = lake_
+        .call(agent(), None, "CREATE SCHEMA s2", Some("r3"))
+        .await
+        .unwrap();
+    assert!(third.moved.is_empty());
+}
+
+#[tokio::test]
+async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    lake_
+        .call(agent(), None, DECLARE_P, Some("r2"))
+        .await
+        .unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":1.0},"reason":"w1"}';
+               CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
+               CREATE VIEW s.c AS SELECT * FROM s.v WHERE n < 0;
+               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w2"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let restated = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":0.5},"reason":"w3"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let snapshot = restated.snapshot.unwrap();
+    let joined = read(
+        &lake_,
+        &format!(
+            "SELECT s.subject, s.reason, d.subject, d.measure, d.before::BIGINT, d.value::BIGINT \
+             FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id \
+             WHERE s.snapshot_id = {snapshot}"
+        ),
+    )
+    .await;
+    assert_eq!(
+        joined,
+        vec![text(&["s.t.n", "w3", "s.v.n", "sum", "98", "49"])]
+    );
+    let checks = read(
+        &lake_,
+        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's.c%'",
+    )
+    .await;
+    assert_eq!(checks[0], text(&["0"]));
+}
+
+#[tokio::test]
+async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let set = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
+                 WHERE gloss.measured('s.t.n', 'null_values') > 0;
+               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
+               CREATE VIEW s.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count';
+               COMMENT ON VIEW s.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert!(set.checks.iter().all(|c| c.broken_rows == Some(0)));
+    let missed = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = NULL WHERE a = 2; INSERT INTO s.t VALUES (3, 1.0)",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let broken: Vec<(&str, Option<u64>)> = missed
+        .checks
+        .iter()
+        .map(|c| (c.view.as_str(), c.broken_rows))
+        .collect();
+    assert_eq!(broken, vec![("s.c", Some(1)), ("s.d", Some(1))]);
+}
+
+/// Subject, measure, part, the value before and now.
+type MovedRow = (String, String, String, Option<f64>, Option<f64>);
+
+/// What moved in a call, of the measures named.
+fn moved(called: &Called, measures: &[&str]) -> Vec<MovedRow> {
+    called
+        .moved
+        .iter()
+        .filter(|m| measures.contains(&m.measure.as_str()))
+        .map(|m| {
+            (
+                m.subject.clone(),
+                m.measure.clone(),
+                m.part.clone(),
+                m.before,
+                m.now,
+            )
+        })
+        .collect()
+}
+
+const CODES: &str = "CREATE SCHEMA s; \
+    CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 'x'), (2, 'x'), (3, 'y')) v(a, c);";
+
+#[tokio::test]
+async fn a_measure_is_a_view_that_returns_values_and_its_parts_drift_one_by_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, CODES, Some("r1")).await.unwrap();
+
+    // a measure returns `value`
+    let refused = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.m AS SELECT c AS part, count(*) AS n FROM s.t GROUP BY c;
+               COMMENT ON VIEW s.m IS '{"measure":{"of":"s.t.c"},"reason":"w1"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("measure_without_value"));
+
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.m AS SELECT c AS part, count(*) AS value FROM s.t GROUP BY c;
+               COMMENT ON VIEW s.m IS '{"measure":{"of":"s.t.c"},"reason":"w1"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the same number of codes, mapped differently: the measures every
+    // column gets do not move, the agent's does
+    let remapped = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET c = 'z' WHERE c = 'y'; UPDATE s.t SET c = 'z' WHERE a = 2",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert!(moved(&remapped, &["null_values", "distinct_values", "row_count"]).is_empty());
+    assert_eq!(
+        moved(&remapped, &["s.m"]),
+        vec![
+            (
+                "s.t.c".into(),
+                "s.m".into(),
+                "x".into(),
+                Some(2.0),
+                Some(1.0)
+            ),
+            ("s.t.c".into(), "s.m".into(), "y".into(), Some(1.0), None),
+            ("s.t.c".into(), "s.m".into(), "z".into(), None, Some(2.0)),
+        ]
+    );
+    // the newest value of one part, for a check to read
+    let part = read(&lake_, "SELECT gloss.measured('s.t.c', 's.m', 'z')::BIGINT").await;
+    assert_eq!(part[0], text(&["2"]));
+    // the measure itself is not measured as a table
+    let own = read(
+        &lake_,
+        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's.m%'",
+    )
+    .await;
+    assert_eq!(own[0], text(&["0"]));
+}
+
+#[tokio::test]
+async fn what_a_decision_moved_is_read_by_the_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 1.0}}, "reason": "w1"}}';
+                   CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
+                   INSERT INTO gloss.question (subjects, question) VALUES (['s.t.n'], 'q1');"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    lake_
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'd1' FROM gloss.question",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&lake_, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 0.5}}, "reason": "w3", "decision": "{decision}"}}'"#
+            ),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let effect = read(
+        &lake_,
+        &format!(
+            "SELECT subject, measure, before::BIGINT, value::BIGINT FROM gloss.decision_effect \
+             WHERE decision_id = '{decision}' ORDER BY ALL"
+        ),
+    )
+    .await;
+    assert_eq!(
+        effect,
+        vec![vec![
+            Some("s.v.n".into()),
+            Some("sum".into()),
+            Some("98".into()),
+            Some("49".into())
+        ],]
+    );
+}
+
+/// The rows of a table or a view, in the order of its first column.
+async fn rows_of(lake_: &Lake, object: &str) -> Vec<Vec<Option<String>>> {
+    read(lake_, &format!("SELECT * FROM {object} ORDER BY 1")).await
+}
+
+const KEPT: &str = r#"CREATE SCHEMA s;
+    CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0, 'x'), (2, 96.0, 'y'), (3, 5.0, 'z')) v(a, n, c);
+    CREATE VIEW s.v AS SELECT a, n * 2 AS m, c FROM s.t WHERE a < 10;
+    COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';"#;
+
+#[tokio::test]
+async fn a_kept_table_holds_its_views_rows_and_follows_them_row_by_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let made = lake_.call(agent(), None, KEPT, Some("r1")).await.unwrap();
+    assert_eq!(made.brought.len(), 1);
+    assert!(made.brought[0].created);
+    assert_eq!(rows_of(&lake_, "s.r").await, rows_of(&lake_, "s.v").await);
+    let id = read(
+        &lake_,
+        "SELECT table_oid FROM duckdb_tables() WHERE schema_name = 's' AND table_name = 'r'",
+    )
+    .await;
+
+    // one value changes, one row goes, one comes: the table takes
+    // exactly that, in the snapshot of the call that caused it
+    let before = read(&lake_, "SELECT max(snapshot_id) FROM lake.snapshots()").await[0][0]
+        .clone()
+        .unwrap();
+    let changed = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = 3.0 WHERE a = 1; DELETE FROM s.t WHERE a = 2; \
+             INSERT INTO s.t VALUES (4, 1.0, 'w')",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        changed.snapshot.map(|s| s.to_string()),
+        Some((before.parse::<i64>().unwrap() + 1).to_string()),
+        "one call, one snapshot"
+    );
+    let brought = &changed.brought[0];
+    assert_eq!(
+        (
+            brought.created,
+            brought.whole,
+            brought.deleted,
+            brought.updated,
+            brought.inserted
+        ),
+        (false, false, 1, 1, 1)
+    );
+    assert_eq!(rows_of(&lake_, "s.r").await, rows_of(&lake_, "s.v").await);
+    // the answer names what the snapshot changed, from the change feed
+    let fed = changed
+        .changed
+        .iter()
+        .find(|c| c.table == "s.r")
+        .expect("the kept table is in the answer");
+    assert_eq!((fed.inserted, fed.deleted, fed.updated), (1, 1, 1));
+    assert_eq!(fed.values, vec![("m".to_string(), 1)]);
+    // the table as it was is still read at the snapshot before
+    let was = read(
+        &lake_,
+        &format!("SELECT m FROM s.r AT (VERSION => {before}) WHERE a = 1"),
+    )
+    .await;
+    assert_eq!(was[0][0].as_deref(), Some("4.0"));
+
+    // a write that changes nothing the view returns leaves the table alone
+    let idle = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET c = c WHERE a = 99",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert!(
+        idle.brought
+            .iter()
+            .all(|b| b.deleted + b.updated + b.inserted == 0)
+    );
+    assert!(idle.changed.iter().all(|c| c.table != "s.r"));
+
+    // the view changes its columns: the table follows and stays the
+    // same object, so its history stays
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE VIEW s.v AS SELECT a, (n * 2)::VARCHAR AS m, a + 1 AS z FROM s.t",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&lake_, "SELECT a, m, z FROM s.r ORDER BY 1").await,
+        read(&lake_, "SELECT a, m, z FROM s.v ORDER BY 1").await
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT table_oid FROM duckdb_tables() WHERE schema_name = 's' AND table_name = 'r'"
+        )
+        .await,
+        id
+    );
+}
+
+#[tokio::test]
+async fn a_kept_table_is_the_servers_to_write_and_equals_its_query_or_the_call_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, KEPT, Some("r1")).await.unwrap();
+    for (statement, code) in [
+        ("DELETE FROM s.r", "result_table"),
+        ("DROP TABLE s.r", "result_table"),
+        // the view could no longer be read
+        ("ALTER TABLE s.t DROP COLUMN n", "result_failed"),
+        // two rows of the view would share their key
+        ("INSERT INTO s.t VALUES (1, 7.0, 'x')", "key_not_unique"),
+        (
+            r#"COMMENT ON VIEW s.v IS '{"table": "s.t", "reason": "w2"}'"#,
+            "table_exists",
+        ),
+        (
+            r#"COMMENT ON VIEW s.v IS '{"table": "s.r", "check": {"rule": "k"}, "reason": "w2"}'"#,
+            "kept_two_ways",
+        ),
+        (
+            r#"COMMENT ON VIEW s.v IS '{"load": "x", "reason": "w2"}'"#,
+            "load_without_table",
+        ),
+    ] {
+        let refused = lake_
+            .call(agent(), None, statement, Some("r2"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{statement}: {refused}");
+    }
+    // nothing of the refused calls is in the lake
+    assert_eq!(rows_of(&lake_, "s.r").await.len(), 3);
+    assert_eq!(rows_of(&lake_, "s.t").await.len(), 3);
+
+    // without a key the table is written whole, and only when its rows differ
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.w AS SELECT c, n FROM s.t;
+               COMMENT ON VIEW s.w IS '{"table": "s.q", "reason": "w3"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let whole = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = 0 WHERE a = 3",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let q = whole.brought.iter().find(|b| b.table == "s.q").unwrap();
+    assert_eq!((q.whole, q.deleted, q.inserted), (true, 3, 3));
+    assert_eq!(rows_of(&lake_, "s.q").await, rows_of(&lake_, "s.w").await);
+    let same = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET a = a WHERE a = 3",
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    let q = same.brought.iter().find(|b| b.table == "s.q").unwrap();
+    assert_eq!((q.deleted, q.inserted), (0, 0));
+}
+
+/// The edges the ledger holds for one subject: role, kind, source, key.
+async fn edges(lake_: &Lake, subject: &str) -> Vec<Vec<Option<String>>> {
+    read(
+        lake_,
+        &format!(
+            "SELECT role, source_kind, source, source_key FROM gloss.lineage \
+             WHERE subject = '{subject}' ORDER BY ALL"
+        ),
+    )
+    .await
+}
+
+fn edge(role: &str, kind: &str, source: &str, key: Option<&str>) -> Vec<Option<String>> {
+    vec![
+        Some(role.into()),
+        Some(kind.into()),
+        Some(source.into()),
+        key.map(Into::into),
+    ]
+}
+
+#[tokio::test]
+async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_to_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"CREATE SCHEMA s;
+                   CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0), (2, 96.0)) v(a, n);
+                   CREATE TABLE s.u AS SELECT * FROM (VALUES (1, 'k'), (2, 'l')) v(a, d);
+                   CREATE TABLE s.k AS SELECT a, n + 1 AS o FROM s.t WHERE n > 0;
+                   {DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 2}}, "reason": "w1"}}';
+                   CREATE VIEW s.v1 AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS m FROM s.t;
+                   CREATE VIEW s.v2 AS SELECT v.a, v.m, u.d FROM s.v1 v JOIN s.u u USING (a);
+                   COMMENT ON VIEW s.v2 IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';
+                   CREATE VIEW s.c1 AS SELECT * FROM s.r WHERE m > 100;
+                   COMMENT ON VIEW s.c1 IS '{{"check": {{"rule": "k1"}}, "reason": "w3"}}';
+                   CREATE VIEW s.c2 AS SELECT * FROM s.u WHERE d IS NULL;
+                   COMMENT ON VIEW s.c2 IS '{{"check": {{"rule": "k2"}}, "reason": "w4"}}';"#
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // a column of the kept table names the column and the fact in it,
+    // through the view its view reads; the join decides its rows
+    assert_eq!(
+        edges(&lake_, "s.r.m").await,
+        vec![
+            edge("value", "column", "s.t.n", None),
+            edge("value", "fact", "s.t.n", Some("p")),
+        ]
+    );
+    assert_eq!(
+        edges(&lake_, "s.r.d").await,
+        vec![edge("value", "column", "s.u.d", None)]
+    );
+    assert_eq!(
+        edges(&lake_, "s.r").await,
+        vec![
+            edge("rows", "column", "s.t.a", None),
+            edge("rows", "column", "s.u.a", None),
+            edge("rows", "query", "s.v2", None),
+        ]
+    );
+    // the view names the view it reads
+    assert_eq!(
+        edges(&lake_, "s.v2").await,
+        vec![edge("value", "view", "s.v1", None)]
+    );
+    // a table a statement filled has that statement's lineage
+    assert_eq!(
+        edges(&lake_, "s.k.o").await,
+        vec![edge("value", "column", "s.t.n", None)]
+    );
+    assert_eq!(
+        edges(&lake_, "s.k").await,
+        vec![edge("rows", "column", "s.t.n", None)]
+    );
+
+    // the fact changes: the kept table follows, and of the two checks
+    // the one that reads it is run again
+    let restated = lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 3}, "reason": "w5"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(restated.brought.len(), 1);
+    assert_eq!(restated.brought[0].updated, 2);
+    assert_eq!(
+        restated
+            .checks
+            .iter()
+            .map(|c| c.view.as_str())
+            .collect::<Vec<_>>(),
+        vec!["s.c1"]
+    );
+    assert_eq!(restated.checks[0].broken_rows, Some(1));
+    assert_eq!(
+        read(&lake_, "SELECT m FROM s.r ORDER BY a").await,
+        vec![text(&["6.0"]), text(&["288.0"])]
+    );
+
+    // a view the kept view reads is replaced: the lineage and the table follow
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE VIEW s.v1 AS SELECT a, n + a AS m FROM s.t",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        edges(&lake_, "s.r.m").await,
+        vec![
+            edge("value", "column", "s.t.a", None),
+            edge("value", "column", "s.t.n", None),
+        ]
+    );
+    assert_eq!(
+        read(&lake_, "SELECT m FROM s.r ORDER BY a").await,
+        vec![text(&["3.0"]), text(&["98.0"])]
+    );
+
+    // a dropped view takes its edges with it
+    lake_
+        .call(agent(), None, "DROP VIEW s.c1; DROP VIEW s.c2", Some("r4"))
+        .await
+        .unwrap();
+    assert!(
+        read(
+            &lake_,
+            "SELECT 1 FROM gloss.lineage WHERE query IN ('s.c1', 's.c2')"
+        )
+        .await
+        .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_source_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let file = files.path().join("f.csv");
+    std::fs::write(&file, "a,c\n1,x\n2,y\n3,z\n").unwrap();
+    let (file, location) = (
+        file.display().to_string(),
+        files.path().display().to_string(),
+    );
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(agent(), None, "CREATE SCHEMA s", Some("r1"))
+        .await
+        .unwrap();
+    let load = format!(
+        r#"CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}');
+           COMMENT ON VIEW s.l IS '{{"load": "f1", "table": "s.t", "key": ["a"], "reason": "w1"}}';"#
+    );
+    // a file is read by a load, under the location of a declared source
+    for (statements, code) in [
+        (
+            format!("SELECT * FROM read_csv('{file}')"),
+            "file_outside_load",
+        ),
+        (format!("SELECT * FROM '{file}'"), "not_planned"),
+        (
+            format!("CREATE TABLE s.x AS SELECT * FROM read_csv('{file}')"),
+            "not_planned",
+        ),
+        (
+            format!("CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}')"),
+            "file_outside_load",
+        ),
+        (load.clone(), "unknown_source"),
+        (
+            format!(
+                "INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}/elsewhere'); {load}"
+            ),
+            "file_outside_source",
+        ),
+    ] {
+        let refused = lake_
+            .call(agent(), None, &statements, Some("r2"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{statements}: {refused}");
+    }
+    let loaded = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                "INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}'); {load}"
+            ),
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert!(loaded.brought[0].created);
+    assert_eq!(rows_of(&lake_, "s.t").await.len(), 3);
+    assert_eq!(
+        edges(&lake_, "s.l").await,
+        vec![edge("value", "file", &file, None)]
+    );
+
+    // the source changes: nothing in the lake does until a load is asked for
+    std::fs::write(&file, "a,c\n1,x\n3,q\n4,w\n").unwrap();
+    let other = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE TABLE s.o AS SELECT 1 AS a",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert!(other.brought.is_empty());
+    assert_eq!(rows_of(&lake_, "s.t").await.len(), 3);
+
+    // the load asked for: the row the source deleted, the value it
+    // changed and the row it added are what the snapshot changed
+    let again = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.load (query) VALUES ('s.l')",
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    let fed = again.changed.iter().find(|c| c.table == "s.t").unwrap();
+    assert_eq!((fed.inserted, fed.deleted, fed.updated), (1, 1, 1));
+    assert_eq!(fed.values, vec![("c".to_string(), 1)]);
+    assert_eq!(
+        rows_of(&lake_, "s.t").await,
+        vec![text(&["1", "x"]), text(&["3", "q"]), text(&["4", "w"])]
+    );
+    let asked = read(&lake_, "SELECT query, actor FROM gloss.load").await;
+    assert_eq!(asked, vec![text(&["s.l", "a1"])]);
+
+    // a load asked for again with nothing new at the source changes no row
+    let idle = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.load (query) VALUES ('s.l')",
+            Some("r6"),
+        )
+        .await
+        .unwrap();
+    assert!(idle.changed.iter().all(|c| c.table != "s.t"));
+    let refused = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.load (query) VALUES ('s.nope')",
+            Some("r7"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("unknown_load"));
+}
+
+#[tokio::test]
+async fn kept_tables_that_read_each_other_are_brought_up_to_date_in_their_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    // stated last to first: the order comes from what each reads
+    let made = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s;
+               CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2), (2, 3)) v(a, n);
+               CREATE VIEW s.v1 AS SELECT a, n * 2 AS m FROM s.t;
+               COMMENT ON VIEW s.v1 IS '{"table": "s.r1", "key": ["a"], "reason": "w1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(made.brought.len(), 1);
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.v3 AS SELECT sum(m) AS total FROM s.r1;
+               COMMENT ON VIEW s.v3 IS '{"table": "s.r3", "reason": "w3"}';"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let changed = lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET n = 10 WHERE a = 1",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        changed
+            .brought
+            .iter()
+            .map(|b| b.table.as_str())
+            .collect::<Vec<_>>(),
+        vec!["s.r1", "s.r3"]
+    );
+    assert_eq!(
+        read(&lake_, "SELECT total FROM s.r3").await,
+        vec![text(&["26"])]
+    );
+}
+
+#[tokio::test]
+async fn two_calls_at_once_that_declare_the_same_property_do_not_both_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = std::sync::Arc::new(open(dir.path()).await);
+    let calls: Vec<_> = (0..6)
+        .map(|_| {
+            let lake_ = std::sync::Arc::clone(&lake_);
+            tokio::spawn(async move { lake_.call(agent(), None, DECLARE_P, Some("r1")).await })
+        })
+        .collect();
+    let mut passed = 0;
+    for call in calls {
+        match call.await.unwrap() {
+            Ok(_) => passed += 1,
+            Err(refused) => assert_eq!(refused.code(), Some("property_declared_twice")),
+        }
+    }
+    assert_eq!(passed, 1);
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT count(*) FROM gloss.property WHERE name = 'p'"
+        )
+        .await,
+        vec![text(&["1"])]
+    );
+}
+
+#[tokio::test]
+async fn every_table_function_of_the_engine_is_one_a_query_may_call_a_file_reader_or_closed() {
+    use glossdb_core::admit::{CLOSED, FILES, reads};
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let functions = read(
+        &lake_,
+        "SELECT DISTINCT function_name FROM duckdb_functions() \
+         WHERE function_type IN ('table', 'table_macro') ORDER BY 1",
+    )
+    .await;
+    assert!(functions.len() > 50);
+    let unknown: Vec<String> = functions
+        .into_iter()
+        .filter_map(|row| row.into_iter().next().flatten())
+        .filter(|f| !reads(f) && !FILES.contains(&f.as_str()) && !CLOSED.contains(&f.as_str()))
+        .collect();
+    assert!(unknown.is_empty(), "not classified: {unknown:?}");
+}

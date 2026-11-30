@@ -2,7 +2,7 @@
 //! The schema `s`, its tables and columns and the properties `p` and `q`
 //! carry no meaning.
 
-use glossdb_lake::{Actor, ActorKind, Config, Outcome, Plane, rows_as_text};
+use glossdb_core::{Actor, ActorKind, Config, Lake, Outcome, rows_as_text};
 use glossdb_plan::bound::Operator;
 use glossdb_plan::lineage::lineage;
 use glossdb_plan::parsed::{Relation, relations};
@@ -16,7 +16,7 @@ fn person() -> Actor {
     }
 }
 
-async fn read(plane: &Plane, sql: &str) -> Vec<Vec<Option<String>>> {
+async fn read(plane: &Lake, sql: &str) -> Vec<Vec<Option<String>>> {
     let called = plane
         .call(person(), None, sql, None)
         .await
@@ -27,7 +27,7 @@ async fn read(plane: &Plane, sql: &str) -> Vec<Vec<Option<String>>> {
     }
 }
 
-async fn write(plane: &Plane, sql: &str) {
+async fn write(plane: &Lake, sql: &str) {
     plane
         .call(person(), None, sql, Some("r1"))
         .await
@@ -35,7 +35,7 @@ async fn write(plane: &Plane, sql: &str) {
 }
 
 /// The plan the engine binds for `sql`, read.
-async fn planned(plane: &Plane, sql: &str) -> Result<Vec<Statement>, Unread> {
+async fn planned(plane: &Lake, sql: &str) -> Result<Vec<Statement>, Unread> {
     let quoted = sql.replace('\'', "''");
     let json = read(plane, &format!("SELECT json_serialize_plan('{quoted}')")).await;
     statements(json[0][0].as_deref().expect("a plan or an error, as JSON"))
@@ -80,7 +80,7 @@ fn rows_of(statement: &Statement) -> &Operator {
         .expect("its rows are read")
 }
 
-async fn lineage_of(plane: &Plane, sql: &str) -> Lineage {
+async fn lineage_of(plane: &Lake, sql: &str) -> Lineage {
     let planned = planned(plane, sql).await.expect("the engine plans it");
     lineage(rows_of(&planned[0]), &facts()).expect("the lineage is read")
 }
@@ -98,8 +98,8 @@ const SETUP: &str = r#"CREATE SCHEMA s;
     CREATE VIEW s.v1 AS SELECT a, n, c FROM s.t WHERE a > gloss.fact('s.t', 'q')::INT;
     CREATE VIEW s.v2 AS SELECT a, n * gloss.fact('s.t.n', 'p')::DOUBLE AS m, upper(c) AS e FROM s.v1;"#;
 
-async fn lake(dir: &std::path::Path) -> Plane {
-    let plane = Plane::open(Config::directory(dir))
+async fn lake(dir: &std::path::Path) -> Lake {
+    let plane = Lake::open(Config::directory(dir))
         .await
         .expect("the lake opens");
     write(&plane, SETUP).await;
@@ -227,7 +227,7 @@ async fn what_the_lineage_leaves_out_of_a_column_does_not_change_it() {
     }
 }
 
-async fn read_one(plane: &Plane, sql: &str) -> Option<String> {
+async fn read_one(plane: &Lake, sql: &str) -> Option<String> {
     read(plane, sql).await[0][0].clone()
 }
 
@@ -268,7 +268,7 @@ async fn every_branch_of_a_union_and_every_shape_of_query_agrees_with_the_catalo
     assert!(read.rows.contains(&column("u", "a")));
 }
 
-async fn read_cells(plane: &Plane, sql: &str) -> Vec<String> {
+async fn read_cells(plane: &Lake, sql: &str) -> Vec<String> {
     read(plane, sql)
         .await
         .into_iter()
@@ -306,7 +306,14 @@ async fn a_query_over_a_file_is_not_planned_and_the_engine_says_so() {
         &format!("SELECT * FROM read_csv('{}')", file.display()),
     )
     .await;
-    assert!(matches!(unplanned, Err(Unread::Engine(_))), "{unplanned:?}");
+    // the engine binds it and cannot write the plan out: told apart
+    // from a statement it refuses
+    assert!(
+        matches!(unplanned, Err(Unread::Unwritten(_))),
+        "{unplanned:?}"
+    );
+    let unbound = planned(&plane, "SELECT * FROM s.nope").await;
+    assert!(matches!(unbound, Err(Unread::Engine(_))), "{unbound:?}");
 }
 
 #[test]
@@ -381,14 +388,15 @@ async fn a_file_a_query_reads_is_seen_in_its_parsed_tree() {
         },
         table("", "", "d/g.parquet"),
         table("lake", "s", "t"),
-        table("", "", "f"),
     ] {
         assert!(named.contains(&expected), "{expected:?} in {named:?}");
     }
+    // a name the query defines itself is none it reads
+    assert!(!named.contains(&table("", "", "f")), "{named:?}");
     // only a query is parsed this way
     let refused = read(&plane, "SELECT json_serialize_sql('DROP TABLE s.t')").await;
     assert!(matches!(
         relations(refused[0][0].as_deref().unwrap()),
-        Err(Unread::Engine(_))
+        Err(Unread::Engine(_) | Unread::Unwritten(_))
     ));
 }

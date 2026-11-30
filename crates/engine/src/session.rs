@@ -55,12 +55,71 @@ pub fn rows_as_text(batches: &[RecordBatch]) -> Vec<Vec<Option<String>>> {
     out
 }
 
+/// What the engine's parser calls a statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parsed {
+    Select,
+    Insert,
+    Update,
+    Delete,
+    Merge,
+    /// `CREATE` of a schema, a table, a view or a macro.
+    Create,
+    Alter,
+    Drop,
+    /// `SET`, `RESET` and `USE`.
+    Set,
+    Transaction,
+    Pragma,
+    Call,
+    Copy,
+    Attach,
+    Detach,
+    /// `INSTALL` and `LOAD`.
+    Load,
+    Export,
+    Explain,
+    Prepare,
+    Execute,
+    /// Anything else, by the parser's name for it.
+    Other(&'static str),
+}
+
+impl From<StatementType> for Parsed {
+    fn from(kind: StatementType) -> Parsed {
+        match kind {
+            StatementType::Select => Parsed::Select,
+            StatementType::Insert => Parsed::Insert,
+            StatementType::Update => Parsed::Update,
+            StatementType::Delete => Parsed::Delete,
+            StatementType::MergeInto => Parsed::Merge,
+            StatementType::Create | StatementType::CreateFunc => Parsed::Create,
+            StatementType::Alter => Parsed::Alter,
+            StatementType::Drop => Parsed::Drop,
+            StatementType::Set | StatementType::VariableSet => Parsed::Set,
+            StatementType::Transaction => Parsed::Transaction,
+            StatementType::Pragma => Parsed::Pragma,
+            StatementType::Call => Parsed::Call,
+            StatementType::Copy | StatementType::CopyDatabase => Parsed::Copy,
+            StatementType::Attach => Parsed::Attach,
+            StatementType::Detach => Parsed::Detach,
+            StatementType::Load => Parsed::Load,
+            StatementType::Export => Parsed::Export,
+            StatementType::Explain => Parsed::Explain,
+            StatementType::Prepare => Parsed::Prepare,
+            StatementType::Execute => Parsed::Execute,
+            StatementType::Vacuum => Parsed::Other("VACUUM"),
+            StatementType::Analyze => Parsed::Other("ANALYZE"),
+            _ => Parsed::Other("a statement of this kind"),
+        }
+    }
+}
+
 /// One statement of a text the engine split.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
     pub text: String,
-    /// The engine calls it a `SELECT`.
-    pub query: bool,
+    pub parsed: Parsed,
 }
 
 /// One connection. It is used on the thread it was made on.
@@ -137,7 +196,7 @@ impl Session {
                 let statement = statement?;
                 Ok(Piece {
                     text: statement.get_text()?.to_string(),
-                    query: statement.get_type()? == StatementType::Select,
+                    parsed: statement.get_type()?.into(),
                 })
             })
             .collect()

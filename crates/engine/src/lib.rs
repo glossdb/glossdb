@@ -28,7 +28,7 @@ use duckdb_neo::instance::{AttachBuilder, Instance, InstanceBuilder};
 use tokio::sync::{Semaphore, oneshot};
 
 pub use arrow;
-pub use session::{Piece, Rows, Session, quote_name, quote_text, rows_as_text};
+pub use session::{Parsed, Piece, Rows, Session, quote_name, quote_text, rows_as_text};
 
 /// The lake's name in the engine.
 pub const LAKE: &str = "lake";
