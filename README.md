@@ -12,9 +12,19 @@ the lake and makes that work answerable:
   or a view is a JSON object of declared properties. A query reads a
   fact from the ledger, so an assumption is data a person can approve
   and change, not a number inside a view.
-- **Every check runs again at each write.** A check is a view that
-  returns the rows breaking a rule. Its count is stored with the
-  snapshot.
+- **The lake knows what is in each column.** For every view and every
+  table a statement fills, the columns and the stated facts that flow
+  into each value are kept, read from the plan DuckDB binds.
+- **A change says what it did to the data.** An output is a view whose
+  rows the server keeps in a table and brings up to date in the call
+  that changed something the view reads. The call's result lists the
+  rows and values that changed, the checks that are not green and the
+  measures that moved.
+- **A file is loaded, not queried.** A load keeps the file's rows in a
+  table; run again, it shows what the source changed, the rows it
+  deleted included.
+- **A check is a view** that returns the rows breaking a rule. It runs
+  again when something it reads changed.
 - **A past figure comes back with the facts of its time.** The lake
   keeps every version of the data, the views and the stated facts.
 - **A person outranks an agent.** An agent does not replace what a
@@ -75,8 +85,11 @@ that name is not verified.
 |---|---|
 | Which facts are stated, by whom, why, since when? | `gloss.statement` |
 | What changed, by whom, why? | `lake.snapshots()` |
-| What did each check say at each write? | `gloss.check_result` |
-| What did a write do to each column? | `gloss.drift` |
+| What is in this column: which columns, which facts? | `gloss.lineage` |
+| What did each check say each time it ran? | `gloss.check_result` |
+| Which rows and values did a write change? | `ducklake_table_changes('lake', …)` |
+| Which measures did a write move? | `gloss.drift` |
+| Where do the files come from, and when were they loaded? | `gloss.source`, `gloss.load` |
 | What did a person's decision do to the data? | `gloss.decision_effect` |
 | Which facts did that write state? | `gloss.statement`, by `snapshot_id` |
 | What was this table or view at an earlier snapshot? | `SELECT * FROM <name> AT (VERSION => <snapshot>)` |
@@ -84,9 +97,14 @@ that name is not verified.
 
 ## Layout
 
-- `crates/lake`: the engine. One transaction per call, the validation
-  at commit, the ledger, the checks, the measures.
+- `crates/engine`: DuckDB and the lake behind one writer and a bounded
+  queue, readers beside it.
+- `crates/plan`: what a statement is, writes and reads, from the plan
+  DuckDB binds; column lineage.
+- `crates/core`: the ledger, the stages of a call, stated facts,
+  lineage, kept tables, checks and measures.
 - `crates/server`: the interfaces and the record of calls.
+- `ARCHITECTURE.md`: why it is built this way, and what was measured.
 
 ## Develop
 

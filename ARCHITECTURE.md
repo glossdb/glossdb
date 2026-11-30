@@ -1,9 +1,9 @@
 # Architecture
 
-Status: proposed, not built. The code in `crates/` predates it and is
-replaced by it. Measured on DuckDB 2.0.1 with DuckLake 1.1; "measured"
-below means a test on that release, on the tables and views agents
-built in five evaluation cases (157 objects).
+Status: built, in `crates/`; section 6 says what is tested and what is
+not. Measured on DuckDB 2.0.1 with DuckLake 1.1; "measured" below
+means a test on that release, on the tables and views agents built in
+five evaluation cases (157 objects).
 
 glossdb is the data backend for agents whose work has to be auditable.
 An agent writes the DuckDB SQL it knows. glossdb records who changed
@@ -18,7 +18,9 @@ one source, and it is the engine's or the lake's.
 
 | Question | Source | Measured |
 |---|---|---|
-| What kind of statement is this, and what does it write? | the bound plan (`json_serialize_plan`): a typed target for `INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE VIEW`, `COMMENT ON`, `ALTER`, `SET` | yes |
+| What kind of statement is this? | the engine's parser: its statement type (`CALL`, `COPY`, `SET`, `ATTACH`, a transaction statement, …) | yes |
+| What does it write? | the bound plan (`json_serialize_plan`): a typed target for `INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE VIEW`, `COMMENT ON`, `ALTER`, `SET` | yes |
+| Which table functions does it call? | the bound plan: every scan that is no scan of a lake table, by the function's name | yes; every table function of the release is classified, and a test fails when a release adds one |
 | What does a query read, column by column, and which facts? | the bound plan: views and macros expanded to scans of lake tables; a fact read is a scan of the ledger filtered on its subject and property | 97 of 99 plans read, 840 column types equal to the catalog's, 25 of 25 fact reads named |
 | Does a query read a file? | the parsed tree (`json_serialize_sql`): a table function node | yes |
 | What did a commit change? | the lake's snapshot (`changes`) | yes |
@@ -29,7 +31,15 @@ Two limits, both measured:
 
 - A plan that scans a file cannot be serialized (`read_csv`,
   `read_parquet`, `read_json`), and neither can any view built on such
-  a view. Section 3 turns this into the rule for sources.
+  a view. Section 3 turns this into the rule for sources. The engine
+  says which kind of failure it was (`error_type`), so a plan it could
+  not write out is told apart from a statement it refuses.
+- Planning binds the statement and runs nothing (measured: a planned
+  option change and a planned expiry of snapshots changed nothing). It
+  does read a file's header where the statement names one.
+- A read-only transaction stops writes to the lake's tables, and does
+  not stop a table function that changes the lake's options (measured).
+  So a read is admitted by the same rules as a write.
 - The change feed has no entry for a transaction that is still open.
 
 The plan's JSON can change with a DuckDB release. Releases are rare
@@ -44,24 +54,30 @@ A **dataset** is a schema of the lake. The ledger is the schema `gloss`
 and covers the whole lake.
 
 A **subject** is what a fact, a measurement or a lineage edge is about:
-a dataset, an object in it, or a column of an object. It is stored as
-its parts (schema, object, column). The written form `'s.t.c'` is
-parsed once, where a caller hands it in.
+a dataset, an object in it, or a column of an object. In the code it
+is one type with three parts. The ledger's own tables store the parts
+(`schema_name`, `object_name`, `column_name`) and beside them the
+written form (`subject`, as in `'s.t.c'`), which is the name a query
+reads a fact or a measure by. A part that holds a dot is written in
+double quotes, so the written form reads back to the same parts.
 
 | Thing | What it is | Stored as |
 |---|---|---|
-| Source | a place outside the lake: a name and a location | a row of the ledger |
+| Source | a place outside the lake: a name and a location | a row of the ledger (`gloss.source`) |
+| Load | one reading of a source into its table, asked for by a caller | a row of the ledger (`gloss.load`) |
 | Kept query | a query the lake keeps and the server runs: a view | the lake's view, versioned by the lake |
 | Result | what a kept query returned at a snapshot | rows of a table, a count, or numbers (section 3) |
 | Property | a key a fact may carry, with the shape of its value | a row of the ledger |
 | Fact | a stated assumption on a subject, with who and why, and the decision it rests on | a JSON comment in the lake; every statement of it a row of the ledger |
 | Question, decision, approval | what a person is asked, answers and signs | rows of the ledger |
-| Lineage edge | an output column, a source (a column, a fact, a source outside the lake), and whether the source flows into the value or decides the rows | rows of the ledger, written when a kept query is created or changed |
+| Lineage edge | a subject (an object or one of its columns), a source (a column, a fact, a table function, a file, a view the query names), and whether the source flows into the value or decides the rows | rows of the ledger (`gloss.lineage`), written when a view is created or changed and when a statement fills a table |
 | Measurement | one number about a subject, or a part of it | rows of the ledger |
 
 Every row carries the snapshot that wrote it; the lake provides that
 column (`snapshot_id`), so the ledger stores no snapshot number of its
-own.
+own. A row of a transaction that is still open has none yet (measured:
+it reads as NULL), so a read that wants the newest row puts those
+first.
 
 ## 3. Kept queries and their results
 
@@ -71,8 +87,8 @@ result, and the server stores that result.
 
 | The view's comment carries | The query reads | The server keeps | Brought up to date |
 |---|---|---|---|
-| `load` | a source outside the lake | the rows, as a lake table | when a caller asks, or when the load is older than its target age |
-| `table` | lake tables | the rows, as a lake table | in the call that changed something it reads |
+| `table` and `load` | files under the location of the source `load` names | the rows, in the table `table` names | when a caller asks: a row written to `gloss.load` |
+| `table` | lake tables | the rows, in the table `table` names | in the call that changed something it reads |
 | `check` | lake tables | the count of rows, and a few of them | the same |
 | `measure` | lake tables | the numbers it returns | the same |
 
@@ -80,7 +96,11 @@ result, and the server stores that result.
 a view: every read computes it again. The table is what the server
 adds: the rows the view's query returned, kept up to date. Callers read
 the table. A view without such a comment stays a plain view, computed
-on every read.
+on every read. The view's comment names the table (`"table":
+"<schema>.<table>"`). The table is created in the statement that
+writes that comment, so the statements after it in the same call can
+read it. Only the server writes it: a statement of a caller that
+targets it is refused.
 
 **Why a view and not `CREATE TABLE AS`.** The lake keeps a view's query
 and versions it. Of `CREATE TABLE AS` it keeps the columns only
@@ -98,16 +118,23 @@ planned.
 Inside the lake a result depends on what its lineage names. It is
 current until one of those changes, and the lake's snapshot says when
 that happens. At the edge nobody watches the source, so a load is an
-explicit, recorded act. How old a load may be is a target on a
-measure, the age of the newest load.
+explicit, recorded act: a caller writes a row to `gloss.load`, and the
+server reads the source again in that call. How old a load may be is a
+target on a measure over `gloss.load`, the age of the newest load.
 
 **A result table is brought up to date by comparison**, not replaced:
 delete the rows the query no longer returns, update the rows whose
 values differ, insert the new ones, matched on the table's stated
-`key`. Without a key every row is deleted and inserted, and the call's
-answer says so. Measured on 250,000 rows: 0.05 s; a reload that brings nothing
-new adds no snapshot, so facts, measurements and approvals stay bound
-to the same data. A replaced table (`CREATE OR REPLACE`) is a new
+`key`. Without a key every row is deleted and inserted when the rows
+differ, and the call's answer says so. Measured on 250,000 rows through
+the server: a reload with 250 rows deleted, 494 values changed and 100
+rows added took 0.18 s and reported exactly those; a reload that brings
+nothing new changes no row of the table, so facts, measurements and
+approvals stay bound to the same data. When the view's columns change,
+the table's columns are added, dropped, or dropped and added for
+another type, in the same transaction (measured), and the table stays
+the same object. Two floating point values closer than one part in a
+billion count as equal: a sum does not come out the same twice. A replaced table (`CREATE OR REPLACE`) is a new
 object and loses its history. `MERGE INTO` on DuckLake takes one update
 or delete action, so the comparison is three statements in the call's
 transaction.
@@ -123,44 +150,70 @@ inserted whole.
 **Drift.** After a commit the change feed holds every changed row of
 every table, with the values before and after. Changed values per
 column, rows a source deleted, and deletes in a period already closed
-are reads of the feed; they are not stored a second time. A
-measurement that differs from the one before it is drift as well. Its
+are reads of the feed; they are not stored a second time. A call's
+answer reads it for the tables the call touched. A measurement that
+differs from the one before it is drift as well (`gloss.drift`). Its
 cause is read through lineage: of the facts a write restated, those
 upstream of the column that moved.
 
+**What is measured.** Every table a call changed, and every plain view
+that reads something it changed: its rows, and per column the empty
+values, the distinct values and the sum of numbers. A view whose
+comment carries `measure` adds numbers of its author's own.
+
 ## 4. A call
 
-A call is one transaction and adds one snapshot. Its stages, each with
-typed input and output:
+A call whose statements are all queries runs on a reading connection,
+beside the writer, in a read-only transaction; it passes stages 1 to 3
+and answers. Any other call is one transaction on the writing
+connection and adds one snapshot. Its stages:
 
-1. **Analyse.** Each statement's bound plan: its kind, what it writes,
-   what it reads. The parsed tree where the plan cannot be had.
-2. **Admit.** Rules over the analysed statement: the engine's switches
-   and the ledger's own rows are closed; a file is read only in a load
-   under a declared source; a write carries a reason.
-3. **Execute**, in the transaction.
-4. **Derive.** Facts from the comments the call changed. Lineage from
-   the plan of each kept query it created or changed. Comments of a
-   replaced object carried over.
+1. **Analyse.** A statement of a kind the parser names as closed is
+   refused before it is planned. Otherwise its bound plan is read: its
+   kind, what it writes, the tables it scans, the table functions it
+   calls. A statement whose plan the engine cannot write out is not
+   run.
+2. **Admit.** Rules over the analysed statement:
+   - the engine's switches and the lake's maintenance are closed, as
+     statements and as table functions;
+   - a table function is one a query may call, a file reader, or
+     closed, and a file reader is refused: a file is read by a load;
+   - an operator the plan crate does not know is refused;
+   - a statement writes the lake and nothing else;
+   - the ledger's schema is the server's, its own tables are written
+     by nobody else, a person's tables not by an agent;
+   - a kept table is written by the server alone.
+3. **Execute**, in the transaction. Statements are analysed, admitted
+   and run one after the other, since a later one may read what an
+   earlier one made.
+4. **Derive.** Comments of a replaced object carried over. Facts from
+   the comments the call changed. Lineage for every view the call
+   created, every view whose comment changed, and every view that
+   reads something the call reshaped; for a table a statement filled,
+   the lineage of that statement.
 5. **Validate**, on the state the call leaves: a comment's shape, a
-   property declared once, a person's word not replaced by an agent.
+   property and a source declared once, a person's word not replaced
+   by an agent, a view kept one way, a view that reads a file a load
+   under the location of its declared source.
 6. **Bring up to date.** What lineage names downstream of the call's
-   changes, in dependency order: result tables by comparison, then
-   checks and measures. A result table whose query now fails refuses
-   the call and is named in the refusal: a stored table equals its
-   query at its snapshot. A check or a measure whose query fails is
-   recorded as a finding.
+   changes: kept tables by comparison, in the order they read each
+   other; then the measures; then the checks. A kept table whose query
+   now fails, or returns two rows with one key, refuses the call and
+   is named in the refusal: a stored table equals its query at its
+   snapshot. A check or a measure whose query fails is recorded as a
+   finding.
 7. **Commit**, with the caller and the reason.
-8. **Answer.** The snapshot, the facts stated, the checks not green,
-   what moved, and from the change feed what changed.
+8. **Answer.** The snapshot, the facts stated, the kept tables brought
+   up to date, from the change feed what changed in each table, the
+   checks run that are not green, the measures that moved.
 
 ## 5. Crates
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the change feed, the raw plan | DuckDB |
+| `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
-| `core` | the data model as types, the ledger's schema, the stages of a call | `engine`, `plan` |
+| `core` | the data model as types, the ledger's schema, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
 | `server` | the interfaces, the caller's identity, the record of calls | `core` |
 
 **Writes** go through one queue to one task that owns the writing
@@ -174,49 +227,62 @@ process writing the lake is retried a bounded number of times; repeated
 conflicts open a circuit breaker and writes are refused until it
 closes.
 
-## 6. The rebuild
+## 6. What is tested, and where it does not hold
 
-| Crate | State |
-|---|---|
-| `plan` | built: statement kinds and targets, column lineage with facts, the parsed tree for file reads |
-| `engine` | built: the writer and its queue, readers, retry and pause on conflicts, statements split by the engine |
-| `core` | next. It replaces `crates/lake` |
-| `server` | then moved from `crates/lake` onto `core` |
+Tested, in `crates/*/tests`, on a new lake and on names without
+meaning: each rule of section 4 by the code of its refusal; who and why
+in the snapshot; facts in the ledger and a person's word; lineage down
+to columns and facts through views, and its change when a view it
+reads is replaced; a kept table followed row by row, across a change
+of its columns, with its history; kept tables that read each other; a
+load, a reload with deletes at the source, and a reload with nothing
+new; checks and measures run by what they read; six calls at once that
+declare one property, of which one passes. Walked over MCP on a
+running server at 250,000 rows: each call under 0.2 s on a debug build.
 
-`core` is built in the order of a call's stages. What it takes over
-from `crates/lake`, as behaviour and with its tests: a write carries a
-reason; a comment is checked as facts (declared keys, shapes, `reason`,
-`decision`); the ledger rows with who and when filled in by the server;
-a property declared once; a fact a person stated is not replaced by an
-agent; a confirmed value is stated again with its decision; the
-comments of a replaced object carried over; a check's count with a few
-of its rows. What it does not take over: the rules on a statement's
-words (`text.rs`, `closed`, `kept`), which become rules on the plan;
-checks and measures written in a second snapshot; the comparison of
-two versions by key, which the change feed replaces; sums of floating
-point numbers compared for equality.
+Where it does not hold:
 
-Measured for it already: a plan sees objects created earlier in the
-same open transaction; the state before a call is read inside it with
-`AT (VERSION => n)`; statements of one call are analysed one by one,
-each before it runs, since a later one may depend on an earlier one.
+- **An `UPDATE` or a `MERGE` leaves no lineage on the table it
+  writes.** The plan crate reads the rows of an `INSERT` and of a
+  `CREATE TABLE AS`, not the expressions of an `UPDATE`. A kept query
+  that reads such a table is still brought up to date, since the write
+  itself is seen; what is missing is which columns and facts the
+  updated values came from.
+- **Where the plan is not read down to columns**, the edges name the
+  tables it scans and one edge says why (`source_kind = 'unread'`).
+  Such a view counts as reading everything: its result is brought up
+  to date in every call that writes.
+- **A kept table without a key** is deleted and inserted whole when its
+  rows differ, so the change feed shows every row. A view that returns
+  floating point sums and states no key is written whole whenever a
+  sum differs in its last digits.
+- **A kept table's columns** come in the view's order when it is
+  created; a column added later comes last.
+- **A file is read when the statement that names it is planned**, to
+  find its columns, before the rule on its location can refuse the
+  call. Nothing of a refused call is stored.
+- **Another process that writes the lake** is not seen by lineage: its
+  tables are measured and its views get edges only when a call here
+  touches them.
+- **A lake made by an earlier build** is not migrated: the ledger's
+  tables differ.
 
 ## 7. Open
 
 Left to the documentation, with nothing to build:
 
-- **Running a load again.** A full reload is a script that sends the
-  statements to the query endpoint.
+- **Running loads on a schedule.** A script sends the insert into
+  `gloss.load` to the query endpoint.
 - **How long the lake keeps snapshots.** Expiring them removes the
   change feed and the history an audit reads; compaction, or an archive
-  before it, is operations with the lake's own statements.
+  before it, is operations with the lake's own statements, on a
+  connection of the operator's and not through a call.
 
 Not yet tested:
 
-- result tables for outputs at the size of the six-system case;
-- lineage of a fact read whose subject is computed, and of the two
-  plan shapes the spike refused (`IN (subquery)`);
-- how a view names its table.
+- kept tables for the outputs of the six-system case (143 tables, two
+  loads), and an agent building with them;
+- many readers beside the writer under load.
 
 Later: sign-in and roles, a page for people, a data contract as an
 export, other backends (their SQL would be read by a parser such as

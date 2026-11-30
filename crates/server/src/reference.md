@@ -2,8 +2,8 @@
 
 This is a DuckDB lake (DuckLake) behind one tool, `sql`. Write DuckDB
 SQL as you know it: `CREATE SCHEMA`, `CREATE TABLE … AS`, `CREATE VIEW`,
-`CREATE MACRO`, `COMMENT ON`, `INSERT`, `MERGE INTO`, `read_csv`,
-`read_parquet`.
+`CREATE MACRO`, `COMMENT ON`, `INSERT`, `UPDATE`, `DELETE`. A file is
+read by a load (below), not by a query.
 
 People sign what this lake holds, and other agents answer from it. What
 stays in a query literal or in a chat is not in the lake: nobody can
@@ -11,9 +11,10 @@ approve it, and nobody finds it next time.
 
 ## The rules
 
-1. **A call is one transaction.** Every statement of a call is stored,
-   or none: one statement that fails takes the call with it. `BEGIN`
-   and `COMMIT` are not written. A call holds what belongs together.
+1. **A call is one transaction and one snapshot.** Every statement of a
+   call is stored, or none: one statement that fails takes the call
+   with it. `BEGIN` and `COMMIT` are not written. A call holds what
+   belongs together.
 2. **A call that changes anything carries a `reason`.** One sentence,
    for the person who reads the history later. The lake records the
    caller and the reason with the change.
@@ -29,43 +30,84 @@ approve it, and nobody finds it next time.
    it.** State it on the table or column it belongs to, and read it in
    the view with `gloss.fact('<schema>.<table>.<column>', '<property>')`,
    which returns the newest stated value as JSON. The value is not
-   written into the view.
-5. **A check is a view.** It returns the rows that break a rule, and its
-   comment says so:
-   `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
-   Every check runs after each write. A call's result lists the checks
-   that are not green. The results are stored by a snapshot of their
-   own, right after the one they checked, and name the one they checked.
-6. **Every write is measured.** After a write the lake stores numbers
-   about each table and view, and a call's result lists what moved
-   (`moved`). Read it after a change: it says what the change did to the
-   data, whatever the checks say.
-   - **Every column gets** `null_values`, `distinct_values` and, for
-     numbers, `sum`; every table and view `row_count`.
-   - **A table or view that states its key gets its changed values
-     counted**, per column, against the rows of the same key before:
-     `values_changed`, `values_emptied`, `values_filled`, and
-     `rows_added`, `rows_removed`, with a few of the values. State the
-     key in the comment: `{"key": ["<column>"], "reason": "<why>"}`.
-   - **A measure of your own is a view** that returns a number as
-     `value`, or one per part as `part` and `value`. Its comment names
-     what it is about:
-     `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
-     Write one where the numbers above cannot show a change: a text or a
-     code that a stated fact shapes, for example
+   written into the view. The lake then knows which columns the fact is
+   in (`gloss.lineage`), and brings up to date what reads it when it
+   changes.
+5. **A view's comment says what the server keeps of its result.** One
+   of three, and the server keeps it up to date in every call that
+   changes something the view reads: a table, a column or a stated
+   fact.
+   - **A table**: `{"table": "<schema>.<table>", "key": ["<column>"], "reason": "<why>"}`.
+     The server creates the table with the view's rows and keeps it
+     equal to them: rows deleted, values updated, rows inserted,
+     matched on `key`. Without `key` the table is written whole when
+     its rows differ. Read the table, not the view: it has a history,
+     and a call's result says what changed in it. Only the server
+     writes it; change the view and the table follows. Make a table
+     this way for every output and for every step worth looking at. A
+     view without such a comment is computed on every read.
+   - **A check**: `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
+     The view returns the rows that break the rule. The count and a few
+     of the rows are stored; a call's result lists the checks it ran
+     that are not green.
+   - **A measure**: `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
+     The view returns a number as `value`, or one per part as `part`
+     and `value`. Write one where the numbers below cannot show a
+     change: a text or a code that a stated fact shapes, for example
      `SELECT <column> AS part, count(*) AS value FROM <schema>.<table> GROUP BY 1`.
+6. **A call's result says what it did to the data.** Read it after a
+   change, whatever the checks say.
+   - `changed`: per table, the rows the snapshot inserted, deleted and
+     updated, and per column the values that changed.
+   - `kept_tables`: the tables the server brought up to date.
+   - `moved`: the measures that differ from the time before. Every
+     table that changed, and every plain view that reads one, gets
+     `row_count` and per column `null_values`, `distinct_values` and,
+     for numbers, `sum`.
    - **A target is a check that reads a measure:**
      `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
 7. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 
 A call that breaks a rule is refused whole. The refusal names the rule
-and says what to change.
+and says what to change. A kept table always equals its view: a call
+after which a kept table's view no longer runs, or returns two rows
+with the same key, is refused.
+
+## Loading a file
+
+A file is read by a load: a view over the file whose rows the server
+keeps in a table. Queries read the table. So the lake has a history of
+what was loaded, and a load run again shows what the source changed.
+
+```sql
+INSERT INTO gloss.source (name, location, description)
+VALUES ('<source>', '<directory or URL prefix>', '<what it is>');
+
+CREATE VIEW <schema>.<load> AS SELECT … FROM read_csv('<file under the location>');
+COMMENT ON VIEW <schema>.<load> IS
+  '{"load": "<source>", "table": "<schema>.<table>", "key": ["<column>"], "reason": "<why>"}';
+```
+
+The view and its comment go in one call. The view selects and names
+the columns; cleaning and joining come after, in views over the table.
+State the `key` where the file has one: a later load then updates the
+rows that changed, deletes the rows the source no longer has, and the
+call's result counts both.
+
+The file is read again when a call asks for it:
+
+```sql
+INSERT INTO gloss.load (query, note) VALUES ('<schema>.<load>', '<why now>');
+```
+
+Every row of `gloss.load` is a load that was run, with who and when.
 
 ## Properties
 
 A property is a key a comment may carry, with the shape of its value.
-One is declared at the start: `check`. Every other one is declared by
+Five are declared at the start, because the server reads them: `table`,
+`key`, `load`, `check`, `measure`. Every other one is declared by
 whoever needs it. `reason` and `decision` are keys of every comment and
 not properties.
 
@@ -128,10 +170,10 @@ VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<wh
 
 ## Who and when
 
-Every row written to `gloss.property`, `gloss.question`,
-`gloss.relationship`, `gloss.decision` and `gloss.approval` gets its
-`id`, `actor_kind`, `actor` and `stated_at` from the server. Leave them
-out of the insert, as above.
+Every row written to `gloss.property`, `gloss.source`, `gloss.load`,
+`gloss.question`, `gloss.relationship`, `gloss.decision` and
+`gloss.approval` gets its `id`, `actor_kind`, `actor` and `stated_at`
+from the server. Leave them out of the insert, as above.
 
 ## Reading what the lake knows
 
@@ -139,24 +181,34 @@ out of the insert, as above.
 |---|---|
 | `SELECT * FROM gloss.statement ORDER BY stated_at` | every fact as stated: subject, key, value, reason, the decision it rests on, who, when |
 | `gloss.fact('<subject>', '<property>')` | the newest value of one fact |
-| `SELECT * FROM gloss.check_result` | each check's rule and count per snapshot, with a few of its rows |
+| `SELECT role, source_kind, source, source_key FROM gloss.lineage WHERE subject = '<schema>.<table>.<column>'` | what is in a column: the columns and the stated facts that flow into its value (`role` is `value`), through every view between |
+| `SELECT … FROM gloss.lineage WHERE subject = '<schema>.<table>'` | what decides a table's rows (`role` is `rows`), and for a kept table the view it holds (`source_kind` is `query`) |
+| `SELECT subject FROM gloss.lineage WHERE source_kind = 'fact' AND source = '<subject>' AND source_key = '<property>'` | every column a stated fact is in |
+| `SELECT * FROM gloss.check_result` | each check's rule and count each time it ran, with a few of its rows |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
-| `SELECT * FROM gloss.measurement` | every measure of every table and column, per snapshot |
+| `SELECT * FROM gloss.measurement` | every measure each time it was taken |
 | `gloss.measured('<subject>', '<measure>')`, `gloss.measured('<subject>', '<measure view>', '<part>')` | the newest value of one measure, or of one part of it |
-| `SELECT * FROM gloss.drift` | everything a write moved: the snapshot, the value before and after, counted changes with a few of the values |
+| `SELECT * FROM gloss.drift` | every measure that moved: the snapshot, the value before and after |
 | `SELECT * FROM gloss.drift WHERE subject LIKE '<schema>.<table>%'` | the same for one table and its columns |
+| `SELECT * FROM ducklake_table_changes('lake', '<schema>', '<table>', <snapshot>, <snapshot>)` | every row a snapshot inserted, deleted or updated in a table, an updated row as it was and as it is |
 | `SELECT * FROM gloss.decision_effect WHERE decision_id = '<id>'` | what moved in the writes that applied one decision |
 | `SELECT s.subject, s.key, s.value, d.* FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id` | the facts a write stated, beside what that write moved; `snapshot_id` is a column every table of the lake has |
 | `SELECT * FROM lake.snapshots()` | every change: who, why, what |
 | `SELECT * FROM <table or view> AT (VERSION => <snapshot>)` | a table or a view as it was, with the facts of then |
+| `SELECT * FROM gloss.source`, `gloss.load` | where files come from, and every load that was run |
 | `SELECT * FROM gloss.question` | what was asked, by whom, when |
 | `SELECT * FROM gloss.decision`, `gloss.approval` | what a person answered and signed |
 
 ## Not run here
 
-`BEGIN`, `COMMIT`, `ROLLBACK`; `SET`, `RESET`, `PRAGMA` switches;
-`ATTACH`, `DETACH`; `INSTALL`, `LOAD`; `CALL`; `COPY … TO`,
-`EXPORT DATABASE`. An agent does not write `gloss.statement`,
-`gloss.check_result`, `gloss.measurement`, `gloss.change`,
-`gloss.decision` or
-`gloss.approval`.
+- `BEGIN`, `COMMIT`, `ROLLBACK`; `SET`, `RESET`, `PRAGMA`; `ATTACH`,
+  `DETACH`; `INSTALL`, `LOAD`; `CALL`; `COPY`; `EXPORT`; `EXPLAIN`;
+  `PREPARE`, `EXECUTE`. `USE <schema>` is run.
+- A query or a statement that reads a file (`read_csv`, `read_parquet`,
+  `read_json`, a file name in place of a table): a file is read by a
+  load.
+- A statement that writes outside the lake: a temporary table, another
+  database.
+- A write to the schema `gloss` other than the inserts shown on this
+  page. `gloss.decision` and `gloss.approval` are a person's.
+- A write to a table the server keeps for a view.

@@ -21,11 +21,12 @@ pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
 pub const REFERENCE: &str = include_str!("reference.md");
 
 const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind one tool, `sql`. Write DuckDB SQL as you \
-know it. Three things differ from a plain database: a call is one transaction, and one that changes \
+know it. Four things differ from a plain database: a call is one transaction, and one that changes \
 anything carries a `reason`; a comment is a JSON object of stated facts, each key a declared \
-property; a view whose comment carries `check` is run after every write. Read \
-`doc://glossdb/reference.md` before the first write: it is short, and the lake refuses what breaks \
-its rules.";
+property; a file is read by a load, not by a query; a view whose comment carries `table`, `check` \
+or `measure` has its result kept by the server and brought up to date when something it reads \
+changes. Read `doc://glossdb/reference.md` before the first write: it is short, and the lake \
+refuses what breaks its rules.";
 
 pub struct LakeMcp {
     lake: Arc<Lake>,
