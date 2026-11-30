@@ -681,3 +681,251 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
         .collect();
     assert_eq!(broken, vec![("s.c", Some(1)), ("s.d", Some(1))]);
 }
+
+/// Subject, measure, part, the value before and now.
+type MovedRow = (String, String, String, Option<f64>, Option<f64>);
+
+/// What moved in a call, of the measures named.
+fn moved(called: &Called, measures: &[&str]) -> Vec<MovedRow> {
+    called
+        .moved
+        .iter()
+        .filter(|m| measures.contains(&m.measure.as_str()))
+        .map(|m| {
+            (
+                m.subject.clone(),
+                m.measure.clone(),
+                m.part.clone(),
+                m.before,
+                m.now,
+            )
+        })
+        .collect()
+}
+
+const CODES: &str = "CREATE SCHEMA s; \
+    CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 'x'), (2, 'x'), (3, 'y')) v(a, c);";
+
+#[tokio::test]
+async fn a_measure_is_a_view_that_returns_values_and_its_parts_drift_one_by_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, CODES, Some("r1")).await.unwrap();
+
+    // a measure returns `value`
+    let refused = plane
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.m AS SELECT c AS part, count(*) AS n FROM s.t GROUP BY c;
+               COMMENT ON VIEW s.m IS '{"measure":{"of":"s.t.c"},"reason":"w1"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("measure_without_value"));
+
+    plane
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.m AS SELECT c AS part, count(*) AS value FROM s.t GROUP BY c;
+               COMMENT ON VIEW s.m IS '{"measure":{"of":"s.t.c"},"reason":"w1"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the same number of codes, mapped differently: the measures every
+    // column gets do not move, the agent's does
+    let remapped = plane
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET c = 'z' WHERE c = 'y'; UPDATE s.t SET c = 'z' WHERE a = 2",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert!(moved(&remapped, &["null_values", "distinct_values", "row_count"]).is_empty());
+    assert_eq!(
+        moved(&remapped, &["s.m"]),
+        vec![
+            (
+                "s.t.c".into(),
+                "s.m".into(),
+                "x".into(),
+                Some(2.0),
+                Some(1.0)
+            ),
+            ("s.t.c".into(), "s.m".into(), "y".into(), Some(1.0), None),
+            ("s.t.c".into(), "s.m".into(), "z".into(), None, Some(2.0)),
+        ]
+    );
+    // the newest value of one part, for a check to read
+    let part = read(&plane, "SELECT gloss.measured('s.t.c', 's.m', 'z')::BIGINT").await;
+    assert_eq!(part[0], text(&["2"]));
+    // the measure itself is not measured as a table
+    let own = read(
+        &plane,
+        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's.m%'",
+    )
+    .await;
+    assert_eq!(own[0], text(&["0"]));
+}
+
+#[tokio::test]
+async fn a_table_that_states_its_key_has_its_changed_values_counted_per_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(r#"{CODES} COMMENT ON TABLE s.t IS '{{"key":["a"],"reason":"w1"}}'"#),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    let changed = plane
+        .call(
+            agent(),
+            None,
+            "UPDATE s.t SET c = 'y' WHERE a = 1; UPDATE s.t SET c = NULL WHERE a = 3; \
+             INSERT INTO s.t VALUES (4, 'x'); DELETE FROM s.t WHERE a = 2",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        moved(
+            &changed,
+            &[
+                "rows_added",
+                "rows_removed",
+                "values_changed",
+                "values_emptied",
+                "values_filled"
+            ]
+        ),
+        vec![
+            (
+                "s.t".into(),
+                "rows_added".into(),
+                String::new(),
+                None,
+                Some(1.0)
+            ),
+            (
+                "s.t".into(),
+                "rows_removed".into(),
+                String::new(),
+                None,
+                Some(1.0)
+            ),
+            (
+                "s.t.c".into(),
+                "values_changed".into(),
+                String::new(),
+                None,
+                Some(1.0)
+            ),
+            (
+                "s.t.c".into(),
+                "values_emptied".into(),
+                String::new(),
+                None,
+                Some(1.0)
+            ),
+        ]
+    );
+    // a few of the values, with their key
+    let sample = read(
+        &plane,
+        "SELECT s->>'key', s->>'before', s->>'now' FROM (SELECT unnest(sample::JSON[]) AS s \
+         FROM gloss.drift WHERE measure = 'values_changed') ORDER BY 1",
+    )
+    .await;
+    assert_eq!(
+        sample,
+        vec![
+            vec![Some("1".into()), Some("x".into()), Some("y".into())],
+            vec![Some("3".into()), Some("y".into()), None],
+        ]
+    );
+    // a write that changes no value counts nothing
+    let none = plane
+        .call(agent(), None, "CREATE SCHEMA s2", Some("r3"))
+        .await
+        .unwrap();
+    assert!(none.moved.is_empty());
+}
+
+#[tokio::test]
+async fn what_a_decision_moved_is_read_by_the_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    plane.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{DECLARE_P}
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 1.0}}, "reason": "w1"}}';
+                   CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
+                   COMMENT ON VIEW s.v IS '{{"key": ["a"], "reason": "w2"}}';
+                   INSERT INTO gloss.question (subjects, question) VALUES (['s.t.n'], 'q1');"#
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    plane
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'd1' FROM gloss.question",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&plane, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+    plane
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 0.5}}, "reason": "w3", "decision": "{decision}"}}'"#
+            ),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    let effect = read(
+        &plane,
+        &format!(
+            "SELECT subject, measure, before::BIGINT, value::BIGINT FROM gloss.decision_effect \
+             WHERE decision_id = '{decision}' ORDER BY ALL"
+        ),
+    )
+    .await;
+    assert_eq!(
+        effect,
+        vec![
+            vec![
+                Some("s.v.n".into()),
+                Some("sum".into()),
+                Some("98".into()),
+                Some("49".into())
+            ],
+            vec![
+                Some("s.v.n".into()),
+                Some("values_changed".into()),
+                None,
+                Some("2".into())
+            ],
+        ]
+    );
+}

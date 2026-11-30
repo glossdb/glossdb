@@ -36,14 +36,26 @@ approve it, and nobody finds it next time.
    Every check runs after each write. A call's result lists the checks
    that are not green. The results are stored by a snapshot of their
    own, right after the one they checked, and name the one they checked.
-6. **Every write is measured.** After a write the lake stores, for each
-   table and view that is no check: `row_count`, and per column
-   `null_values`, `distinct_values` and, for numbers, `sum`. A call's
-   result lists the measures that differ from the write before
-   (`measures_moved`). Read them after a change: they say what it did to
-   the data, whatever the checks say. A target is a check that reads a
-   measure:
-   `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
+6. **Every write is measured.** After a write the lake stores numbers
+   about each table and view, and a call's result lists what moved
+   (`moved`). Read it after a change: it says what the change did to the
+   data, whatever the checks say.
+   - **Every column gets** `null_values`, `distinct_values` and, for
+     numbers, `sum`; every table and view `row_count`.
+   - **A table or view that states its key gets its changed values
+     counted**, per column, against the rows of the same key before:
+     `values_changed`, `values_emptied`, `values_filled`, and
+     `rows_added`, `rows_removed`, with a few of the values. State the
+     key in the comment: `{"key": ["<column>"], "reason": "<why>"}`.
+   - **A measure of your own is a view** that returns a number as
+     `value`, or one per part as `part` and `value`. Its comment names
+     what it is about:
+     `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
+     Write one where the numbers above cannot show a change: a text or a
+     code that a stated fact shapes, for example
+     `SELECT <column> AS part, count(*) AS value FROM <schema>.<table> GROUP BY 1`.
+   - **A target is a check that reads a measure:**
+     `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
 7. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 
@@ -130,8 +142,10 @@ out of the insert, as above.
 | `SELECT * FROM gloss.check_result` | each check's rule and count per snapshot, with a few of its rows |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
 | `SELECT * FROM gloss.measurement` | every measure of every table and column, per snapshot |
-| `gloss.measured('<subject>', '<measure>')` | the newest value of one measure |
-| `SELECT * FROM gloss.drift` | each measure that moved: the snapshot that moved it, the value before and after |
+| `gloss.measured('<subject>', '<measure>')`, `gloss.measured('<subject>', '<measure view>', '<part>')` | the newest value of one measure, or of one part of it |
+| `SELECT * FROM gloss.drift` | everything a write moved: the snapshot, the value before and after, counted changes with a few of the values |
+| `SELECT * FROM gloss.drift WHERE subject LIKE '<schema>.<table>%'` | the same for one table and its columns |
+| `SELECT * FROM gloss.decision_effect WHERE decision_id = '<id>'` | what moved in the writes that applied one decision |
 | `SELECT s.subject, s.key, s.value, d.* FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id` | the facts a write stated, beside what that write moved; `snapshot_id` is a column every table of the lake has |
 | `SELECT * FROM lake.snapshots()` | every change: who, why, what |
 | `SELECT * FROM <table or view> AT (VERSION => <snapshot>)` | a table or a view as it was, with the facts of then |
@@ -143,5 +157,6 @@ out of the insert, as above.
 `BEGIN`, `COMMIT`, `ROLLBACK`; `SET`, `RESET`, `PRAGMA` switches;
 `ATTACH`, `DETACH`; `INSTALL`, `LOAD`; `CALL`; `COPY … TO`,
 `EXPORT DATABASE`. An agent does not write `gloss.statement`,
-`gloss.check_result`, `gloss.measurement`, `gloss.decision` or
+`gloss.check_result`, `gloss.measurement`, `gloss.change`,
+`gloss.decision` or
 `gloss.approval`.

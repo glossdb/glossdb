@@ -77,6 +77,7 @@ that name is not verified.
 | What changed, by whom, why? | `lake.snapshots()` |
 | What did each check say at each write? | `gloss.check_result` |
 | What did a write do to each column? | `gloss.drift` |
+| What did a person's decision do to the data? | `gloss.decision_effect` |
 | Which facts did that write state? | `gloss.statement`, by `snapshot_id` |
 | What was this table or view at an earlier snapshot? | `SELECT * FROM <name> AT (VERSION => <snapshot>)` |
 | What waits for a person? | `gloss.question` |

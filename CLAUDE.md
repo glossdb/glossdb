@@ -19,9 +19,9 @@ licence and the CI workflow.
   `t`, `a`, `n`, `p`).
 - **No evaluation here.** Cases, runners, scorers and the briefings of
   test agents live in `../glossval`.
-- **No vocabulary of ours.** One property is declared at the start,
-  `check`, because the server reads it. Every other property is declared
-  by whoever uses the lake.
+- **No vocabulary of ours.** Three properties are declared at the
+  start, `check`, `measure` and `key`, because the server reads them.
+  Every other property is declared by whoever uses the lake.
 - **Domain-specific instructions are a feature to design** with the
   project lead, not an example to slip in.
 - **Before a file goes in**, say in one sentence what it is and why the
@@ -40,16 +40,28 @@ licence and the CI workflow.
    replace what a person stated.
 5. A check is a view whose comment carries `check`. It runs after each
    write; its count is stored with the snapshot.
-6. Every write is measured. A measurement is one number about a subject
-   at a snapshot (`gloss.measurement`): `row_count` of a table or view,
-   and `null_values`, `distinct_values` and `sum` of a column. The
-   subject is named as in the ledger. Drift is a measurement that
-   differs from the one before (`gloss.drift`). Its cause is read from
-   its snapshot: the facts stated in it (`gloss.statement`, by the
-   lake's `snapshot_id`) or the rows loaded in it. A target is a check
-   that reads a measure (`gloss.measured`). A check says whether the
-   data agrees with a rule its author can rewrite; a measure does not
-   depend on the rules.
+6. Every write is measured.
+   - A measurement is one number about a subject, or about one part of
+     it, at a snapshot (`gloss.measurement`). The subject is named as in
+     the ledger.
+   - Every table and view gets `row_count`, every column `null_values`,
+     `distinct_values` and, for numbers, `sum`.
+   - A measure of one's own is a view whose comment carries `measure`,
+     as a check is a view whose comment carries `check`. It returns
+     `value`, or `part` and `value`.
+   - A table or view whose comment carries `key` has its changed values
+     counted per column against the snapshot before (`gloss.change`).
+   - Drift is what a write moved (`gloss.drift`): a measurement that
+     differs from the one before, a part that came or went, a counted
+     change. Its cause is read from its snapshot: the facts stated in it
+     (`gloss.statement`, by the lake's `snapshot_id`) or the rows loaded
+     in it. `gloss.decision_effect` reads it by a person's decision.
+   - A target is a check that reads a measure (`gloss.measured`).
+   - A check says whether the data agrees with a rule its author can
+     rewrite; a measure does not depend on the rules.
+
+The server reads three properties and declares them at the start:
+`check`, `measure`, `key`.
 
 Agents are observed, not restricted: every call is recorded, every
 change is a snapshot that can be read back. Closed are only what cannot
@@ -108,8 +120,10 @@ rows, and a person's word.
   write a person's tables" is a rule on the statement's text.
 - Every check runs and every table and view is measured after every
   write, whether or not the write touched it.
-- A measure of single values (which cells changed) needs the table's
-  key as a stated fact the server reads.
+- Lineage: which tables and views a write can affect. It is parked
+  until it is needed, for example for reporting.
+- Drift names a write, not a fact: a write that states several facts
+  shows their joint effect.
 - A view over files outside the lake drifts without a write; it is
   measured at the next one.
 - Tests of the interfaces; telemetry.

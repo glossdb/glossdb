@@ -165,6 +165,8 @@ pub struct Moved {
     /// `schema.table` or `schema.table.column`
     pub subject: String,
     pub measure: String,
+    /// The part of the subject the number is about; empty for the whole.
+    pub part: String,
     pub before: Option<f64>,
     pub now: Option<f64>,
 }
@@ -374,23 +376,51 @@ const LEDGER_SQL: &[&str] = &[
      actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ)",
     "CREATE TABLE gloss.check_result (check_view VARCHAR, rule VARCHAR, snapshot_id BIGINT, \
      broken_rows BIGINT, sample VARCHAR, error VARCHAR, checked_at TIMESTAMPTZ)",
-    // a measurement: one number about a table or a column as a write
-    // left it. The subject is named as in the ledger.
-    "CREATE TABLE gloss.measurement (subject VARCHAR, measure VARCHAR, snapshot_id BIGINT, \
-     value DOUBLE, measured_at TIMESTAMPTZ)",
-    // drift: a measurement that differs from the one before it. The
-    // snapshot is the write that moved it; the ledger's rows of that
-    // snapshot are the facts the write stated.
+    // a measurement: one number about a table or a column, or about one
+    // part of it, as a write left it. The subject is named as in the
+    // ledger; the part is empty where the measure has none.
+    "CREATE TABLE gloss.measurement (subject VARCHAR, measure VARCHAR, part VARCHAR, \
+     snapshot_id BIGINT, value DOUBLE, measured_at TIMESTAMPTZ)",
+    // what a write changed in a table that states its key: rows that
+    // came and went, values that changed, were emptied or were filled
+    "CREATE TABLE gloss.change (subject VARCHAR, measure VARCHAR, snapshot_id BIGINT, \
+     snapshot_before BIGINT, value DOUBLE, sample VARCHAR, measured_at TIMESTAMPTZ)",
+    // drift: what a write moved. A measurement that differs from the one
+    // before it, a part that came or went, and the counted changes. The
+    // snapshot is the write; the ledger's rows of that snapshot are the
+    // facts it stated.
     "CREATE VIEW gloss.drift AS \
-     SELECT subject, measure, snapshot_id, snapshot_before, before, value, value - before AS change \
-     FROM (SELECT subject, measure, snapshot_id, value, lag(value) OVER w AS before, \
-                  lag(snapshot_id) OVER w AS snapshot_before, row_number() OVER w AS nth \
-           FROM lake.gloss.measurement \
-           WINDOW w AS (PARTITION BY subject, measure ORDER BY snapshot_id)) \
-     WHERE nth > 1 AND value IS DISTINCT FROM before",
+     WITH run AS (SELECT DISTINCT subject, measure, snapshot_id FROM lake.gloss.measurement), \
+     seq AS (SELECT *, lag(snapshot_id) OVER (PARTITION BY subject, measure ORDER BY snapshot_id) \
+             AS snapshot_before FROM run), \
+     cur AS (SELECT s.subject, s.measure, s.snapshot_id, s.snapshot_before, m.part, m.value \
+             FROM seq s JOIN lake.gloss.measurement m USING (subject, measure, snapshot_id) \
+             WHERE s.snapshot_before IS NOT NULL), \
+     prev AS (SELECT s.subject, s.measure, s.snapshot_id, s.snapshot_before, m.part, m.value \
+              FROM seq s JOIN lake.gloss.measurement m ON m.subject = s.subject \
+               AND m.measure = s.measure AND m.snapshot_id = s.snapshot_before) \
+     SELECT subject, measure, part, snapshot_id, snapshot_before, prev.value AS before, \
+            cur.value AS value, NULL::VARCHAR AS sample \
+     FROM cur FULL JOIN prev USING (subject, measure, snapshot_id, snapshot_before, part) \
+     WHERE cur.value IS DISTINCT FROM prev.value \
+     UNION ALL \
+     SELECT subject, measure, '', snapshot_id, snapshot_before, NULL, value, sample \
+     FROM lake.gloss.change",
+    // what moved in the writes that stated a fact resting on a decision
+    "CREATE VIEW gloss.decision_effect AS \
+     SELECT DISTINCT s.decision_id, d.* FROM lake.gloss.statement s \
+     JOIN lake.gloss.drift d ON d.snapshot_id = s.snapshot_id WHERE s.decision_id IS NOT NULL",
     // the newest value of one measure of one subject, for a check to read
-    "CREATE MACRO gloss.measured(s, m) AS (SELECT value FROM lake.gloss.measurement \
-     WHERE subject = s AND measure = m ORDER BY snapshot_id DESC LIMIT 1)",
+    "CREATE MACRO gloss.measured(s, m, p := '') AS (SELECT value FROM lake.gloss.measurement \
+     WHERE subject = s AND measure = m AND part = p ORDER BY snapshot_id DESC LIMIT 1)",
+    "INSERT INTO gloss.property VALUES ('measure', '{\"of\":\"VARCHAR\"}', \
+     'On a view: it returns a number about the table or column named in `of`, as `value`, or \
+one per part as `part` and `value`. It is run after every write and its numbers stored with the \
+snapshot.', 'server', 'glossdb', now())",
+    "INSERT INTO gloss.property VALUES ('key', '[\"VARCHAR\"]', \
+     'On a table or a view: the columns that tell its rows apart. After every write the values \
+that changed are counted per column against the rows of the same key before.', 'server', \
+'glossdb', now())",
     "INSERT INTO gloss.property VALUES ('check', '{\"rule\":\"VARCHAR\"}', \
      'On a view: each row it returns breaks the rule stated here. It is run after every write \
 and its count stored with the snapshot.', 'server', 'glossdb', now())",
@@ -402,6 +432,10 @@ and its count stored with the snapshot.', 'server', 'glossdb', now())",
 /// The key of a comment that says why its facts are so. It is no
 /// property: it goes with each fact into the ledger.
 const REASON: &str = "reason";
+
+/// The properties the layer itself reads, beside `check`.
+const MEASURE: &str = "measure";
+const KEY: &str = "key";
 
 /// The key of a comment that names the decision of a person its facts
 /// rest on. It is no property either: the ledger keeps it with each fact,
@@ -438,6 +472,11 @@ const KEPT: &[(&str, &str)] = &[
         "measurements are written by the server after each write",
     ),
     ("DRIFT", "it is the server's view of the measurements"),
+    (
+        "CHANGE",
+        "changes are counted by the server after each write",
+    ),
+    ("DECISION_EFFECT", "it is the server's view"),
     ("DECISION", "a decision is a person's"),
     ("APPROVAL", "an approval is a person's"),
 ];
@@ -1016,19 +1055,26 @@ const NUMERIC: &[&str] = &[
     "DECIMAL",
 ];
 
-/// A table or a view to measure: its name as a subject, as a query reads
-/// it, and its columns with whether their values add up.
-struct Measured {
+/// One stored number: subject, measure, part (empty where the measure
+/// has none), value.
+type Measurement = (String, String, String, Option<String>);
+
+/// One count of changed values or rows: subject, measure, value, a few
+/// of the values as JSON.
+type Counted = (String, &'static str, String, Option<String>);
+
+/// A table or a view with its columns, in the catalog's order.
+struct Object {
+    /// `schema.name`, as a subject
     name: String,
+    /// as a query reads it
     from: String,
-    columns: Vec<(String, bool)>,
+    /// each column with its type
+    columns: Vec<(String, String)>,
 }
 
-/// The measures of every table and view outside the ledger's schema that
-/// is no check: its rows, and per column the empty values, the distinct
-/// values and, where the values add up, their sum. One read per object;
-/// an object that cannot be read has no measures.
-fn measure(conn: &Connection, checks: &[String]) -> Vec<(String, &'static str, Option<String>)> {
+/// Every table and view of the lake outside the ledger's schema.
+fn tables_and_views(conn: &Connection) -> Vec<Object> {
     let columns = text_rows(
         conn,
         &format!(
@@ -1039,63 +1085,266 @@ fn measure(conn: &Connection, checks: &[String]) -> Vec<(String, &'static str, O
         &[],
     )
     .unwrap_or_default();
-    let mut objects: Vec<Measured> = Vec::new();
+    let mut objects: Vec<Object> = Vec::new();
     for row in columns {
         let [Some(schema), Some(table), Some(column), Some(kind)] = row.as_slice() else {
             continue;
         };
         let name = format!("{schema}.{table}");
-        if checks.contains(&name) {
-            continue;
-        }
-        let adds_up = NUMERIC.iter().any(|n| kind.starts_with(n));
         match objects.last_mut() {
-            Some(last) if last.name == name => last.columns.push((column.clone(), adds_up)),
-            _ => objects.push(Measured {
+            Some(last) if last.name == name => last.columns.push((column.clone(), kind.clone())),
+            _ => objects.push(Object {
                 name,
                 from: format!("{LAKE}.{}.{}", quote_name(schema), quote_name(table)),
-                columns: vec![(column.clone(), adds_up)],
+                columns: vec![(column.clone(), kind.clone())],
             }),
         }
     }
+    objects
+}
+
+/// What the comments of tables and views say under one key, by
+/// `schema.name`, as JSON.
+fn stated_on_objects(conn: &Connection, key: &str) -> BTreeMap<String, String> {
+    let sql = format!(
+        "SELECT schema_name || '.' || table_name, (comment::JSON->'{key}')::VARCHAR FROM duckdb_tables() \
+           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND comment IS NOT NULL \
+             AND json_valid(comment) AND json_exists(comment::JSON, '$.{key}') \
+         UNION ALL SELECT schema_name || '.' || view_name, (comment::JSON->'{key}')::VARCHAR FROM duckdb_views() \
+           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND NOT internal \
+             AND comment IS NOT NULL AND json_valid(comment) AND json_exists(comment::JSON, '$.{key}')"
+    );
+    text_rows(conn, &sql, &[])
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [Some(name), Some(value)] => Some((name.clone(), value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A view that carries `measure` returns a column `value`: checked on
+/// the state the call leaves behind.
+fn measures_return_values(conn: &Connection) -> Result<(), LakeError> {
+    let measures = stated_on_objects(conn, MEASURE);
+    for object in tables_and_views(conn) {
+        if measures.contains_key(&object.name) && !object.columns.iter().any(|(c, _)| c == "value")
+        {
+            return Err(refused(
+                "measure_without_value",
+                format!(
+                    "`{}` carries `measure` and returns no column `value`. A measure returns one \
+                     number as `value`, or one per part as `part` and `value`.",
+                    object.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The measures of the lake as a write left it. Of every table and view
+/// that is neither a check nor a measure: its rows, and per column the
+/// empty values, the distinct values and, where the values add up, their
+/// sum. Of every view that carries `measure`: the numbers it returns.
+/// One read per object; an object that cannot be read has no measures.
+fn measure(conn: &Connection, objects: &[Object], checks: &[String]) -> Vec<Measurement> {
+    let measures = stated_on_objects(conn, MEASURE);
     let mut measured = Vec::new();
-    for Measured {
-        name,
-        from,
-        columns,
-    } in objects
-    {
+    for object in objects {
+        if checks.contains(&object.name) {
+            continue;
+        }
+        if let Some(stated) = measures.get(&object.name) {
+            let of = serde_json::from_str::<serde_json::Value>(stated)
+                .ok()
+                .and_then(|m| m.get("of").and_then(|of| of.as_str().map(str::to_string)))
+                .unwrap_or_else(|| object.name.clone());
+            let part = if object.columns.iter().any(|(c, _)| c == "part") {
+                "coalesce(part::VARCHAR, '')"
+            } else {
+                "''"
+            };
+            let sql = format!(
+                "SELECT {part}, value::DOUBLE FROM {} ORDER BY 1",
+                object.from
+            );
+            match text_rows(conn, &sql, &[]) {
+                Ok(rows) => {
+                    measured.extend(rows.into_iter().filter_map(|row| match row.as_slice() {
+                        [Some(part), value] => {
+                            Some((of.clone(), object.name.clone(), part.clone(), value.clone()))
+                        }
+                        _ => None,
+                    }))
+                }
+                Err(e) => tracing::warn!(measure = %object.name, error = %e, "not measured"),
+            }
+            continue;
+        }
         let mut select = vec!["count(*)::DOUBLE".to_string()];
-        let mut named = vec![(name.clone(), "row_count")];
-        for (column, adds_up) in &columns {
+        let mut named = vec![(object.name.clone(), "row_count")];
+        for (column, kind) in &object.columns {
             let quoted = quote_name(column);
-            let subject = format!("{name}.{column}");
+            let subject = format!("{}.{column}", object.name);
             select.push(format!("(count(*) - count({quoted}))::DOUBLE"));
             named.push((subject.clone(), "null_values"));
             select.push(format!("count(DISTINCT {quoted})::DOUBLE"));
             named.push((subject.clone(), "distinct_values"));
-            if *adds_up {
+            if NUMERIC.iter().any(|n| kind.starts_with(n)) {
                 select.push(format!("sum({quoted})::DOUBLE"));
                 named.push((subject, "sum"));
             }
         }
-        let sql = format!("SELECT {} FROM {from}", select.join(", "));
+        let sql = format!("SELECT {} FROM {}", select.join(", "), object.from);
         match text_rows(conn, &sql, &[]) {
             Ok(rows) => {
                 if let Some(row) = rows.into_iter().next() {
-                    measured.extend(named.into_iter().zip(row).map(|((s, m), v)| (s, m, v)));
+                    measured.extend(
+                        named
+                            .into_iter()
+                            .zip(row)
+                            .map(|((s, m), v)| (s, m.to_string(), String::new(), v)),
+                    );
                 }
             }
-            Err(e) => tracing::warn!(object = %name, error = %e, "not measured"),
+            Err(e) => tracing::warn!(object = %object.name, error = %e, "not measured"),
         }
     }
     measured
 }
 
+/// What a write changed in every table and view that states its `key`:
+/// the rows that came and went, and per column the values that changed,
+/// were emptied or were filled, against the object as it was at
+/// `before`. An object that was not there then, or whose key does not
+/// tell its rows apart, has no counts.
+fn changed_cells(conn: &Connection, objects: &[Object], before: i64) -> Vec<Counted> {
+    let keys = stated_on_objects(conn, KEY);
+    let mut changes = Vec::new();
+    for object in objects {
+        let Some(key) = keys
+            .get(&object.name)
+            .and_then(|k| serde_json::from_str::<Vec<String>>(k).ok())
+            .filter(|k| !k.is_empty())
+        else {
+            continue;
+        };
+        let then = format!("{} AT (VERSION => {before})", object.from);
+        let Ok(was) = text_rows(conn, &format!("DESCRIBE SELECT * FROM {then}"), &[]) else {
+            continue;
+        };
+        let was: Vec<String> = was
+            .into_iter()
+            .filter_map(|r| r.first().cloned().flatten())
+            .collect();
+        if !key
+            .iter()
+            .all(|k| was.contains(k) && object.columns.iter().any(|(c, _)| c == k))
+        {
+            continue;
+        }
+        let tuple = key
+            .iter()
+            .map(|k| quote_name(k))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let told_apart = [&then, &object.from].iter().all(|from| {
+            text_rows(
+                conn,
+                &format!("SELECT count(*) = count(DISTINCT ({tuple})) FROM {from}"),
+                &[],
+            )
+            .ok()
+            .and_then(|r| r.first().and_then(|c| c.first().cloned().flatten()))
+            .is_some_and(|same| same == "true")
+        });
+        if !told_apart {
+            tracing::warn!(object = %object.name, "its key does not tell its rows apart");
+            continue;
+        }
+        let on = key
+            .iter()
+            .map(|k| format!("a.{0} IS NOT DISTINCT FROM b.{0}", quote_name(k)))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let key_text = key
+            .iter()
+            .map(|k| format!("b.{}::VARCHAR", quote_name(k)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let both = "a.\"__there\" AND b.\"__there\"";
+        let mut select = vec![
+            "count(*) FILTER (a.\"__there\" IS NULL)::VARCHAR".to_string(),
+            "count(*) FILTER (b.\"__there\" IS NULL)::VARCHAR".to_string(),
+        ];
+        let compared: Vec<&String> = object
+            .columns
+            .iter()
+            .map(|(c, _)| c)
+            .filter(|c| !key.contains(c) && was.contains(c))
+            .collect();
+        for column in &compared {
+            let c = quote_name(column);
+            select.push(format!(
+                "count(*) FILTER ({both} AND a.{c} IS NOT NULL AND b.{c} IS NOT NULL AND a.{c} IS DISTINCT FROM b.{c})::VARCHAR"
+            ));
+            select.push(format!(
+                "count(*) FILTER ({both} AND a.{c} IS NOT NULL AND b.{c} IS NULL)::VARCHAR"
+            ));
+            select.push(format!(
+                "count(*) FILTER ({both} AND a.{c} IS NULL AND b.{c} IS NOT NULL)::VARCHAR"
+            ));
+            select.push(format!(
+                "to_json((list({{'key': concat_ws(',', {key_text}), 'before': a.{c}::VARCHAR, 'now': b.{c}::VARCHAR}}) \
+                 FILTER ({both} AND a.{c} IS DISTINCT FROM b.{c}))[1:3])::VARCHAR"
+            ));
+        }
+        let sql = format!(
+            "SELECT {} FROM (SELECT *, true AS \"__there\" FROM {then}) a \
+             FULL JOIN (SELECT *, true AS \"__there\" FROM {}) b ON {on}",
+            select.join(", "),
+            object.from
+        );
+        let row = match text_rows(conn, &sql, &[]) {
+            Ok(rows) => rows.into_iter().next().unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!(object = %object.name, error = %e, "its changes were not counted");
+                continue;
+            }
+        };
+        let count = |i: usize| row.get(i).cloned().flatten().filter(|n| n != "0");
+        if let Some(n) = count(0) {
+            changes.push((object.name.clone(), "rows_added", n, None));
+        }
+        if let Some(n) = count(1) {
+            changes.push((object.name.clone(), "rows_removed", n, None));
+        }
+        for (i, column) in compared.iter().enumerate() {
+            let subject = format!("{}.{column}", object.name);
+            let sample = row.get(2 + i * 4 + 3).cloned().flatten();
+            for (j, measure) in ["values_changed", "values_emptied", "values_filled"]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(n) = count(2 + i * 4 + j) {
+                    changes.push((subject.clone(), measure, n, sample.clone()));
+                }
+            }
+        }
+    }
+    changes
+}
+
 /// What a write left behind, looked at and stored in one snapshot of its
-/// own: every check with its count, and every measure. Answers the
-/// checks and the measures that differ from the write before.
-fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>) {
+/// own: every measure, what changed in the tables that state their key,
+/// and every check with its count. Answers the checks and what moved.
+fn observe(
+    conn: &Connection,
+    snapshot: Option<i64>,
+    seen: Option<i64>,
+) -> (Vec<Check>, Vec<Moved>) {
     let listed = check_views(conn);
     let views: Vec<String> = listed
         .iter()
@@ -1104,7 +1353,9 @@ fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>)
             _ => None,
         })
         .collect();
-    let measured = measure(conn, &views);
+    let objects = tables_and_views(conn);
+    let measured = measure(conn, &objects, &views);
+    let changed = seen.map_or_else(Vec::new, |before| changed_cells(conn, &objects, before));
     if listed.is_empty() && measured.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -1115,10 +1366,12 @@ fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>)
         if !measured.is_empty() {
             let values: Vec<String> = measured
                 .iter()
-                .map(|(subject, measure, value)| {
+                .map(|(subject, measure, part, value)| {
                     format!(
-                        "({}, '{measure}', {at}, {}, now())",
+                        "({}, {}, {}, {at}, {}, now())",
                         quote_text(subject),
+                        quote_text(measure),
+                        quote_text(part),
                         value
                             .as_deref()
                             .map_or("NULL".to_string(), |v| format!("{}::DOUBLE", quote_text(v))),
@@ -1129,6 +1382,26 @@ fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>)
                 conn,
                 &format!(
                     "INSERT INTO {LAKE}.{LEDGER}.measurement VALUES {}",
+                    values.join(", ")
+                ),
+            )?;
+        }
+        if !changed.is_empty() {
+            let before = seen.map_or("NULL".to_string(), |s| s.to_string());
+            let values: Vec<String> = changed
+                .iter()
+                .map(|(subject, measure, value, sample)| {
+                    format!(
+                        "({}, '{measure}', {at}, {before}, {value}, {}, now())",
+                        quote_text(subject),
+                        sample.as_deref().map_or("NULL".to_string(), quote_text),
+                    )
+                })
+                .collect();
+            run(
+                conn,
+                &format!(
+                    "INSERT INTO {LAKE}.{LEDGER}.change VALUES {}",
                     values.join(", ")
                 ),
             )?;
@@ -1164,16 +1437,17 @@ fn observe(conn: &Connection, snapshot: Option<i64>) -> (Vec<Check>, Vec<Moved>)
         let moved = text_rows(
             conn,
             &format!(
-                "SELECT subject, measure, before::VARCHAR, value::VARCHAR FROM {LAKE}.{LEDGER}.drift \
-                 WHERE snapshot_id = {at} ORDER BY subject, measure"
+                "SELECT subject, measure, part, before::VARCHAR, value::VARCHAR FROM {LAKE}.{LEDGER}.drift \
+                 WHERE snapshot_id = {at} ORDER BY subject, measure, part"
             ),
             &[],
         )?
         .into_iter()
         .filter_map(|row| match row.as_slice() {
-            [Some(subject), Some(measure), before, now] => Some(Moved {
+            [Some(subject), Some(measure), Some(part), before, now] => Some(Moved {
                 subject: subject.clone(),
                 measure: measure.clone(),
+                part: part.clone(),
                 before: before.as_deref().and_then(|v| v.parse().ok()),
                 now: now.as_deref().and_then(|v| v.parse().ok()),
             }),
@@ -1432,6 +1706,7 @@ fn call(
         let carried = carry_over(conn, &before, &made)?;
         stamp(conn, actor, seen)?;
         declared_once(conn)?;
+        measures_return_values(conn)?;
         let changed = changes(conn, actor, &before, &comments(conn)?)?;
         record(conn, actor, reason, &changed)?;
         run(
@@ -1453,7 +1728,7 @@ fn call(
         }
     };
     let snapshot = newest_snapshot(conn);
-    let (checks, moved) = observe(conn, snapshot);
+    let (checks, moved) = observe(conn, snapshot, seen);
     Ok(Called {
         outcomes,
         snapshot,
