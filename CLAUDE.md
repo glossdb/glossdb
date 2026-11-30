@@ -8,8 +8,9 @@ stated fact a person can approve, each check run again at every write.
 
 ## What this repository holds
 
-The product and nothing else: the engine (`crates/lake`), what a
-statement is and reads (`crates/plan`), the server (`crates/server`),
+The product and nothing else: DuckDB and the lake behind one writer
+(`crates/engine`), what a statement is and reads (`crates/plan`), the
+engine being replaced (`crates/lake`), the server (`crates/server`),
 the architecture the code is being rebuilt to (`ARCHITECTURE.md`), the
 page it serves to agents
 (`crates/server/src/reference.md`), their tests, the README, the

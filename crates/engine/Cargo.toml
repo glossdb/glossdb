@@ -1,0 +1,22 @@
+[package]
+name = "glossdb-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DuckDB and the lake as they ship: one writing connection behind a bounded queue, reading connections beside it, a write as one transaction and one snapshot"
+
+[dependencies]
+duckdb-neo = { workspace = true }
+arrow = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

@@ -755,6 +755,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "glossdb-engine"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "duckdb-neo",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "glossdb-lake"
 version = "0.1.0"
 dependencies = [

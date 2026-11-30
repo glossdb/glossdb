@@ -112,6 +112,14 @@ object and loses its history. `MERGE INTO` on DuckLake takes one update
 or delete action, so the comparison is three statements in the call's
 transaction.
 
+**A kept query that changes** stays the same object. The lake versions
+the view, so the change is a snapshot with who and why, and no hash of
+the query is kept beside it. What the change puts in question is read,
+not stored: the facts and approvals stated on the changed columns
+before that snapshot, and the results downstream of them. Rows can no
+longer be matched when the key changes; the table is then deleted and
+inserted whole.
+
 **Drift.** After a commit the change feed holds every changed row of
 every table, with the values before and after. Changed values per
 column, rows a source deleted, and deletes in a period already closed

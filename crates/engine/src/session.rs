@@ -1,0 +1,169 @@
+//! One connection to the engine, and what is asked of it.
+
+use arrow::array::{RecordBatch, RecordBatchReader};
+use arrow::datatypes::SchemaRef;
+use arrow::ffi_stream::{FFI_ArrowArrayStream, RecordBatchStreamReader};
+use duckdb_neo::connection::Connection;
+use duckdb_neo::instance::Instance;
+use duckdb_neo::query_result::StatementType;
+use duckdb_neo::{Parameters, QueryParameter};
+
+use crate::{EngineError, LAKE};
+
+/// A name as SQL writes it.
+pub fn quote_name(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// A text as SQL writes it.
+pub fn quote_text(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// A read's shape and rows.
+#[derive(Debug, Clone)]
+pub struct Rows {
+    pub schema: SchemaRef,
+    pub batches: Vec<RecordBatch>,
+}
+
+/// Every cell as text, NULL as `None`.
+pub fn rows_as_text(batches: &[RecordBatch]) -> Vec<Vec<Option<String>>> {
+    let options = arrow::util::display::FormatOptions::default();
+    let mut out = Vec::new();
+    for batch in batches {
+        let formatters: Vec<_> = batch
+            .columns()
+            .iter()
+            .filter_map(|c| {
+                arrow::util::display::ArrayFormatter::try_new(c.as_ref(), &options).ok()
+            })
+            .collect();
+        if formatters.len() != batch.num_columns() {
+            continue;
+        }
+        for i in 0..batch.num_rows() {
+            out.push(
+                formatters
+                    .iter()
+                    .enumerate()
+                    .map(|(c, f)| (!batch.column(c).is_null(i)).then(|| f.value(i).to_string()))
+                    .collect(),
+            );
+        }
+    }
+    out
+}
+
+/// One statement of a text the engine split.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    pub text: String,
+    /// The engine calls it a `SELECT`.
+    pub query: bool,
+}
+
+/// One connection. It is used on the thread it was made on.
+pub struct Session {
+    conn: Connection,
+}
+
+impl Session {
+    pub(crate) fn on(instance: &Instance) -> Result<Session, EngineError> {
+        Ok(Session {
+            conn: instance.connect()?,
+        })
+    }
+
+    /// Run one statement for its effect.
+    pub fn run(&self, sql: &str) -> Result<(), EngineError> {
+        self.conn.query(sql, Parameters::None)?.drain()?;
+        Ok(())
+    }
+
+    /// A statement's shape and rows, with `$name` parameters bound as
+    /// text.
+    pub fn rows(&self, sql: &str, params: &[(&str, &str)]) -> Result<Rows, EngineError> {
+        let owned: Vec<(&str, String)> =
+            params.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
+        let named: Vec<(&str, &dyn QueryParameter)> = owned
+            .iter()
+            .map(|(k, v)| (*k, v as &dyn QueryParameter))
+            .collect();
+        let parameters = if named.is_empty() {
+            Parameters::None
+        } else {
+            Parameters::Named(&named)
+        };
+        let result = self.conn.arrow_query(sql, parameters, None)?;
+        let stream = result.to_arrow_stream()?;
+        // SAFETY: both structs are the Arrow C stream interface, `repr(C)`
+        // with the same five fields in order. The reader releases the
+        // stream when dropped, before `_collections` and before the
+        // connection is used again.
+        let (raw, _collections) = unsafe { stream.into_raw() };
+        let ffi: FFI_ArrowArrayStream = unsafe { std::mem::transmute(raw) };
+        let reader = RecordBatchStreamReader::try_new(ffi)?;
+        let schema = reader.schema();
+        let batches = reader.collect::<Result<Vec<_>, _>>()?;
+        Ok(Rows { schema, batches })
+    }
+
+    /// A statement's rows as text.
+    pub fn texts(
+        &self,
+        sql: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Vec<Vec<Option<String>>>, EngineError> {
+        self.rows(sql, params)
+            .map(|rows| rows_as_text(&rows.batches))
+    }
+
+    /// The first cell of a statement's first row.
+    pub fn text(&self, sql: &str, params: &[(&str, &str)]) -> Result<Option<String>, EngineError> {
+        Ok(self
+            .texts(sql, params)?
+            .into_iter()
+            .next()
+            .and_then(|row| row.into_iter().next().flatten()))
+    }
+
+    /// The statements of a text, as the engine's parser splits them. A
+    /// text it cannot parse is refused; the transaction stays usable.
+    pub fn pieces(&self, sql: &str) -> Result<Vec<Piece>, EngineError> {
+        self.conn
+            .parse_inspect(sql)?
+            .map(|statement| {
+                let statement = statement?;
+                Ok(Piece {
+                    text: statement.get_text()?.to_string(),
+                    query: statement.get_type()? == StatementType::Select,
+                })
+            })
+            .collect()
+    }
+
+    /// The plan the engine binds for a statement, as JSON
+    /// (`json_serialize_plan`). The statement is not run.
+    pub fn plan(&self, sql: &str) -> Result<String, EngineError> {
+        self.text("SELECT json_serialize_plan($sql)", &[("sql", sql)])?
+            .ok_or_else(|| EngineError::Refused("the engine returned no plan".into()))
+    }
+
+    /// The tree the engine parses for a query, as JSON
+    /// (`json_serialize_sql`).
+    pub fn parsed(&self, sql: &str) -> Result<String, EngineError> {
+        self.text("SELECT json_serialize_sql($sql)", &[("sql", sql)])?
+            .ok_or_else(|| EngineError::Refused("the engine returned no tree".into()))
+    }
+
+    /// The lake's newest snapshot.
+    pub fn snapshot(&self) -> Result<Option<i64>, EngineError> {
+        Ok(self
+            .text(
+                &format!("SELECT max(snapshot_id) FROM {LAKE}.snapshots()"),
+                &[],
+            )?
+            .and_then(|s| s.parse().ok()))
+    }
+}
