@@ -254,6 +254,11 @@ Where it does not hold:
   to date in every call that writes. Read down to columns are, beside
   the plain operators, a `VALUES` list and a table function over the
   rows of a subquery (`unnest` of a list a fact holds).
+- **A check or a measure whose query fails while it runs** ends the
+  transaction (the engine's rule), so the call is run again from the
+  start with that query left out and its error stored as its result:
+  such a call costs twice. A kept table whose view fails refuses the
+  call.
 - **A macro's body is not in the lineage**, only that a view calls
   the macro. Which macro a macro calls is not known, so a call that
   creates, replaces or drops any macro brings up to date every kept

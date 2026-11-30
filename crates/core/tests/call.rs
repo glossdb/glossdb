@@ -1565,3 +1565,38 @@ async fn every_table_function_of_the_engine_is_one_a_query_may_call_a_file_reade
         .collect();
     assert!(unknown.is_empty(), "not classified: {unknown:?}");
 }
+
+#[tokio::test]
+async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT * FROM (VALUES ('1'), ('x')) v(c);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.c AS SELECT * FROM s.t WHERE c::INT > 5;
+               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';
+               CREATE VIEW s.d AS SELECT * FROM s.t WHERE c = 'x';
+               COMMENT ON VIEW s.d IS '{"check": {"rule": "k2"}, "reason": "w1"}';"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.checks.len(), 2);
+    let state = read(
+        &lake_,
+        "SELECT check_view, broken_rows, error IS NOT NULL FROM gloss.check_state ORDER BY 1",
+    )
+    .await;
+    assert_eq!(state[0][2], Some("true".to_string()));
+    assert_eq!(state[1][..2], text(&["s.d", "1"])[..]);
+}

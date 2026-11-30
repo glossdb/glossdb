@@ -513,6 +513,8 @@ pub(crate) struct Call {
     pub reason: Option<String>,
     pub cap: usize,
     ran: Option<Ran>,
+    /// Kept queries that failed while they ran in an earlier try.
+    failing: BTreeMap<Subject, String>,
 }
 
 impl Call {
@@ -530,10 +532,11 @@ impl Call {
             reason,
             cap,
             ran: None,
+            failing: BTreeMap::new(),
         }
     }
 
-    fn stages(&self, session: &Session, reason: &str) -> Result<Ran, Refusal> {
+    fn stages(&mut self, session: &Session, reason: &str) -> Result<Ran, Refusal> {
         enter(session, self.schema.as_deref())?;
         let pieces = session.pieces(&self.statements)?;
         let seen = session.snapshot()?;
@@ -597,6 +600,7 @@ impl Call {
                 .collect(),
             views: BTreeSet::new(),
             asked,
+            failing: std::mem::take(&mut self.failing),
         };
         if !stated.is_empty() {
             changed.objects.insert(Subject::object(LEDGER, "statement"));
@@ -617,7 +621,9 @@ impl Call {
             &objects,
             &kept_here,
             &mut changed,
-        )?;
+        );
+        self.failing = std::mem::take(&mut changed.failing);
+        let up = up?;
         Ok(Ran {
             outcomes,
             stated: stated.len(),
@@ -743,6 +749,10 @@ impl Write for Call {
             author: self.actor.author(),
             message: reason,
         }))
+    }
+
+    fn again(&mut self, error: &Refusal) -> bool {
+        error.code() == Some(results::AGAIN)
     }
 
     /// The stage "answer": after the commit, what the snapshot changed

@@ -99,6 +99,12 @@ State the `key` where the file has one: a later load then updates the
 rows that changed, deletes the rows the source no longer has, and the
 call's result counts both.
 
+A file is named by its whole path: the source's location and what
+follows it. To see which files a source holds, load their names the
+same way, with `glob('<location>/**')` in place of the reader; a load
+of `read_text('<file>')` brings a text file such as a description of
+the data.
+
 The file is read again when a call asks for it:
 
 ```sql

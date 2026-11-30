@@ -127,6 +127,14 @@ pub trait Write: Send + 'static {
     /// before.
     fn run(&mut self, session: &Session) -> Result<Option<Commit>, Self::Error>;
 
+    /// Whether to run again after `run` gave this error: the write has
+    /// learned something from the run that failed and would do
+    /// otherwise. A statement that fails while it runs ends the
+    /// transaction, so what follows it needs a new one.
+    fn again(&mut self, _error: &Self::Error) -> bool {
+        false
+    }
+
     /// After the transaction, before the next write: `snapshot` is the
     /// one this write committed, none where it committed nothing.
     fn finish(self, session: &Session, snapshot: Option<i64>) -> Self::Output;
@@ -260,11 +268,19 @@ fn open(config: &Config) -> Result<Database, EngineError> {
     })
 }
 
+/// The stack of the thread that writes and of each thread that reads.
+const STACK: usize = 512 * 1024 * 1024;
+
+/// How often a write may ask to run again after a run that failed.
+const AGAIN: u32 = 16;
+
 /// One write on the writing connection: its transaction, the commit, and
 /// the same again after a conflict.
 fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::Output, W::Error> {
     let mut last = EngineError::Stopped;
-    for _ in 0..=limits.retries {
+    let mut tries = 0;
+    let mut learned = 0;
+    while tries <= limits.retries {
         session.run("BEGIN")?;
         let commit = match job.run(session) {
             Ok(Some(commit)) => commit,
@@ -274,6 +290,10 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
             }
             Err(e) => {
                 let _ = session.run("ROLLBACK");
+                if learned < AGAIN && job.again(&e) {
+                    learned += 1;
+                    continue;
+                }
                 return Err(e);
             }
         };
@@ -294,6 +314,7 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
             Err(conflict @ EngineError::Conflict(_)) => {
                 let _ = session.run("ROLLBACK");
                 last = conflict;
+                tries += 1;
             }
             Err(other) => {
                 let _ = session.run("ROLLBACK");
@@ -325,6 +346,9 @@ impl Engine {
         let (ready, started) = std::sync::mpsc::channel();
         let writing = std::thread::Builder::new()
             .name("glossdb-writer".into())
+            // the engine binds a deep query by recursion, and so is its
+            // plan read; the memory is taken as it is used
+            .stack_size(STACK)
             .spawn({
                 let database = Arc::clone(&database);
                 let limits = Arc::clone(&limits);
@@ -394,15 +418,25 @@ impl Engine {
             .await
             .map_err(|_| EngineError::Stopped)?;
         let database = Arc::clone(&self.database);
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let session = Session::on(&database.instance)?;
-            session.run(&format!("USE {LAKE}"))?;
-            let read = read(&session);
-            drop(session);
-            read
-        })
-        .await
-        .map_err(|_| EngineError::Stopped)?
+        // a thread of its own, with the stack the writer has: a read
+        // binds the same deep queries
+        let (done, result) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("glossdb-reader".into())
+            .stack_size(STACK)
+            .spawn(move || {
+                let _permit = permit;
+                let read = Session::on(&database.instance)
+                    .and_then(|session| session.run(&format!("USE {LAKE}")).map(|()| session))
+                    .map_err(E::from)
+                    .and_then(|session| {
+                        let read = read(&session);
+                        drop(session);
+                        read
+                    });
+                let _ = done.send(read);
+            })
+            .map_err(|e| EngineError::Refused(e.to_string()))?;
+        result.await.map_err(|_| EngineError::Stopped)?
     }
 }

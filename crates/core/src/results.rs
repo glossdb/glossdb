@@ -60,7 +60,41 @@ pub struct Changed {
     pub views: BTreeSet<Subject>,
     /// Loads a row of `gloss.load` asked for.
     pub asked: BTreeSet<Subject>,
+    /// Checks, measures and plain views whose query failed while it ran
+    /// in an earlier try of this call, each with the engine's error.
+    /// Such a failure ends the transaction, so the call is run again
+    /// and the query is not: its error is its result.
+    pub failing: BTreeMap<Subject, String>,
 }
+
+/// Run the read of a check or a measure on `subject`. Answers its rows,
+/// or the engine's error as text where the read fails. Where the
+/// failure ended the transaction, the call is refused to be run again
+/// with the failure known.
+fn guarded<T>(
+    session: &Session,
+    failing: &mut BTreeMap<Subject, String>,
+    subject: &Subject,
+    read: impl FnOnce() -> Result<T, glossdb_engine::EngineError>,
+) -> Result<Result<T, String>, Refusal> {
+    if let Some(error) = failing.get(subject) {
+        return Ok(Err(error.clone()));
+    }
+    match read() {
+        Ok(rows) => Ok(Ok(rows)),
+        Err(e) if session.run("SELECT 1").is_err() => {
+            failing.insert(subject.clone(), e.to_string());
+            Err(refused(
+                AGAIN,
+                format!("the query of {subject} failed while it ran: {e}"),
+            ))
+        }
+        Err(e) => Ok(Err(e.to_string())),
+    }
+}
+
+/// The code of the refusal after which a call is run again.
+pub const AGAIN: &str = "run_again";
 
 impl Changed {
     fn reaches(&self, view: &Subject, reads: Option<&Reads>) -> bool {
@@ -375,7 +409,11 @@ fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(),
 /// The measures every table and view has: its rows, and per column the
 /// empty values, the distinct values and, where the values add up,
 /// their sum. One read of the object.
-fn measure_object(session: &Session, object: &Subject) -> Result<Vec<Measurement>, Refusal> {
+fn measure_object(
+    session: &Session,
+    failing: &mut BTreeMap<Subject, String>,
+    object: &Subject,
+) -> Result<Vec<Measurement>, Refusal> {
     let Some(from) = object.from() else {
         return Ok(Vec::new());
     };
@@ -393,7 +431,9 @@ fn measure_object(session: &Session, object: &Subject) -> Result<Vec<Measurement
             named.push((subject, "sum"));
         }
     }
-    let read = session.texts(&format!("SELECT {} FROM {from}", select.join(", ")), &[]);
+    let read = guarded(session, failing, object, || {
+        session.texts(&format!("SELECT {} FROM {from}", select.join(", ")), &[])
+    })?;
     Ok(match read {
         Ok(rows) => named
             .into_iter()
@@ -411,7 +451,7 @@ fn measure_object(session: &Session, object: &Subject) -> Result<Vec<Measurement
             measure: "row_count".to_string(),
             part: String::new(),
             value: None,
-            error: Some(e.to_string()),
+            error: Some(e),
         }],
     })
 }
@@ -419,6 +459,7 @@ fn measure_object(session: &Session, object: &Subject) -> Result<Vec<Measurement
 /// The numbers a view that carries `measure` returns.
 fn measure_view(
     session: &Session,
+    failing: &mut BTreeMap<Subject, String>,
     view: &Subject,
     of: &Subject,
 ) -> Result<Vec<Measurement>, Refusal> {
@@ -440,10 +481,12 @@ fn measure_view(
         value,
         error,
     };
-    let read = session.texts(
-        &format!("SELECT {part}, value::DOUBLE FROM {from} ORDER BY 1"),
-        &[],
-    );
+    let read = guarded(session, failing, view, || {
+        session.texts(
+            &format!("SELECT {part}, value::DOUBLE FROM {from} ORDER BY 1"),
+            &[],
+        )
+    })?;
     Ok(match read {
         Ok(rows) => rows
             .into_iter()
@@ -452,16 +495,24 @@ fn measure_view(
                 _ => None,
             })
             .collect(),
-        Err(e) => vec![one(String::new(), None, Some(e.to_string()))],
+        Err(e) => vec![one(String::new(), None, Some(e))],
     })
 }
 
 /// One check, run and stored: the rows it returns break its rule.
-fn check(session: &Session, view: &Subject, rule: Option<&str>) -> Result<Check, Refusal> {
+fn check(
+    session: &Session,
+    failing: &mut BTreeMap<Subject, String>,
+    view: &Subject,
+    rule: Option<&str>,
+) -> Result<Check, Refusal> {
     let from = view.from().unwrap_or_default();
-    let (broken_rows, error) = match session.text(&format!("SELECT count(*) FROM {from}"), &[]) {
+    let counted = guarded(session, failing, view, || {
+        session.text(&format!("SELECT count(*) FROM {from}"), &[])
+    })?;
+    let (broken_rows, error) = match counted {
         Ok(n) => (n.and_then(|n| n.parse::<u64>().ok()), None),
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => (None, Some(e)),
     };
     let sample = match broken_rows {
         Some(n) if n > 0 => session
@@ -579,7 +630,7 @@ pub fn bring_up_to_date(
             changed.objects.contains(object)
         };
         if due {
-            measured.extend(measure_object(session, object)?);
+            measured.extend(measure_object(session, &mut changed.failing, object)?);
         }
     }
     let measurements = Subject::object(LEDGER, "measurement");
@@ -592,7 +643,7 @@ pub fn bring_up_to_date(
         if let Keeps::Measure { of } = &one.keeps
             && changed.reaches(&one.view, graph.views.get(&one.view))
         {
-            own.extend(measure_view(session, &one.view, of)?);
+            own.extend(measure_view(session, &mut changed.failing, &one.view, of)?);
         }
     }
     if !own.is_empty() {
@@ -603,8 +654,12 @@ pub fn bring_up_to_date(
         if let Keeps::Check { rule } = &one.keeps
             && changed.reaches(&one.view, graph.views.get(&one.view))
         {
-            done.checks
-                .push(check(session, &one.view, rule.as_deref())?);
+            done.checks.push(check(
+                session,
+                &mut changed.failing,
+                &one.view,
+                rule.as_deref(),
+            )?);
         }
     }
     Ok(done)
