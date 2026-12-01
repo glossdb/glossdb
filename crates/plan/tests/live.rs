@@ -400,3 +400,23 @@ async fn a_file_a_query_reads_is_seen_in_its_parsed_tree() {
         Err(Unread::Engine(_) | Unread::Unwritten(_))
     ));
 }
+
+#[tokio::test]
+async fn a_recursive_expression_holds_what_every_step_adds_to_a_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    write(&plane, "CREATE TABLE s.e AS SELECT 1 AS x, 2 AS y, 3 AS z;").await;
+    // each step swaps the two columns, so both end up in each
+    let read = lineage_of(
+        &plane,
+        "WITH RECURSIVE r AS (SELECT x, y FROM s.e \
+           UNION SELECT r.y, r.x FROM r JOIN s.e e ON e.z = r.x) \
+         SELECT x FROM r",
+    )
+    .await;
+    assert_eq!(
+        read.columns[0].value,
+        set(&[column("e", "x"), column("e", "y")])
+    );
+    assert!(read.rows.contains(&column("e", "z")));
+}

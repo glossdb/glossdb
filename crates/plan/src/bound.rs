@@ -203,6 +203,13 @@ pub enum Operator {
         index: u64,
         width: usize,
     },
+    /// A recursive common table expression: the rows it starts from, and
+    /// the step that reads the expression itself, by `index`.
+    Recursive {
+        index: u64,
+        start: Box<Operator>,
+        step: Box<Operator>,
+    },
 }
 
 /// How an expression combines its inputs, as far as lineage asks.
@@ -386,6 +393,7 @@ fn expression(v: &Value) -> Result<Expression, Unread> {
 const NUMBERED: &[&str] = &[
     "LOGICAL_PROJECTION",
     "LOGICAL_CTE_REF",
+    "LOGICAL_RECURSIVE_CTE",
     "LOGICAL_DUMMY_SCAN",
 ];
 
@@ -495,7 +503,10 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
     let arity = match kind {
         "LOGICAL_GET" if children.len() == 1 => Some(1),
         "LOGICAL_GET" | "LOGICAL_DUMMY_SCAN" | "LOGICAL_CTE_REF" | "LOGICAL_CHUNK_GET" => Some(0),
-        "LOGICAL_CROSS_PRODUCT" | "LOGICAL_COMPARISON_JOIN" | "LOGICAL_MATERIALIZED_CTE" => Some(2),
+        "LOGICAL_CROSS_PRODUCT"
+        | "LOGICAL_COMPARISON_JOIN"
+        | "LOGICAL_MATERIALIZED_CTE"
+        | "LOGICAL_RECURSIVE_CTE" => Some(2),
         "LOGICAL_UNION" => None,
         _ => Some(1),
     };
@@ -621,6 +632,11 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
             index: index("table_index")?,
             definition: child(0)?,
             query: child(1)?,
+        },
+        "LOGICAL_RECURSIVE_CTE" => Operator::Recursive {
+            index: index("table_index")?,
+            start: child(0)?,
+            step: child(1)?,
         },
         "LOGICAL_CTE_REF" => Operator::CteRef {
             index: index("cte_index")?,

@@ -252,7 +252,7 @@ Where it does not hold:
   tables it scans and one edge says why (`source_kind = 'unread'`).
   Such a view counts as reading everything: its result is brought up
   to date in every call that writes. Read down to columns are, beside
-  the plain operators, a `VALUES` list and a table function over the
+  the plain operators, a recursive expression, a `VALUES` list and a table function over the
   rows of a subquery (`unnest` of a list a fact holds).
 - **A check or a measure whose query fails while it runs** ends the
   transaction (the engine's rule), so the call is run again from the

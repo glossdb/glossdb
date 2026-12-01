@@ -354,6 +354,27 @@ impl Walk<'_> {
         Ok(Lineage { columns, rows })
     }
 
+    /// A recursive expression: what a step reads of it is what the rows
+    /// before that step hold, so the steps are walked until one adds
+    /// nothing.
+    fn recursive(
+        &mut self,
+        index: u64,
+        start: &Operator,
+        step: &Operator,
+    ) -> Result<Lineage, Unread> {
+        let start = self.of(start)?;
+        let mut held = start.clone();
+        loop {
+            self.ctes.insert(index, held.clone());
+            let next = united(vec![start.clone(), self.of(step)?])?;
+            if next == held {
+                return Ok(held);
+            }
+            held = next;
+        }
+    }
+
     fn of(&mut self, operator: &Operator) -> Result<Lineage, Unread> {
         match operator {
             Operator::Scan(scan) => Ok(Lineage {
@@ -497,6 +518,7 @@ impl Walk<'_> {
                 self.ctes.insert(*index, defined);
                 self.of(query)
             }
+            Operator::Recursive { index, start, step } => self.recursive(*index, start, step),
             Operator::CteRef { index, width } => {
                 let cte = self.ctes.get(index).cloned().ok_or_else(|| {
                     Unread::Layout(format!("a reference to CTE {index}, not defined above it"))
