@@ -62,8 +62,25 @@ the call moved: it is what the decision changed.
 
 ## Done
 
-The output is served under the agreed names, every rule that shapes it
-is a stated fact its query reads, the checks are in place, and what is
-open is a question in the lake. Close with a short report: what was
-built, the properties you declared and why, what the checks found, and
-what a person must decide.
+Go through this list before you close. Each line is a read, not a
+feeling.
+
+- **Every column of the output is covered.** For each column: which
+  check would turn red if its values went wrong at the next load? A
+  column that is only copied still has a type, a range or a list of
+  codes to hold. Add the checks that are missing.
+- **Every rule of the target has its check**: the key, the required
+  columns, the allowed values, the references between tables.
+- **No rule lives in a query alone.** Read your views once more: a
+  number, a list of codes, a date pattern or a filter written into one
+  is a stated fact that the view should read.
+- **Every assumption is in the lake**: as a stated fact with its
+  reason, and as a question wherever a person could have decided
+  otherwise. Building without a single question is rare; ask yourself
+  what the owner would want to be asked.
+- **Nothing is loaded that nothing reads.**
+- **The last call's result is read**: the checks that are not green
+  are either reported as faults in the data or asked about.
+
+Then close with a short report: what was built, the properties you
+declared and why, what the checks found, and what a person must decide.
