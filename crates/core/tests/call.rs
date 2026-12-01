@@ -1765,3 +1765,22 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn the_first_call_of_a_lake_may_take_a_part_of_todays_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; CREATE VIEW s.v AS SELECT year(current_date) AS y",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&lake_, "SELECT y > 2000 FROM s.v").await[0],
+        text(&["true"])
+    );
+}
