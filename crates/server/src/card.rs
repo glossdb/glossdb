@@ -636,6 +636,76 @@ mod tests {
         );
     }
 
+    /// A column a person saw and left as it was is not put before them
+    /// again in full: not in the same table shown a second time, and
+    /// not in another table that states the same about it. One they
+    /// left out or remarked on is.
+    #[tokio::test]
+    async fn a_column_seen_and_left_as_it_was_is_not_shown_in_full_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let lake = Lake::open(Config::directory(dir.path())).await.unwrap();
+        let log = CallLog::none();
+        let agent = Actor {
+            kind: ActorKind::Agent,
+            id: "a1".into(),
+        };
+        let stated = |table: &str| {
+            format!(
+                r#"CREATE TABLE s.{table} (a INTEGER, b VARCHAR, c DOUBLE);
+                   COMMENT ON COLUMN s.{table}.a IS '{{"description": "d1", "reason": "r"}}';
+                   COMMENT ON COLUMN s.{table}.b IS '{{"description": "d2", "reason": "r"}}';
+                   COMMENT ON COLUMN s.{table}.c IS '{{"description": "d3", "reason": "r"}}';"#
+            )
+        };
+        lake.call(
+            agent.clone(),
+            None,
+            &format!(
+                "CREATE SCHEMA s; {} {} \
+                 INSERT INTO gloss.question (subjects, question, proposal) VALUES (['s.t'], 'q1', 's.t')",
+                stated("t"),
+                stated("u")
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+        let owner = person(&agent);
+        let mut read = serde_json::Map::new();
+        read.insert("path".into(), ASK_PATH.into());
+        let seen = |html: &str| html.matches("data-seen=").count();
+        let first = fragment(&lake, &log, &owner, &read).await.unwrap();
+        assert_eq!(
+            (first.matches("data-column=").count(), seen(&first)),
+            (3, 0)
+        );
+
+        // the person keeps a and b, and leaves c out
+        let mut sent = read.clone();
+        for (name, value) in [("method", "POST"), ("c.a.keep", "yes"), ("c.b.keep", "yes")] {
+            sent.insert(name.into(), value.into());
+        }
+        sent.insert("question_id".into(), field(&first, "question_id").into());
+        sent.insert("token".into(), field(&first, "token").into());
+        fragment(&lake, &log, &owner, &sent).await.unwrap();
+
+        // the same table again, and another that states the same
+        lake.call(
+            agent,
+            None,
+            "INSERT INTO gloss.question (subjects, question, proposal) VALUES \
+               (['s.t'], 'q2', 's.t'), (['s.u'], 'q3', 's.u')",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+        let again = fragment(&lake, &log, &owner, &read).await.unwrap();
+        assert_eq!(
+            (again.matches("data-column=").count(), seen(&again)),
+            (6, 4)
+        );
+    }
+
     /// The card is one file: its scripts are in it, and the bridge's
     /// module export has become a global.
     #[test]

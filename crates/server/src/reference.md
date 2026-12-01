@@ -170,7 +170,9 @@ a form: the question names the declared table, and the card shows each
 column with its type and what is stated about it. The person keeps,
 leaves out, renames or remarks on each column and says what is
 missing. Such a decision agrees the terms of the table and of its
-columns.
+columns. A column they saw before and left as it was, in this table or
+in another that states the same about a column of that name, is folded
+away.
 
 ```sql
 INSERT INTO gloss.question (subjects, question, proposal)

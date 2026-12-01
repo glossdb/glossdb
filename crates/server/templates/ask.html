@@ -24,19 +24,31 @@
     <input type="hidden" name="token" value="{{ q.token }}">
     {% if q.proposal %}
     {% if q.proposal.about %}<dl class="given">{% for a in q.proposal.about %}<dt>{{ a.title }}</dt><dd>{{ a.value }}</dd>{% endfor %}</dl>{% endif %}
-    <table class="columns">
-      <thead><tr><th>Keep</th><th>Column</th><th>Meaning</th><th>Your remark</th></tr></thead>
-      <tbody>
-        {% for c in q.proposal.columns %}
-        <tr>
+    {% if q.proposal.last %}<p class="hint">Your last answer on this table:</p><dl class="given">{% for g in q.proposal.last %}<dt>{{ g.title }}</dt><dd>{{ g.value }}</dd>{% endfor %}</dl>{% endif %}
+    {% macro column_rows(columns) %}
+        {% for c in columns %}
+        <tr data-column="{{ c.name }}"{% if c.seen_in %} data-seen="{{ c.seen_in }}"{% endif %}>
           <td><input type="checkbox" name="c.{{ c.name }}.keep" value="yes" checked aria-label="Keep {{ c.name }}"></td>
-          <td><input type="text" name="c.{{ c.name }}.name" value="{{ c.name }}" aria-label="Name of {{ c.name }}"><span class="hint">{{ c.type }}</span></td>
+          <td><input type="text" name="c.{{ c.name }}.name" value="{{ c.name }}" aria-label="Name of {{ c.name }}"><span class="hint">{{ c.type }}{% if c.seen_in and c.seen_in != "before" %} · as in {{ c.seen_in }}{% endif %}</span></td>
           <td>{% if c.meaning %}{{ c.meaning }}{% else %}<span class="hint">no meaning stated</span>{% endif %}{% if c.tags %}<span class="tags">{% for t in c.tags %}<span>{{ t }}</span>{% endfor %}</span>{% endif %}</td>
           <td><input type="text" name="c.{{ c.name }}.note" aria-label="Remark on {{ c.name }}"></td>
         </tr>
         {% endfor %}
-      </tbody>
+    {% endmacro %}
+    {% if q.proposal.columns %}
+    <table class="columns">
+      <thead><tr><th>Keep</th><th>Column</th><th>Meaning</th><th>Your remark</th></tr></thead>
+      <tbody>{{ column_rows(q.proposal.columns) }}</tbody>
     </table>
+    {% endif %}
+    {% if q.proposal.seen %}
+    <details class="seen"{% if not q.proposal.columns %} open{% endif %}>
+      <summary>{{ q.proposal.seen | length }} column{% if q.proposal.seen | length != 1 %}s{% endif %} as you saw {% if q.proposal.seen | length != 1 %}them{% else %}it{% endif %} before</summary>
+      <table class="columns">
+        <tbody>{{ column_rows(q.proposal.seen) }}</tbody>
+      </table>
+    </details>
+    {% endif %}
     <label class="field">
       <span class="name">What is missing</span>
       <input type="text" name="missing" placeholder="Columns your readers use that are not in the list">

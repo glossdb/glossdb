@@ -16,12 +16,111 @@ struct Column {
     name: String,
     data_type: String,
     facts: Map<String, Value>,
+    /// The table a person already saw this column in, as it stands now,
+    /// and left as it was.
+    seen_in: Option<String>,
 }
 
 pub struct Proposal {
     table: String,
     facts: Map<String, Value>,
     columns: Vec<Column>,
+    /// What the person answered when they last saw this table.
+    last: Option<Value>,
+}
+
+/// The columns a person changed, left out or remarked on in an answer.
+fn touched(value: &Value) -> Vec<&str> {
+    let keys = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|map| map.keys().map(String::as_str))
+    };
+    value
+        .get("drop")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(keys("rename"))
+        .chain(keys("notes"))
+        .collect()
+}
+
+/// The columns of `table` that a person has seen before as they stand
+/// now: in a table put before them earlier, this one or another, a
+/// column of the same name stated the same facts when they answered,
+/// and they left it as it was. Each with the table it was seen in, this
+/// table first.
+async fn seen(
+    lake: &Lake,
+    log: &CallLog,
+    person: &Actor,
+    table: &str,
+) -> Result<(Vec<(String, String)>, Option<Value>), String> {
+    let decided = rows(
+        lake,
+        log,
+        person,
+        "SELECT q.proposal AS tbl, arg_max(d.value, d.stated_at) AS value \
+         FROM gloss.question q JOIN gloss.decision d ON d.question_id = q.id \
+         WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
+         GROUP BY q.proposal",
+    )
+    .await?;
+    let answer_on = |tbl: &str| -> Option<Value> {
+        let row = decided
+            .iter()
+            .find(|row| row["tbl"].as_str() == Some(tbl))?;
+        serde_json::from_str(row["value"].as_str()?).ok()
+    };
+    let same = rows(
+        lake,
+        log,
+        person,
+        &format!(
+            "WITH decided AS ( \
+               SELECT q.proposal AS tbl, max(d.stated_at) AS at \
+               FROM gloss.question q JOIN gloss.decision d ON d.question_id = q.id \
+               WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
+               GROUP BY q.proposal), \
+             then_rows AS ( \
+               SELECT d.tbl, s.subject, s.key, s.value \
+               FROM decided d JOIN gloss.statement s \
+                 ON starts_with(s.subject, d.tbl || '.') AND s.stated_at <= d.at \
+               QUALIFY row_number() OVER (PARTITION BY d.tbl, s.subject, s.key \
+                                          ORDER BY s.stated_at DESC) = 1), \
+             then_ AS ( \
+               SELECT tbl, split_part(subject, '.', 3) AS column_name, \
+                      string_agg(key || '=' || value, chr(10) ORDER BY key) AS facts \
+               FROM then_rows WHERE value IS NOT NULL GROUP BY ALL), \
+             now_rows AS ( \
+               SELECT subject, key, value FROM gloss.statement \
+               WHERE starts_with(subject, {0} || '.') \
+               QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1), \
+             now_ AS ( \
+               SELECT split_part(subject, '.', 3) AS column_name, \
+                      string_agg(key || '=' || value, chr(10) ORDER BY key) AS facts \
+               FROM now_rows WHERE value IS NOT NULL GROUP BY ALL) \
+             SELECT n.column_name, t.tbl FROM now_ n JOIN then_ t USING (column_name, facts) \
+             ORDER BY (t.tbl = {0}) DESC, t.tbl",
+            quoted(table)
+        ),
+    )
+    .await?;
+    let mut found: Vec<(String, String)> = Vec::new();
+    for row in &same {
+        let (Some(column), Some(tbl)) = (row["column_name"].as_str(), row["tbl"].as_str()) else {
+            continue;
+        };
+        let left_as_it_was = answer_on(tbl).is_some_and(|value| !touched(&value).contains(&column));
+        if left_as_it_was && !found.iter().any(|(c, _)| c == column) {
+            found.push((column.to_string(), tbl.to_string()));
+        }
+    }
+    Ok((found, answer_on(table)))
 }
 
 /// A stated value as a person reads it.
@@ -79,7 +178,9 @@ pub async fn read(
             })
             .collect()
     };
+    let (seen, last) = seen(lake, log, person, table).await?;
     Ok(Some(Proposal {
+        last,
         table: table.to_string(),
         facts: facts_of(table),
         columns: declared
@@ -87,6 +188,10 @@ pub async fn read(
             .filter_map(|row| {
                 let name = row["column_name"].as_str()?.to_string();
                 Some(Column {
+                    seen_in: seen
+                        .iter()
+                        .find(|(column, _)| *column == name)
+                        .map(|(_, tbl)| tbl.clone()),
                     facts: facts_of(&format!("{table}.{name}")),
                     data_type: row["data_type"].as_str()?.to_string(),
                     name,
@@ -125,10 +230,21 @@ impl Proposal {
                     "type": c.data_type,
                     "meaning": c.facts.get("description").map(shown),
                     "tags": tags,
+                    "seen_in": c.seen_in.as_ref().map(|tbl| {
+                        if *tbl == self.table { "before" } else { tbl.as_str() }
+                    }),
                 })
             })
             .collect();
-        json!({ "table": self.table, "about": about_table, "columns": columns })
+        let (seen, open): (Vec<Value>, Vec<Value>) =
+            columns.into_iter().partition(|c| !c["seen_in"].is_null());
+        json!({
+            "table": self.table,
+            "about": about_table,
+            "columns": open,
+            "seen": seen,
+            "last": self.last.as_ref().map(given),
+        })
     }
 
     /// What the card sent: the columns dropped, renamed and remarked on,

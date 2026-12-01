@@ -55,6 +55,17 @@ write.
      the value as its `default`.
    Every question already lets the owner write a remark. Keep a form
    short enough to read.
+
+   The owner's time is what this costs. The card shows in full only
+   what they have not seen: a column they saw and left as it was is
+   folded away when the table comes back, and so is a column of
+   another table that has the same name and states the same. So:
+   - where several tables share columns, put one table before the
+     owner first, apply their answer to every table that shares those
+     columns, and only then propose the others;
+   - state the same thing the same way in every table, word for word;
+   - after a correction, change what they asked for and nothing else,
+     and put the table back once.
 3. **Write the proposal into the lake** in one call: the schema, its
    comment, each table and the comments on it and its columns. Then put
    the questions (`gloss.question`), several in one call, and call the
