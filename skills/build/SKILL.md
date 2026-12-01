@@ -63,22 +63,31 @@ the call moved: it is what the decision changed.
 ## Done
 
 Go through this list before you close. Each line is a read, not a
-feeling.
+feeling. The first four are views the lake keeps in the schema
+`quality`; the result of a call names them when they move.
 
-- **Every column of the output is covered.** For each column: which
-  check would turn red if its values went wrong at the next load? A
-  column that is only copied still has a type, a range or a list of
-  codes to hold. Add the checks that are missing.
+- **Every column of the output is covered.**
+  `SELECT * FROM quality.column_without_check` lists the columns of an
+  output that decide the rows of no check. For each: which check would
+  turn red if its values went wrong at the next load? A column that is
+  only copied still has a type, a range or a list of codes to hold. Add
+  the checks that are missing.
+- **Every assumption is put to a person.**
+  `SELECT * FROM quality.assumption_not_asked` lists the facts you
+  stated that no question is about. It is a check, so a call that
+  states such a fact says so. Ask what the owner could have decided
+  otherwise (a question with the fact's column in `subjects`); a fact
+  the documentation settles is asked too, with the passage as evidence.
+- **Nothing is loaded that nothing reads.**
+  `SELECT * FROM quality.load_not_read`. A list of file names or a text
+  you loaded to read yourself may stay; say so in the report.
+- **What waits for a person is in the report.**
+  `SELECT * FROM quality.question_open`.
 - **Every rule of the target has its check**: the key, the required
   columns, the allowed values, the references between tables.
 - **No rule lives in a query alone.** Read your views once more: a
   number, a list of codes, a date pattern or a filter written into one
   is a stated fact that the view should read.
-- **Every assumption is in the lake**: as a stated fact with its
-  reason, and as a question wherever a person could have decided
-  otherwise. Building without a single question is rare; ask yourself
-  what the owner would want to be asked.
-- **Nothing is loaded that nothing reads.**
 - **The last call's result is read**: the checks that are not green
   are either reported as faults in the data or asked about.
 

@@ -14,10 +14,12 @@ Read before you load. Another session may have done the work.
 
 ```sql
 SELECT name, location, description FROM gloss.source;
-SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND schema_name <> 'gloss';
+SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND schema_name NOT IN ('gloss', 'quality');
 SELECT subject, key, value, reason, actor_kind, decision_id FROM gloss.statement ORDER BY stated_at;
 SELECT * FROM gloss.check_state;
-SELECT * FROM gloss.question;
+SELECT * FROM quality.output;
+SELECT * FROM quality.question_open;
+SELECT * FROM quality.column_without_check;
 ```
 
 ## What a source holds

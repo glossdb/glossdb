@@ -11,6 +11,7 @@ use crate::catalog::{self, Object};
 use crate::kept::{Keeps, Kept};
 use crate::ledger::{KEY, LEDGER, LOAD, TABLE};
 use crate::lineage::{Graph, Reads};
+use crate::quality::QUALITY;
 use crate::refusal::{Refusal, refused};
 use crate::subject::Subject;
 
@@ -408,7 +409,8 @@ fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(),
 
 /// The measures every table and view has: its rows, and per column the
 /// empty values, the distinct values and, where the values add up,
-/// their sum. One read of the object.
+/// their sum. One read of the object. A view of the schema `quality`
+/// lists what is open, and its measure is how many rows it has.
 fn measure_object(
     session: &Session,
     failing: &mut BTreeMap<Subject, String>,
@@ -419,7 +421,12 @@ fn measure_object(
     };
     let mut select = vec!["count(*)::DOUBLE".to_string()];
     let mut named = vec![(object.clone(), "row_count")];
-    for (column, kind) in catalog::columns(session, object)? {
+    let columns = if object.schema == QUALITY {
+        Vec::new()
+    } else {
+        catalog::columns(session, object)?
+    };
+    for (column, kind) in columns {
         let quoted = quote_name(&column);
         let subject = object.with_column(&column);
         select.push(format!("(count(*) - count({quoted}))::DOUBLE"));

@@ -12,6 +12,8 @@
 //! - [`facts`]: a comment is a JSON object of stated facts, checked and
 //!   written to the ledger.
 //! - [`lineage`]: what flows into each column, from the bound plan.
+//! - [`quality`]: the reads on the lake's own records that a new lake
+//!   starts with, in the schema `quality`.
 //! - [`kept`] and [`results`]: a view whose comment says what the server
 //!   keeps of its result (a table, a check's count, a measure's numbers),
 //!   brought up to date in the call that changed something it reads.
@@ -26,6 +28,7 @@ pub mod facts;
 pub mod kept;
 pub mod ledger;
 pub mod lineage;
+pub mod quality;
 pub mod refusal;
 pub mod results;
 pub mod subject;
@@ -38,6 +41,7 @@ pub use actor::{Actor, ActorKind, Caller};
 pub use call::{Called, Moved, Outcome, TableChange};
 pub use glossdb_engine::{arrow, rows_as_text};
 pub use ledger::LEDGER;
+pub use quality::QUALITY;
 pub use refusal::Refusal;
 pub use results::{Brought, Check};
 pub use subject::Subject;
@@ -62,11 +66,15 @@ impl Config {
     }
 }
 
-/// The ledger, made on a lake that does not hold it yet.
-struct Setup;
+/// The ledger, made on a lake that does not hold it yet. Answers
+/// whether it made it.
+#[derive(Default)]
+struct Setup {
+    made: bool,
+}
 
 impl Write for Setup {
-    type Output = ();
+    type Output = bool;
     type Error = EngineError;
 
     fn run(&mut self, session: &Session) -> Result<Option<Commit>, EngineError> {
@@ -75,13 +83,16 @@ impl Write for Setup {
             return Ok(None);
         }
         ledger::create(session)?;
+        self.made = true;
         Ok(Some(Commit {
             author: "glossdb".to_string(),
             message: "the ledger".to_string(),
         }))
     }
 
-    fn finish(self, _: &Session, _: Option<i64>) {}
+    fn finish(self, _: &Session, _: Option<i64>) -> bool {
+        self.made
+    }
 }
 
 /// The lake, open.
@@ -92,21 +103,31 @@ pub struct Lake {
 }
 
 impl Lake {
-    /// Open the lake; a lake that does not hold the ledger gets it.
+    /// Open the lake; a lake that does not hold the ledger gets it, and
+    /// the reads of [`quality`] with it.
     pub async fn open(config: Config) -> Result<Lake, Refusal> {
         let engine = Engine::open(config.engine).await?;
-        engine.write(Setup).await?;
-        Ok(Lake {
+        let new = engine.write(Setup::default()).await?;
+        let lake = Lake {
             engine,
             row_cap: config.row_cap,
-        })
+        };
+        if new {
+            let server = Actor {
+                kind: ActorKind::Server,
+                id: "glossdb".to_string(),
+            };
+            lake.call(server, None, quality::READS, Some(quality::REASON))
+                .await?;
+        }
+        Ok(lake)
     }
 
     pub fn row_cap(&self) -> usize {
         self.row_cap
     }
 
-    /// The lake's schemas beside its own and the ledger's.
+    /// The lake's schemas beside the server's own.
     pub async fn schemas(&self) -> Result<Vec<String>, Refusal> {
         self.engine
             .read(|session| {
@@ -114,7 +135,7 @@ impl Lake {
                     .texts(
                         &format!(
                             "SELECT schema_name FROM duckdb_schemas() WHERE database_name = '{LAKE}' \
-                             AND schema_name NOT IN ('main', '{LEDGER}') ORDER BY 1"
+                             AND schema_name NOT IN ('main', '{LEDGER}', '{QUALITY}') ORDER BY 1"
                         ),
                         &[],
                     )?

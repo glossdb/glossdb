@@ -161,6 +161,15 @@ that reads something it changed: its rows, and per column the empty
 values, the distinct values and the sum of numbers. A view whose
 comment carries `measure` adds numbers of its author's own.
 
+**The lake's own state.** A new lake gets the schema `quality`: views
+over lineage, stated facts and questions that list what is open (the
+outputs, the columns of an output no check covers, the facts an agent
+stated and asked nobody about, the questions that wait, the loads
+nothing reads). The server makes them in a call of its own, so they are
+kept up to date like every view; nothing else in the server knows them.
+A plain view of that schema is measured by its row count alone, so a
+call that moves one names it. A team changes them and adds its own.
+
 ## 4. A call
 
 A call whose statements are all queries runs on a reading connection,
@@ -213,7 +222,7 @@ connection and adds one snapshot. Its stages:
 |---|---|---|
 | `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
-| `core` | the data model as types, the ledger's schema, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
+| `core` | the data model as types, the ledger's schema, the reads of the schema `quality`, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
 | `server` | the interfaces, the caller's identity, the record of calls, the skills (`skills/`, compiled in; a folder named at start adds more) | `core` |
 
 **Writes** go through one queue to one task that owns the writing

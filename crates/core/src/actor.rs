@@ -4,6 +4,8 @@
 pub enum ActorKind {
     Agent,
     Person,
+    /// The server itself, for what it puts into a new lake.
+    Server,
 }
 
 impl ActorKind {
@@ -11,6 +13,7 @@ impl ActorKind {
         match self {
             ActorKind::Agent => "agent",
             ActorKind::Person => "person",
+            ActorKind::Server => "server",
         }
     }
 }
@@ -23,7 +26,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// The author a snapshot records: `agent:<id>` or `person:<id>`.
+    /// The author a snapshot records: `agent:<id>`, `person:<id>` or `server:<id>`.
     pub fn author(&self) -> String {
         format!("{}:{}", self.kind.as_str(), self.id)
     }

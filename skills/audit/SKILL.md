@@ -29,7 +29,9 @@ shapes it is in its view's query alone. Say so, and read the query
 | Who stated each, why, since when? | `actor_kind`, `actor`, `reason`, `stated_at` of `gloss.statement` |
 | Which did a person decide? | `decision_id` of `gloss.statement`, `gloss.decision` |
 | Which checks are not green, and on which rows? | `gloss.check_state`, then the check view itself |
-| What waits for a person? | `gloss.question` without a row in `gloss.decision` |
+| What waits for a person? | `quality.question_open` |
+| What did an agent assume and ask nobody? | `quality.assumption_not_asked` |
+| Which columns of an output does no check cover? | `quality.column_without_check` |
 | What did a change move? | `gloss.drift`, `gloss.decision_effect` |
 | Who approved what, and as of when? | `gloss.approval` |
 | How was it at an earlier time? | `<table> AT (VERSION => <snapshot>)`, `lake.snapshots()` |

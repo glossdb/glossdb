@@ -234,6 +234,24 @@ third read of the table below says which columns the change reaches.
 | `SELECT * FROM gloss.question` | what was asked, by whom, when |
 | `SELECT * FROM gloss.decision`, `gloss.approval` | what a person answered and signed |
 
+## What the lake says about its own state
+
+The schema `quality` holds reads on the lake's own records: lineage,
+stated facts, questions. They are views like any other, so they are up
+to date after every call, and the result of a call names them: the
+check under `checks_not_green`, the others under `moved` with their
+`row_count`. A team changes or drops them and adds its own; a limit on
+one is a check that reads its measure
+(`gloss.measured('quality.column_without_check', 'row_count')`).
+
+| Read | Gives |
+|---|---|
+| `SELECT * FROM quality.output` | the outputs: each kept table that is no load and that no kept table reads |
+| `SELECT * FROM quality.column_without_check` | the columns of an output that decide the rows of no check, themselves or through what they flow into |
+| `SELECT * FROM quality.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
+| `SELECT * FROM quality.question_open` | the questions no person has answered |
+| `SELECT * FROM quality.load_not_read` | the loaded tables no query reads |
+
 ## Not run here
 
 - `BEGIN`, `COMMIT`, `ROLLBACK`; `SET`, `RESET`, `PRAGMA`; `ATTACH`,

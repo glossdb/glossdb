@@ -1,7 +1,7 @@
 //! The call as an agent and a person make it, on a new lake. The schema
 //! `s`, the table `t`, its columns and the property `p` carry no meaning.
 
-use glossdb_core::{Actor, ActorKind, Called, Config, Lake, Outcome, rows_as_text};
+use glossdb_core::{Actor, ActorKind, Called, Check, Config, Lake, Outcome, rows_as_text};
 
 fn agent() -> Actor {
     Actor {
@@ -38,6 +38,16 @@ async fn read(lake_: &Lake, sql: &str) -> Vec<Vec<Option<String>>> {
             .await
             .expect("the read runs"),
     )
+}
+
+/// The checks of the schema `s` a call ran: a lake has its own in
+/// `quality`, and those run too.
+fn ran(called: &Called) -> Vec<&Check> {
+    called
+        .checks
+        .iter()
+        .filter(|c| c.view.starts_with("s."))
+        .collect()
 }
 
 fn text(cells: &[&str]) -> Vec<Option<String>> {
@@ -150,7 +160,8 @@ async fn a_stated_fact_is_in_the_ledger_with_its_own_reason_and_a_query_reads_it
     // each fact carries its comment's reason, not the call's
     let ledger = read(
         &lake_,
-        "SELECT subject, key, reason, actor_kind, actor FROM gloss.statement ORDER BY subject",
+        "SELECT subject, key, reason, actor_kind, actor FROM gloss.statement \
+         WHERE schema_name = 's' ORDER BY subject",
     )
     .await;
     assert_eq!(ledger[0], text(&["s.t.a", "p", "w2", "agent", "a1"]));
@@ -216,13 +227,13 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
         )
         .await
         .unwrap();
-    assert_eq!(called.checks.len(), 1);
-    assert_eq!(called.checks[0].view, "s.c");
-    assert_eq!(called.checks[0].broken_rows, Some(1));
+    assert_eq!(ran(&called).len(), 1);
+    assert_eq!(ran(&called)[0].view, "s.c");
+    assert_eq!(ran(&called)[0].broken_rows, Some(1));
     let stored = read(
         &lake_,
         "SELECT rule, broken_rows, sample IS NOT NULL, snapshot_id FROM gloss.check_result \
-         ORDER BY checked_at DESC LIMIT 1",
+         WHERE schema_name = 's' ORDER BY checked_at DESC LIMIT 1",
     )
     .await;
     assert_eq!(stored[0][..3], text(&["k1", "1", "true"])[..]);
@@ -238,18 +249,22 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
         )
         .await
         .unwrap();
-    assert_eq!(called.checks[0].broken_rows, Some(0));
+    assert_eq!(ran(&called)[0].broken_rows, Some(0));
 
     // a check's state is its newest result; a dropped check keeps its
     // history and has no state
-    let state = "SELECT check_view, broken_rows FROM gloss.check_state";
+    let state = "SELECT check_view, broken_rows FROM gloss.check_state WHERE check_view LIKE 's.%'";
     assert_eq!(read(&lake_, state).await, vec![text(&["s.c", "0"])]);
     lake_
         .call(agent(), None, "DROP VIEW s.c", Some("r4"))
         .await
         .unwrap();
     assert!(read(&lake_, state).await.is_empty());
-    let history = read(&lake_, "SELECT count(*) FROM gloss.check_result").await;
+    let history = read(
+        &lake_,
+        "SELECT count(*) FROM gloss.check_result WHERE schema_name = 's'",
+    )
+    .await;
     assert_eq!(history[0], text(&["2"]));
 }
 
@@ -578,7 +593,7 @@ async fn a_replaced_view_or_table_keeps_its_comments_unless_the_call_writes_or_r
     let live = read(
         &lake_,
         "SELECT subject FROM (SELECT subject, value, row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) AS i \
-         FROM gloss.statement) WHERE i = 1 AND value IS NOT NULL ORDER BY subject",
+         FROM gloss.statement WHERE schema_name = 's') WHERE i = 1 AND value IS NOT NULL ORDER BY subject",
     )
     .await;
     assert_eq!(
@@ -615,7 +630,8 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
     assert!(first.moved.is_empty());
     let stored = read(
         &lake_,
-        "SELECT subject, measure, value::BIGINT FROM gloss.measurement ORDER BY ALL",
+        "SELECT subject, measure, value::BIGINT FROM gloss.measurement \
+         WHERE schema_name = 's' ORDER BY ALL",
     )
     .await;
     assert_eq!(
@@ -730,7 +746,7 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
         )
         .await
         .unwrap();
-    assert!(set.checks.iter().all(|c| c.broken_rows == Some(0)));
+    assert!(ran(&set).iter().all(|c| c.broken_rows == Some(0)));
     let missed = lake_
         .call(
             agent(),
@@ -740,8 +756,7 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
         )
         .await
         .unwrap();
-    let broken: Vec<(&str, Option<u64>)> = missed
-        .checks
+    let broken: Vec<(&str, Option<u64>)> = ran(&missed)
         .iter()
         .map(|c| (c.view.as_str(), c.broken_rows))
         .collect();
@@ -1183,14 +1198,13 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
     assert_eq!(restated.brought.len(), 1);
     assert_eq!(restated.brought[0].updated, 2);
     assert_eq!(
-        restated
-            .checks
+        ran(&restated)
             .iter()
             .map(|c| c.view.as_str())
             .collect::<Vec<_>>(),
         vec!["s.c1"]
     );
-    assert_eq!(restated.checks[0].broken_rows, Some(1));
+    assert_eq!(ran(&restated)[0].broken_rows, Some(1));
     assert_eq!(
         read(&lake_, "SELECT m FROM s.r ORDER BY a").await,
         vec![text(&["6.0"]), text(&["288.0"])]
@@ -1591,10 +1605,11 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
         )
         .await
         .unwrap();
-    assert_eq!(called.checks.len(), 2);
+    assert_eq!(ran(&called).len(), 2);
     let state = read(
         &lake_,
-        "SELECT check_view, broken_rows, error IS NOT NULL FROM gloss.check_state ORDER BY 1",
+        "SELECT check_view, broken_rows, error IS NOT NULL FROM gloss.check_state \
+         WHERE check_view LIKE 's.%' ORDER BY 1",
     )
     .await;
     assert_eq!(state[0][2], Some("true".to_string()));
@@ -1618,13 +1633,13 @@ async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catal
         )
         .await
         .unwrap();
-    assert_eq!(called.checks.len(), 1);
+    assert_eq!(ran(&called).len(), 1);
     // a write of rows changes no catalog entry
     let called = lake_
         .call(agent(), None, "INSERT INTO s.t VALUES (2)", Some("r2"))
         .await
         .unwrap();
-    assert_eq!(called.checks.len(), 0);
+    assert_eq!(ran(&called).len(), 0);
     let called = lake_
         .call(
             agent(),
@@ -1634,7 +1649,119 @@ async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catal
         )
         .await
         .unwrap();
-    assert_eq!(called.checks.len(), 1);
-    let state = read(&lake_, "SELECT broken_rows FROM gloss.check_state").await;
+    assert_eq!(ran(&called).len(), 1);
+    let state = read(
+        &lake_,
+        "SELECT broken_rows FROM gloss.check_state WHERE check_view = 's.c'",
+    )
+    .await;
     assert_eq!(state, vec![text(&["0"])]);
+}
+
+#[tokio::test]
+async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_and_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let count = |view: &'static str| {
+        let lake_ = &lake_;
+        async move {
+            read(lake_, &format!("SELECT count(*) FROM quality.{view}")).await[0][0]
+                .clone()
+                .unwrap()
+        }
+    };
+    // an output with two columns, one of which decides a check's rows
+    let built = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 1 AS a, 2.0 AS n;
+               INSERT INTO gloss.property (name, shape, description) VALUES ('p', '"DOUBLE"', 'd');
+               COMMENT ON COLUMN s.t.n IS '{"p": 3, "reason": "w1"}';
+               CREATE VIEW s.v AS SELECT a, n * gloss.fact('s.t.n', 'p')::DOUBLE AS m FROM s.t;
+               COMMENT ON VIEW s.v IS '{"table": "s.o", "key": ["a"], "reason": "w2"}';
+               CREATE VIEW s.c AS SELECT * FROM s.o WHERE m < 0;
+               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w3"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&lake_, "SELECT table_name FROM quality.output").await,
+        vec![text(&["s.o"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT column_name FROM quality.column_without_check"
+        )
+        .await,
+        vec![text(&["a"])]
+    );
+    // the fact the agent stated is put to nobody: the check says so in
+    // the call that stated it
+    let open_ = |called: &Called| {
+        called
+            .checks
+            .iter()
+            .find(|c| c.view == "quality.assumption_not_asked")
+            .and_then(|c| c.broken_rows)
+    };
+    assert_eq!(open_(&built), Some(1));
+    // the count of such a read is a measure, and a call that moves it
+    // names it
+    let covered = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.d AS SELECT * FROM s.o WHERE a IS NULL;
+               COMMENT ON VIEW s.d IS '{"check": {"rule": "k2"}, "reason": "w4"}';"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(count("column_without_check").await, "0");
+    let moved: Vec<_> = covered
+        .moved
+        .iter()
+        .filter(|m| m.subject == "quality.column_without_check")
+        .map(|m| (m.measure.as_str(), m.before, m.now))
+        .collect();
+    assert_eq!(moved, vec![("row_count", Some(1.0), Some(0.0))]);
+    // a question about the column covers the fact, and waits for a person
+    let asked = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question, alternatives) \
+             VALUES (['s.t.n'], 'q1', ['x', 'y'])",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(open_(&asked), Some(0));
+    assert_eq!(count("question_open").await, "1");
+    let id = read(&lake_, "SELECT id FROM gloss.question").await[0][0]
+        .clone()
+        .unwrap();
+    lake_
+        .call(
+            person(),
+            None,
+            &format!("INSERT INTO gloss.decision (question_id, answer) VALUES ('{id}', 'x')"),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(count("question_open").await, "0");
+    // the reads are views of the lake: a team drops one like any other
+    lake_
+        .call(
+            person(),
+            None,
+            "DROP VIEW quality.load_not_read",
+            Some("r5"),
+        )
+        .await
+        .unwrap();
 }

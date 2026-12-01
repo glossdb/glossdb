@@ -1,0 +1,92 @@
+//! The schema `quality`: reads on the lake's own records that every new
+//! lake starts with. Each is a view like any other, made in a call of
+//! the server's, so its lineage is known and its result is kept up to
+//! date as the lake changes. A team changes or drops them and adds its
+//! own.
+
+/// The schema these reads are in.
+pub const QUALITY: &str = "quality";
+
+/// Why the server made them, as the snapshot records it.
+pub const REASON: &str = "the reads on the lake's own records that every lake starts with";
+
+/// The reads, as one call.
+pub const READS: &str = r#"
+CREATE SCHEMA quality;
+
+-- an output: a kept table that is no load and that no kept table reads
+CREATE VIEW quality.output AS
+WITH kept AS (
+  SELECT DISTINCT l.subject AS table_name, l.source AS view_name,
+         EXISTS (SELECT 1 FROM gloss.lineage f
+                 WHERE f.query = l.source AND f.source_kind = 'file') AS is_load
+  FROM gloss.lineage l WHERE l.source_kind = 'query')
+SELECT k.table_name, k.view_name FROM kept k
+WHERE NOT k.is_load
+  AND NOT EXISTS (SELECT 1 FROM gloss.lineage e JOIN kept other ON other.view_name = e.query
+                  WHERE e.source_kind = 'column'
+                    AND e.source_schema || '.' || e.source_object = k.table_name);
+
+-- a column of an output that decides the rows of no check, itself or
+-- through the columns it flows into
+CREATE VIEW quality.column_without_check AS
+WITH RECURSIVE checks AS (
+  SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
+  WHERE s.key = 'check'
+    AND s.subject IN (SELECT schema_name || '.' || view_name FROM duckdb_views()
+                      WHERE database_name = current_database())),
+edge AS (
+  SELECT DISTINCT source AS src, subject AS dst, query, role
+  FROM gloss.lineage WHERE source_kind = 'column'),
+reach AS (
+  SELECT src AS col, src AS at FROM edge
+  UNION
+  SELECT r.col, e.dst FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'value'
+  WHERE e.query NOT IN (SELECT view_name FROM checks))
+SELECT o.table_name, c.column_name
+FROM quality.output o
+JOIN duckdb_columns() c ON c.database_name = current_database()
+ AND c.schema_name || '.' || c.table_name = o.table_name
+WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'rows'
+                  JOIN checks k ON k.view_name = e.query
+                  WHERE r.col = o.table_name || '.' || c.column_name);
+
+-- a loaded table that no query reads
+CREATE VIEW quality.load_not_read AS
+SELECT DISTINCT l.subject AS table_name, l.source AS view_name
+FROM gloss.lineage l
+WHERE l.source_kind = 'query'
+  AND EXISTS (SELECT 1 FROM gloss.lineage f WHERE f.query = l.source AND f.source_kind = 'file')
+  AND NOT EXISTS (SELECT 1 FROM gloss.lineage e WHERE e.source_kind = 'column'
+                    AND e.source_schema || '.' || e.source_object = l.subject);
+
+-- a question no person has answered
+CREATE VIEW quality.question_open AS
+SELECT q.id, q.subjects, q.question, q.assumed, q.actor, q.stated_at
+FROM gloss.question q
+WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
+
+-- a fact an agent stated that rests on no decision and that no question
+-- is about: neither its subject, nor a column of it, nor its table
+CREATE VIEW quality.assumption_not_asked AS
+WITH newest AS (
+  SELECT * FROM gloss.statement
+  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
+there AS (
+  SELECT schema_name, table_name AS object_name FROM duckdb_tables()
+  WHERE database_name = current_database()
+  UNION ALL
+  SELECT schema_name, view_name FROM duckdb_views() WHERE database_name = current_database())
+SELECT s.subject, s.key, s.value, s.reason, s.actor
+FROM newest s
+WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL
+  AND s.key NOT IN ('table', 'key', 'load', 'check', 'measure')
+  AND (s.object_name IS NULL
+       OR EXISTS (SELECT 1 FROM there t
+                  WHERE t.schema_name = s.schema_name AND t.object_name = s.object_name))
+  AND NOT EXISTS (SELECT 1 FROM gloss.question q, unnest(q.subjects) u(about)
+                  WHERE about = s.subject OR starts_with(about, s.subject || '.')
+                     OR starts_with(s.subject, about || '.'));
+COMMENT ON VIEW quality.assumption_not_asked IS
+  '{"check": {"rule": "a fact an agent stated rests on a decision, or a question in gloss.question names its subject"}, "reason": "what an agent assumed and put to nobody is in the figures without a person knowing of it"}';
+"#;
