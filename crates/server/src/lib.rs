@@ -249,11 +249,10 @@ async fn card_tool(
     Json(call): Json<CardCall>,
 ) -> Response {
     let (lake, log) = (&interfaces.lake, &interfaces.log);
-    let html = match call.name.as_str() {
-        card::ASK_CARD => card::questions(lake, log, &actor).await,
-        card::ASK_ANSWER => card::answer(lake, log, &actor, &call.arguments).await,
-        _ => return StatusCode::NOT_FOUND.into_response(),
-    };
+    if call.name != card::CARD {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let html = card::fragment(lake, log, &actor, &call.arguments).await;
     Json(json!({ "structuredContent": card::html(html) })).into_response()
 }
 

@@ -33,6 +33,7 @@ summary { color: var(--sub); cursor: pointer; }
 textarea { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line);
   border-radius: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; margin: 6px 0; }
 .said { margin: 0; }
+.ref { border-bottom: 1px dotted var(--sub); cursor: help; }
 .said b { color: var(--go); font-weight: 600; }
 footer { display: flex; align-items: center; justify-content: space-between; color: var(--sub); gap: 10px; }
 footer button { border-color: var(--go); }
@@ -56,10 +57,10 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   const tell = document.getElementById("tell");
   let told = false;
 
-  // a tool of the server, called by the card and not by the model; it
-  // answers with a piece of HTML
-  async function tool(name, args) {
-    const result = await app.callServerTool({ name, arguments: args });
+  // the card's own tool, which the model is not offered: `path` says
+  // what the card wants, and the answer is a piece of HTML
+  async function card(path, fields) {
+    const result = await app.callServerTool({ name: "card", arguments: { ...fields, path } });
     const html = result?.structuredContent?.html;
     if (typeof html === "string") return html;
     const text = result?.content?.[0]?.text ?? "no answer";
@@ -69,14 +70,14 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     return p.outerHTML;
   }
 
-  // fixi sends a request per fx-action; `tool:<name>` goes to the server
-  // as a tool call with the form's fields as its arguments
+  // fixi sends a request per fx-action; `card:<path>` goes to the server
+  // through the card's tool, with the form's fields
   document.addEventListener("fx:config", (evt) => {
     const cfg = evt.detail.cfg;
-    if (!cfg.action || !cfg.action.startsWith("tool:")) return;
-    const name = cfg.action.slice(5);
-    const args = Object.fromEntries(cfg.body ?? []);
-    cfg.fetch = async () => ({ text: async () => tool(name, args) });
+    if (!cfg.action || !cfg.action.startsWith("card:")) return;
+    const path = cfg.action.slice(5);
+    const fields = Object.fromEntries(cfg.body ?? []);
+    cfg.fetch = async () => ({ text: async () => card(path, fields) });
   });
   document.addEventListener("fx:before", (evt) => evt.target.closest("article")?.classList.add("fx-busy"));
   document.addEventListener("fx:finally", (evt) => evt.target.closest("article")?.classList.remove("fx-busy"));
@@ -106,7 +107,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   tell.addEventListener("click", say);
 
   async function load() {
-    main.innerHTML = await tool("ask_card", {});
+    main.innerHTML = await card("ask/questions", {});
     state();
   }
 

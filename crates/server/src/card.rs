@@ -17,10 +17,12 @@ use crate::{CallLog, wire};
 pub const ASK_URI: &str = "ui://glossdb/ask.html";
 pub const APP_MIME: &str = "text/html;profile=mcp-app";
 
-/// The tool an agent calls, and the two the card calls.
+/// The tool an agent calls, and the one a card calls: `path` names what
+/// the card wants, as a URL would, and a form's fields come with it.
 pub const ASK: &str = "ask";
-pub const ASK_CARD: &str = "ask_card";
-pub const ASK_ANSWER: &str = "ask_answer";
+pub const CARD: &str = "card";
+pub const QUESTIONS_PATH: &str = "ask/questions";
+pub const ANSWER_PATH: &str = "ask/answer";
 
 const PAGE: &str = include_str!("../assets/ask.html");
 const FIXI: &str = include_str!("../assets/vendor/fixi.js");
@@ -120,6 +122,56 @@ async fn rows(lake: &Lake, log: &CallLog, person: &Actor, sql: &str) -> Result<V
         .unwrap_or_default())
 }
 
+/// The ids a person may meet in an agent's text, each with the question
+/// it stands for: a question's own id, and the id of its decision.
+type Refs = Vec<(String, String)>;
+
+async fn refs(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Refs, String> {
+    let named = rows(
+        lake,
+        log,
+        person,
+        "SELECT q.id, q.question FROM gloss.question q \
+         UNION ALL SELECT d.id, q.question FROM gloss.decision d \
+         JOIN gloss.question q ON q.id = d.question_id",
+    )
+    .await?;
+    Ok(named
+        .iter()
+        .filter_map(|row| {
+            Some((
+                text(row, "id")?.to_string(),
+                text(row, "question")?.to_string(),
+            ))
+        })
+        .collect())
+}
+
+/// An agent's text as a person reads it: an id it names is shown as the
+/// question it stands for, the id kept as the reference behind it.
+fn prose(written: &str, refs: &Refs) -> String {
+    let mut shown = esc(written);
+    for (id, question) in refs {
+        if shown.contains(id.as_str()) {
+            let short: String = question.chars().take(60).collect();
+            let more = if question.chars().count() > 60 {
+                "…"
+            } else {
+                ""
+            };
+            shown = shown.replace(
+                id.as_str(),
+                &format!(
+                    "<span class=\"ref\" title=\"{}\">“{}{more}”</span>",
+                    esc(id),
+                    esc(&short)
+                ),
+            );
+        }
+    }
+    shown
+}
+
 const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.alternatives, q.evidence, q.assumed, \
      d.answer, d.note \
      FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
@@ -143,9 +195,9 @@ fn about(row: &Value) -> String {
 
 /// One question as the card shows it: open with its form, or answered.
 /// `now` marks an answer given in this card.
-fn article(row: &Value, now: bool) -> String {
+fn article(row: &Value, now: bool, refs: &Refs) -> String {
     let id = text(row, "id").unwrap_or_default();
-    let question = esc(text(row, "question").unwrap_or_default());
+    let question = prose(text(row, "question").unwrap_or_default(), refs);
     let head = format!("{}<h2>{question}</h2>", about(row));
     if let Some(answer) = text(row, "answer") {
         let said = match (answer, text(row, "note")) {
@@ -161,7 +213,7 @@ fn article(row: &Value, now: bool) -> String {
         );
     }
     let evidence = text(row, "evidence")
-        .map(|e| format!("<p class=\"evidence\">{}</p>", esc(e)))
+        .map(|e| format!("<p class=\"evidence\">{}</p>", prose(e, refs)))
         .unwrap_or_default();
     let assumed = text(row, "assumed");
     let mut choices = String::new();
@@ -172,7 +224,14 @@ fn article(row: &Value, now: bool) -> String {
             esc(assumed)
         ));
     }
-    for alternative in list(row, "alternatives") {
+    let alternatives = list(row, "alternatives");
+    // nothing to pick: the answer is the person's own words
+    let open = if assumed.is_none() && alternatives.is_empty() {
+        " open"
+    } else {
+        ""
+    };
+    for alternative in alternatives {
         if Some(alternative.as_str()) == assumed {
             continue;
         }
@@ -183,11 +242,11 @@ fn article(row: &Value, now: bool) -> String {
     }
     format!(
         "<article id=\"q-{id}\" data-open>{head}{evidence}\
-         <form fx-action=\"tool:{ASK_ANSWER}\" fx-method=\"POST\" fx-target=\"#q-{id}\" fx-swap=\"outerHTML\">\
+         <form fx-action=\"card:{ANSWER_PATH}\" fx-method=\"POST\" fx-target=\"#q-{id}\" fx-swap=\"outerHTML\">\
          <input type=\"hidden\" name=\"question_id\" value=\"{id}\">\
          <input type=\"hidden\" name=\"token\" value=\"{}\">\
          <div class=\"choices\">{choices}</div>\
-         <details><summary>Something else</summary>\
+         <details{open}><summary>Something else</summary>\
          <textarea name=\"note\" rows=\"3\" placeholder=\"What is right instead\"></textarea>\
          <div class=\"choices\"><button type=\"submit\" name=\"choice\" value=\"*\">Save this answer</button>\
          <button type=\"submit\" name=\"choice\" value=\"?\">I don't know</button></div>\
@@ -208,7 +267,8 @@ pub async fn questions(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Str
     if open.is_empty() {
         return Ok("<p class=\"about\">No question is open.</p>".to_string());
     }
-    Ok(open.iter().map(|row| article(row, false)).collect())
+    let refs = refs(lake, log, person).await?;
+    Ok(open.iter().map(|row| article(row, false, &refs)).collect())
 }
 
 /// How many questions no person has answered.
@@ -273,9 +333,10 @@ pub async fn answer(
         .map_err(|e| e.to_string())?;
     }
     let after = rows(lake, log, person, &one).await?;
+    let refs = refs(lake, log, person).await?;
     Ok(after
         .first()
-        .map(|row| article(row, true))
+        .map(|row| article(row, true, &refs))
         .unwrap_or_default())
 }
 
@@ -284,6 +345,20 @@ pub fn person(caller: &Actor) -> Actor {
     Actor {
         kind: ActorKind::Person,
         id: caller.id.clone(),
+    }
+}
+
+/// What a card asked for by its path.
+pub async fn fragment(
+    lake: &Lake,
+    log: &CallLog,
+    person: &Actor,
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<String, String> {
+    match arguments.get("path").and_then(Value::as_str) {
+        Some(QUESTIONS_PATH) => questions(lake, log, person).await,
+        Some(ANSWER_PATH) => answer(lake, log, person, arguments).await,
+        _ => Err("the card asked for something this server does not show".to_string()),
     }
 }
 
@@ -326,22 +401,24 @@ mod tests {
         .await
         .unwrap();
         let owner = person(&agent);
-        let shown = questions(&lake, &log, &owner).await.unwrap();
+        let mut form = serde_json::Map::new();
+        form.insert("path".into(), QUESTIONS_PATH.into());
+        let shown = fragment(&lake, &log, &owner, &form).await.unwrap();
         assert!(!shown.contains("<b>"));
         assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 1);
 
-        let mut form = serde_json::Map::new();
+        form.insert("path".into(), ANSWER_PATH.into());
         form.insert("question_id".into(), field(&shown, "question_id").into());
         form.insert("choice".into(), "y".into());
         form.insert("token".into(), "0".into());
-        assert!(answer(&lake, &log, &owner, &form).await.is_err());
+        assert!(fragment(&lake, &log, &owner, &form).await.is_err());
         assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 1);
 
         form.insert("token".into(), field(&shown, "token").into());
-        answer(&lake, &log, &owner, &form).await.unwrap();
+        fragment(&lake, &log, &owner, &form).await.unwrap();
         // a second answer from an older card changes nothing
         form.insert("choice".into(), String::new().into());
-        answer(&lake, &log, &owner, &form).await.unwrap();
+        fragment(&lake, &log, &owner, &form).await.unwrap();
         let decided = rows(
             &lake,
             &log,

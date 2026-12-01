@@ -95,8 +95,8 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
     }
 }
 
-/// The tool that puts the open questions before the person, and the two
-/// the card itself calls. A host shows the card named in `_meta` beside
+/// The tool that puts the open questions before the person, and the one
+/// a card itself calls. A host shows the card named in `_meta` beside
 /// the conversation; the card's own tools are not offered to the model.
 fn card_tools() -> Vec<Tool> {
     let none = || object(serde_json::json!({ "type": "object", "properties": {} }));
@@ -104,7 +104,9 @@ fn card_tools() -> Vec<Tool> {
         card::ASK,
         "Put the open questions before the person, as a card in the conversation. Write the \
          questions into `gloss.question` first (with `subjects`, `alternatives`, `evidence` and \
-         what you would `assumed`), then call this. The person answers in the card; each answer is \
+         what you would `assumed`), then call this. Write them for a person: no ids, and \
+         `alternatives` only where each is an answer they can pick with one click; leave them out \
+         where the answer is their own words. The person answers in the card; each answer is \
          stored as their decision in `gloss.decision`. After the call, end your turn: the person's \
          next message says that they answered. Then read `gloss.decision` and go on.",
         none(),
@@ -114,33 +116,20 @@ fn card_tools() -> Vec<Tool> {
         "ui/resourceUri": card::ASK_URI,
         "openai/outputTemplate": card::ASK_URI,
     }))));
-    let hidden = || {
-        Some(MetaObject(object(
-            serde_json::json!({ "ui": { "visibility": ["app"] } }),
-        )))
-    };
-    let mut shown = Tool::new(
-        card::ASK_CARD,
-        "The card's own: the open questions as HTML.",
-        none(),
-    );
-    shown.meta = hidden();
-    let mut answer = Tool::new(
-        card::ASK_ANSWER,
-        "The card's own: a person's answer to one question.",
+    let mut own = Tool::new(
+        card::CARD,
+        "A card's own: what it shows, as HTML, by `path`.",
         object(serde_json::json!({
             "type": "object",
-            "properties": {
-                "question_id": { "type": "string" },
-                "token": { "type": "string" },
-                "choice": { "type": "string" },
-                "note": { "type": "string" }
-            },
-            "required": ["question_id", "token"]
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"],
+            "additionalProperties": { "type": "string" }
         })),
     );
-    answer.meta = hidden();
-    vec![ask, shown, answer]
+    own.meta = Some(MetaObject(object(
+        serde_json::json!({ "ui": { "visibility": ["app"] } }),
+    )));
+    vec![ask, own]
 }
 
 impl LakeMcp {
@@ -165,12 +154,8 @@ impl LakeMcp {
                 ))]),
                 Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
             },
-            card::ASK_CARD | card::ASK_ANSWER => {
-                let html = if name == card::ASK_CARD {
-                    card::questions(&self.lake, &self.log, &person).await
-                } else {
-                    card::answer(&self.lake, &self.log, &person, arguments).await
-                };
+            card::CARD => {
+                let html = card::fragment(&self.lake, &self.log, &person, arguments).await;
                 let mut result = CallToolResult::success(vec![ContentBlock::text("shown")]);
                 result.structured_content = Some(card::html(html));
                 result
