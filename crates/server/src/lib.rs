@@ -10,6 +10,7 @@
 
 #![warn(clippy::unwrap_used)]
 
+pub mod card;
 mod mcp;
 pub mod skills;
 mod wire;
@@ -209,6 +210,53 @@ async fn stamp(
     next.run(request).await
 }
 
+/// What stands in for a chat's bridge when a card is opened as a page:
+/// the card's tools over HTTP, and the line it would put into the
+/// conversation shown under it.
+const PAGE_HOST: &str = r#"globalThis.ExtApps = { App: class {
+  async connect() {}
+  getHostContext() { return { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" }; }
+  async callServerTool(call) {
+    const response = await fetch("/card/tool", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(call) });
+    return response.json();
+  }
+  sendMessage(message) {
+    const said = document.createElement("p");
+    said.id = "said";
+    said.className = "about";
+    said.textContent = message.content[0].text;
+    document.body.append(said);
+  }
+} };"#;
+
+/// The card as a page of its own.
+async fn card_page() -> Response {
+    axum::response::Html(card::page(Some(PAGE_HOST))).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct CardCall {
+    name: String,
+    #[serde(default)]
+    arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One of the card's tools, called by the page.
+async fn card_tool(
+    State(interfaces): State<Interfaces>,
+    Extension(Caller(actor)): Extension<Caller>,
+    Json(call): Json<CardCall>,
+) -> Response {
+    let (lake, log) = (&interfaces.lake, &interfaces.log);
+    let html = match call.name.as_str() {
+        card::ASK_CARD => card::questions(lake, log, &actor).await,
+        card::ASK_ANSWER => card::answer(lake, log, &actor, &call.arguments).await,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    Json(json!({ "structuredContent": card::html(html) })).into_response()
+}
+
 /// The interfaces, served open: a fixed name in place of a verified one,
 /// the interface still saying which kind of caller speaks.
 pub fn router(
@@ -247,6 +295,8 @@ pub fn router(
         .route("/", get(schemas))
         .route("/query", post(query))
         .route("/{schema}/query", post(query))
+        .route("/card/ask", get(card_page))
+        .route("/card/tool", post(card_tool))
         .with_state(interfaces)
         .layer(axum::middleware::from_fn(
             |request: axum::extract::Request, next: axum::middleware::Next| {

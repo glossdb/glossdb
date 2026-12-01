@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Questions</title>
+<style>
+:root {
+  --ink: var(--color-text-primary, #14171c);
+  --sub: var(--color-text-secondary, #5a6270);
+  --line: var(--color-border-default, #d9dde3);
+  --fill: var(--color-background-secondary, #f4f5f7);
+  --go: #1f6f4a;
+}
+:root.dark { --ink: #e8eaed; --sub: #9aa3b0; --line: #353b45; --fill: #1e232b; --go: #5fc08f; }
+html, body { background: transparent; color: var(--ink); margin: 0; }
+body { font: 14px/1.45 var(--font-sans, system-ui, sans-serif); padding: 4px 2px; }
+article { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 0 0 10px; }
+article.done { background: var(--fill); }
+.about { color: var(--sub); font-size: 12px; margin: 0 0 4px; }
+.about code { font-size: 12px; }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.evidence { color: var(--sub); margin: 0 0 8px; white-space: pre-wrap; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer; text-align: left; }
+button:hover { background: var(--fill); }
+button.assumed { border-color: var(--go); }
+button.assumed::before { content: "✓ "; color: var(--go); }
+details { margin: 8px 0 0; }
+summary { color: var(--sub); cursor: pointer; }
+textarea { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line);
+  border-radius: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; margin: 6px 0; }
+.said { margin: 0; }
+.said b { color: var(--go); font-weight: 600; }
+footer { display: flex; align-items: center; justify-content: space-between; color: var(--sub); gap: 10px; }
+footer button { border-color: var(--go); }
+.fx-busy { opacity: .55; pointer-events: none; }
+.problem { color: #b3261e; }
+</style>
+</head>
+<body>
+<div id="main"></div>
+<footer><span id="count"></span><button id="tell" type="button" hidden>Tell the agent</button></footer>
+<script>
+/*__FIXI__*/
+</script>
+<script type="module">
+/*__BRIDGE__*/
+const { App, applyHostStyleVariables } = globalThis.ExtApps;
+(async () => {
+  const app = new App({ name: "glossdb questions", version: "1" }, {}, { autoResize: true });
+  const main = document.getElementById("main");
+  const count = document.getElementById("count");
+  const tell = document.getElementById("tell");
+  let told = false;
+
+  // a tool of the server, called by the card and not by the model; it
+  // answers with a piece of HTML
+  async function tool(name, args) {
+    const result = await app.callServerTool({ name, arguments: args });
+    const html = result?.structuredContent?.html;
+    if (typeof html === "string") return html;
+    const text = result?.content?.[0]?.text ?? "no answer";
+    const p = document.createElement("p");
+    p.className = "problem";
+    p.textContent = text;
+    return p.outerHTML;
+  }
+
+  // fixi sends a request per fx-action; `tool:<name>` goes to the server
+  // as a tool call with the form's fields as its arguments
+  document.addEventListener("fx:config", (evt) => {
+    const cfg = evt.detail.cfg;
+    if (!cfg.action || !cfg.action.startsWith("tool:")) return;
+    const name = cfg.action.slice(5);
+    const args = Object.fromEntries(cfg.body ?? []);
+    cfg.fetch = async () => ({ text: async () => tool(name, args) });
+  });
+  document.addEventListener("fx:before", (evt) => evt.target.closest("article")?.classList.add("fx-busy"));
+  document.addEventListener("fx:finally", (evt) => evt.target.closest("article")?.classList.remove("fx-busy"));
+  new MutationObserver(() => state()).observe(document.getElementById("main"), { childList: true });
+
+  function state() {
+    const open = main.querySelectorAll("article[data-open]").length;
+    const done = main.querySelectorAll("article.done[data-now]").length;
+    count.textContent = open ? `${open} open` : (main.children.length ? "All answered" : "");
+    tell.hidden = done === 0 || told;
+    if (open === 0 && done > 0 && !told) say();
+  }
+
+  // the person's turn is over: one line into the conversation
+  function say() {
+    told = true;
+    tell.hidden = true;
+    const done = [...main.querySelectorAll("article.done[data-now]")];
+    const corrected = done.filter((a) => a.dataset.answer !== "confirmed").length;
+    const open = main.querySelectorAll("article[data-open]").length;
+    const text = `I answered ${done.length} of your questions in the card` +
+      (corrected ? `, ${corrected} not as you assumed` : "") +
+      (open ? `; ${open} stay open` : "") +
+      ". Read my decisions in gloss.decision and go on.";
+    app.sendMessage({ role: "user", content: [{ type: "text", text }] });
+  }
+  tell.addEventListener("click", say);
+
+  async function load() {
+    main.innerHTML = await tool("ask_card", {});
+    state();
+  }
+
+  function host(ctx) {
+    document.documentElement.classList.toggle("dark", ctx?.theme === "dark");
+    if (ctx?.styles?.variables && applyHostStyleVariables) applyHostStyleVariables(ctx.styles.variables);
+  }
+  app.onhostcontextchanged = host;
+  app.ontoolresult = () => { told = false; load(); };
+  await app.connect();
+  host(app.getHostContext?.());
+  await load();
+})();
+</script>
+</body>
+</html>

@@ -8,7 +8,7 @@ use rmcp::handler::server::skill_catalog::SkillCatalog;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
     GetSkillResult, Implementation, InitializeRequestParams, InitializeResult, ListResourcesResult,
-    ListSkillsResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ListSkillsResult, ListToolsResult, MetaObject, PaginatedRequestParams, ProtocolVersion,
     ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestParams,
     ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
     ServerConfig, Tool,
@@ -18,7 +18,7 @@ use rmcp::{ErrorData as McpError, ServerHandler};
 
 use glossdb_core::{Actor, Caller, Lake};
 
-use crate::{CallLog, wire};
+use crate::{CallLog, card, wire};
 
 /// The page an agent reads first.
 pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
@@ -87,6 +87,99 @@ impl LakeMcp {
     }
 }
 
+/// A JSON object literal, as the library takes one.
+fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map,
+        _ => unreachable!("literal object"),
+    }
+}
+
+/// The tool that puts the open questions before the person, and the two
+/// the card itself calls. A host shows the card named in `_meta` beside
+/// the conversation; the card's own tools are not offered to the model.
+fn card_tools() -> Vec<Tool> {
+    let none = || object(serde_json::json!({ "type": "object", "properties": {} }));
+    let mut ask = Tool::new(
+        card::ASK,
+        "Put the open questions before the person, as a card in the conversation. Write the \
+         questions into `gloss.question` first (with `subjects`, `alternatives`, `evidence` and \
+         what you would `assumed`), then call this. The person answers in the card; each answer is \
+         stored as their decision in `gloss.decision`. After the call, end your turn: the person's \
+         next message says that they answered. Then read `gloss.decision` and go on.",
+        none(),
+    );
+    ask.meta = Some(MetaObject(object(serde_json::json!({
+        "ui": { "resourceUri": card::ASK_URI },
+        "ui/resourceUri": card::ASK_URI,
+        "openai/outputTemplate": card::ASK_URI,
+    }))));
+    let hidden = || {
+        Some(MetaObject(object(
+            serde_json::json!({ "ui": { "visibility": ["app"] } }),
+        )))
+    };
+    let mut shown = Tool::new(
+        card::ASK_CARD,
+        "The card's own: the open questions as HTML.",
+        none(),
+    );
+    shown.meta = hidden();
+    let mut answer = Tool::new(
+        card::ASK_ANSWER,
+        "The card's own: a person's answer to one question.",
+        object(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "question_id": { "type": "string" },
+                "token": { "type": "string" },
+                "choice": { "type": "string" },
+                "note": { "type": "string" }
+            },
+            "required": ["question_id", "token"]
+        })),
+    );
+    answer.meta = hidden();
+    vec![ask, shown, answer]
+}
+
+impl LakeMcp {
+    /// A call of one of the card's tools.
+    async fn card_call(
+        &self,
+        request: &CallToolRequestParams,
+        caller: &Actor,
+    ) -> Option<CallToolResult> {
+        let person = card::person(caller);
+        let none = serde_json::Map::new();
+        let arguments = request.arguments.as_ref().unwrap_or(&none);
+        let name: &str = &request.name;
+        Some(match name {
+            card::ASK => match card::open_count(&self.lake, &self.log, &person).await {
+                Ok(0) => CallToolResult::success(vec![ContentBlock::text(
+                    "No question is open. Write the questions into gloss.question first.",
+                )]),
+                Ok(open) => CallToolResult::success(vec![ContentBlock::text(format!(
+                    "{open} open questions are before the person in a card. End your turn and \
+                     wait for their message; then read gloss.decision."
+                ))]),
+                Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+            },
+            card::ASK_CARD | card::ASK_ANSWER => {
+                let html = if name == card::ASK_CARD {
+                    card::questions(&self.lake, &self.log, &person).await
+                } else {
+                    card::answer(&self.lake, &self.log, &person, arguments).await
+                };
+                let mut result = CallToolResult::success(vec![ContentBlock::text("shown")]);
+                result.structured_content = Some(card::html(html));
+                result
+            }
+            _ => return None,
+        })
+    }
+}
+
 impl ServerHandler for LakeMcp {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(
@@ -124,8 +217,10 @@ impl ServerHandler for LakeMcp {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        let mut tools = vec![self.tool(bound(&context).as_deref())];
+        tools.extend(card_tools());
         Ok(ListToolsResult {
-            tools: vec![self.tool(bound(&context).as_deref())],
+            tools,
             ..Default::default()
         })
     }
@@ -141,6 +236,11 @@ impl ServerHandler for LakeMcp {
                 .with_mime_type("text/markdown")
                 .with_size(REFERENCE.len() as u64),
         ];
+        resources.push(
+            Resource::new(card::ASK_URI, "questions")
+                .with_description("The card a person answers the open questions in.")
+                .with_mime_type(card::APP_MIME),
+        );
         resources.extend(self.skills.resources());
         Ok(ListResourcesResult {
             resources,
@@ -177,6 +277,13 @@ impl ServerHandler for LakeMcp {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
+        if request.uri == card::ASK_URI {
+            return Ok(ReadResourceResult::new(vec![
+                ResourceContents::text(card::page(None), request.uri)
+                    .with_mime_type(card::APP_MIME),
+            ])
+            .into());
+        }
         if request.uri != REFERENCE_URI {
             return self
                 .skills
@@ -197,6 +304,9 @@ impl ServerHandler for LakeMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        if let Some(result) = self.card_call(&request, &caller(&context)?).await {
+            return Ok(result.into());
+        }
         if request.name != "sql" {
             return Err(McpError::invalid_params(
                 format!("unknown tool `{}`", request.name),
