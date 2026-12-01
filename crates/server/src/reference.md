@@ -166,7 +166,8 @@ without a form is answered in the person's own words.
 
 The tool `ask` puts the open questions before the person, as a card
 in the conversation; they answer there. An answer is `confirmed` (as
-assumed), `corrected` (otherwise), `answered` (nothing was assumed) or
+assumed, nothing added), `corrected` (an assumption changed),
+`answered` (nothing assumed was changed, and the person said more) or
 `unknown`. `value` holds the fields as JSON, `note` what the person
 wrote beside them, or in place of them where no field fitted.
 

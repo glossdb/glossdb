@@ -31,6 +31,17 @@ struct Field {
     default: Option<Value>,
 }
 
+/// How an answer stands to what the agent assumed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    /// Every assumed value was kept and nothing was added.
+    AsAssumed,
+    /// An assumed value was changed.
+    Changed,
+    /// Nothing assumed was changed, and the person said more.
+    Beyond,
+}
+
 pub struct Form {
     fields: Vec<Field>,
 }
@@ -315,21 +326,28 @@ impl Form {
             .collect()
     }
 
-    /// What the form sent, as the fields' values, and whether every
-    /// field the agent assumed a value for still holds it; none of that
-    /// where nothing was assumed.
-    pub fn read(&self, sent: &Map<String, Value>) -> Result<(Value, Option<bool>), String> {
+    /// What the form sent, as the fields' values, and how it stands to
+    /// what the agent assumed.
+    pub fn read(&self, sent: &Map<String, Value>) -> Result<(Value, Stands), String> {
         let mut values = Map::new();
-        let mut as_assumed = true;
+        let (mut kept, mut added) = (true, false);
         for field in &self.fields {
             let value = field.read(sent)?;
-            // a field the agent assumed nothing for is filled in, not corrected
-            as_assumed &= field.default.is_none() || value == field.default;
+            match &field.default {
+                Some(_) => kept &= value == field.default,
+                // a box left unticked says nothing
+                None => added |= value.as_ref().is_some_and(|v| *v != Value::Bool(false)),
+            }
             if let Some(value) = value {
                 values.insert(field.name.clone(), value);
             }
         }
-        Ok((Value::Object(values), self.assumes().then_some(as_assumed)))
+        let stands = match (self.assumes(), kept, added) {
+            (true, false, _) => Stands::Changed,
+            (true, true, false) => Stands::AsAssumed,
+            _ => Stands::Beyond,
+        };
+        Ok((Value::Object(values), stands))
     }
 
     /// A stored answer as a person reads it: each field with its value.

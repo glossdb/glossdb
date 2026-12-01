@@ -295,9 +295,10 @@ pub async fn answer(
             (if assumed { "corrected" } else { "answered" }, None)
         }
         (_, Some(form)) => match form.read(arguments) {
-            Ok((value, Some(true))) => ("confirmed", Some(value)),
-            Ok((value, Some(false))) => ("corrected", Some(value)),
-            Ok((value, None)) => ("answered", Some(value)),
+            Ok((value, form::Stands::AsAssumed)) if note.is_none() => ("confirmed", Some(value)),
+            Ok((value, form::Stands::Changed)) => ("corrected", Some(value)),
+            // nothing assumed was changed, and the person said more
+            Ok((value, _)) => ("answered", Some(value)),
             // the form again, saying what to change
             Err(problem) => return articles(&before, false, &refs, Some(&problem)),
         },
