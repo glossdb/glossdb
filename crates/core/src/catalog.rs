@@ -16,7 +16,9 @@ pub struct Object {
     pub id: String,
 }
 
-/// Every comment in the lake outside the ledger's schema, by subject.
+/// Every comment in the lake outside the ledger's schema, by subject. A
+/// schema's comment is the newest row a caller wrote for it in the
+/// ledger: the engine holds none for a schema.
 pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineError> {
     let sql = format!(
         "SELECT schema_name, table_name, column_name, comment FROM duckdb_columns() \
@@ -26,8 +28,12 @@ pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineEr
          UNION ALL SELECT schema_name, view_name, NULL, comment FROM duckdb_views() \
            WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND NOT internal \
              AND comment IS NOT NULL \
-         UNION ALL SELECT schema_name, NULL, NULL, comment FROM duckdb_schemas() \
-           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND comment IS NOT NULL"
+         UNION ALL SELECT schema_name, NULL, NULL, comment FROM ( \
+           SELECT schema_name, comment FROM {LAKE}.{LEDGER}.schema_comment \
+           QUALIFY row_number() OVER (PARTITION BY schema_name \
+                                      ORDER BY snapshot_id DESC NULLS FIRST, rowid DESC) = 1) \
+           WHERE comment IS NOT NULL AND schema_name <> '{LEDGER}' AND schema_name IN ( \
+             SELECT schema_name FROM duckdb_schemas() WHERE database_name = '{LAKE}')"
     );
     Ok(session
         .texts(&sql, &[])?

@@ -21,6 +21,27 @@ use crate::refusal::{Refusal, refused};
 use crate::results::{self, Brought, Changed, Check, UpToDate};
 use crate::subject::Subject;
 
+/// A call's statements, one by one. The engine takes no comment on a
+/// schema and says nothing of such a statement but that; the refusal
+/// says where the comment goes.
+fn pieces(session: &Session, statements: &str) -> Result<Vec<glossdb_engine::Piece>, Refusal> {
+    session.pieces(statements).map_err(|e| {
+        if e.to_string().contains("comments to schemas") {
+            refused(
+                "schema_comment",
+                format!(
+                    "the engine takes no comment on a schema. Write it as a row, and it is the \
+                     schema's comment: INSERT INTO {LEDGER}.schema_comment (schema_name, comment) \
+                     VALUES ('<schema>', '{{\"<property>\": <value>, \"reason\": \"<why>\"}}'). \
+                     A row replaces the one before it, so it carries all its keys."
+                ),
+            )
+        } else {
+            e.into()
+        }
+    })
+}
+
 /// What one statement produced.
 #[derive(Debug)]
 pub enum Outcome {
@@ -542,7 +563,7 @@ impl Call {
 
     fn stages(&mut self, session: &Session, reason: &str) -> Result<Ran, Refusal> {
         enter(session, self.schema.as_deref())?;
-        let pieces = session.pieces(&self.statements)?;
+        let pieces = pieces(session, &self.statements)?;
         let seen = session.snapshot()?;
         let comments = catalog::comments(session)?;
         let made = catalog::objects(session)?;
@@ -628,9 +649,26 @@ impl Call {
         );
         self.failing = std::mem::take(&mut changed.failing);
         let up = up?;
+        // a kept table brought to its view's columns lost those the view
+        // no longer returns, and with them their comments: those facts
+        // are withdrawn, and a person's are not an agent's to withdraw
+        let settled = catalog::comments(session)?;
+        let lost =
+            facts::changes(session, &self.actor, &after, &settled).map_err(|e| match e.code() {
+                Some("stated_by_a_person") => refused(
+                    "agreed_column",
+                    format!(
+                        "a view no longer returns a column of its table as it was agreed, in name \
+                         or in type, and the column's facts are a person's: {e} A view that fills \
+                         an agreed table returns its columns with their types."
+                    ),
+                ),
+                _ => e,
+            })?;
+        facts::record(session, &self.actor, reason, &lost)?;
         Ok(Ran {
             outcomes,
-            stated: stated.len(),
+            stated: stated.len() + lost.len(),
             carried_over,
             up,
             touched: changed
@@ -800,7 +838,7 @@ pub(crate) fn read(
     cap: usize,
 ) -> Result<Option<Called>, Refusal> {
     enter(session, schema)?;
-    let pieces = session.pieces(statements)?;
+    let pieces = pieces(session, statements)?;
     if pieces
         .iter()
         .any(|p| !matches!(p.parsed, Parsed::Select | Parsed::Set))

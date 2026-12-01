@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glossdb_engine::{LAKE, Session, quote_name, quote_text};
 
 use crate::catalog::{self, Object};
+use crate::contract::CONTRACT;
 use crate::kept::{Keeps, Kept};
 use crate::ledger::{KEY, LEDGER, LOAD, TABLE};
 use crate::lineage::{Graph, Reads};
@@ -409,8 +410,8 @@ fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(),
 
 /// The measures every table and view has: its rows, and per column the
 /// empty values, the distinct values and, where the values add up,
-/// their sum. One read of the object. A view of the schema `quality`
-/// lists what is open, and its measure is how many rows it has.
+/// their sum. One read of the object. A view of the schemas
+/// `quality` and `contract` is measured by how many rows it has.
 fn measure_object(
     session: &Session,
     failing: &mut BTreeMap<Subject, String>,
@@ -421,7 +422,7 @@ fn measure_object(
     };
     let mut select = vec!["count(*)::DOUBLE".to_string()];
     let mut named = vec![(object.clone(), "row_count")];
-    let columns = if object.schema == QUALITY {
+    let columns = if object.schema == QUALITY || object.schema == CONTRACT {
         Vec::new()
     } else {
         catalog::columns(session, object)?
@@ -578,13 +579,21 @@ pub fn bring_up_to_date(
                 .views
                 .get(&one.view)
                 .is_some_and(|reads| reads.results.contains(table));
-        if exists && !own {
+        // a table declared before its view is filled by it, while it is
+        // empty: what was agreed comes first, the rows follow
+        if exists
+            && !own
+            && count(
+                session,
+                &format!("SELECT count(*) FROM {}", table.from().unwrap_or_default()),
+            )? > 0
+        {
             return Err(refused(
                 "table_exists",
                 format!(
-                    "`{TABLE}` on {} names {table}, which is there already and does not hold \
-                     this view's rows. Name a table that is not there yet: the server creates \
-                     it.",
+                    "`{TABLE}` on {} names {table}, which is there already and holds rows that \
+                     are not this view's. Name a table that is not there yet, or one that was \
+                     declared and is still empty.",
                     one.view
                 ),
             ));

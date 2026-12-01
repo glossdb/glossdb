@@ -33,6 +33,7 @@ pub const LOAD: &str = "load";
 pub const STAMPED: &[(&str, bool, bool)] = &[
     ("property", false, false),
     ("source", false, false),
+    ("schema_comment", false, false),
     ("load", true, false),
     ("relationship", true, false),
     ("question", true, false),
@@ -79,6 +80,9 @@ fn statements() -> Vec<String> {
         format!("CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR, {WHO})"),
         // a source: a place outside the lake that a load reads under
         format!("CREATE TABLE gloss.source (name VARCHAR, location VARCHAR, description VARCHAR, {WHO})"),
+        // a schema's comment, each time one was written: the engine keeps
+        // none for a schema. The newest row is the comment.
+        format!("CREATE TABLE gloss.schema_comment (schema_name VARCHAR, comment VARCHAR, {WHO})"),
         // a load asked for: the kept query whose table is to be read
         // again from its source
         format!("CREATE TABLE gloss.load (id VARCHAR, query VARCHAR, note VARCHAR, {WHO})"),

@@ -1847,3 +1847,158 @@ async fn a_comment_names_one_decision_per_property_where_its_facts_rest_on_diffe
         .unwrap_err();
     assert_eq!(refused.code(), Some("stated_by_a_person"));
 }
+
+/// The check `view` among those a call ran, with the rows it found.
+fn found(called: &Called, view: &str) -> Option<u64> {
+    called
+        .checks
+        .iter()
+        .find(|c| c.view == view)
+        .and_then(|c| c.broken_rows)
+}
+
+#[tokio::test]
+async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    // the engine takes no comment on a schema: the refusal names the row
+    let refused = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA c; COMMENT ON SCHEMA c IS '{}'",
+            Some("r0"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("schema_comment"));
+
+    let on_schema = |more: &str| {
+        format!(
+            r#"INSERT INTO gloss.schema_comment (schema_name, comment) VALUES ('c',
+               '{{"purpose": "p1", "usage": "u1", "limitations": "l1", "owner": "o1",
+                 "sla": {{"frequency": "f1", "latency": "l1"}}, "instructions": "i1",
+                 "constraints": ["k1"], "reason": "w1"{more}}}');"#
+        )
+    };
+    let on_table = |more: &str| {
+        format!(
+            r#"COMMENT ON TABLE c.t IS '{{"grain": "g1", "key": ["a"], "reason": "w1"{more}}}';
+               COMMENT ON COLUMN c.t.a IS '{{"description": "d1", "required": true, "reason": "w1"{more}}}';
+               COMMENT ON COLUMN c.t.n IS '{{"description": "d2", "unit": "x", "reason": "w1"{more}}}';"#
+        )
+    };
+    // the agent proposes: nothing is agreed, and nothing is built
+    let proposed = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                "CREATE SCHEMA c; CREATE TABLE c.t (a INTEGER, n DOUBLE); {} {} \
+                 INSERT INTO gloss.question (subjects, question) VALUES (['c'], 'q1');",
+                on_schema(""),
+                on_table("")
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found(&proposed, "contract.item_open"), Some(13));
+    assert_eq!(found(&proposed, "contract.table_not_built"), Some(1));
+    lake_
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'yes' FROM gloss.question",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&lake_, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+    let rests = format!(r#", "decision": "{decision}""#);
+    let agreed = lake_
+        .call(
+            agent(),
+            None,
+            &format!("{} {}", on_schema(&rests), on_table(&rests)),
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found(&agreed, "contract.item_open"), Some(0));
+
+    // a kept view fills the declared table, and the terms stay on it
+    let built = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE TABLE s.raw AS SELECT 1 AS a, 2.0::DOUBLE AS n;
+               CREATE VIEW c.v AS SELECT a, n FROM s.raw;
+               COMMENT ON VIEW c.v IS '{"table": "c.t", "key": ["a"], "reason": "w2"}';"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(built.brought.len(), 1);
+    assert!(!built.brought[0].created);
+    assert_eq!(built.brought[0].inserted, 1);
+    assert_eq!(found(&built, "contract.table_not_built"), Some(0));
+    assert_eq!(
+        read(&lake_, "SELECT count(*) FROM contract.term WHERE agreed").await[0],
+        text(&["13"])
+    );
+    assert_eq!(
+        read(&lake_, "SELECT table_name, contract FROM quality.output").await,
+        vec![text(&["c.t", "c"])]
+    );
+
+    // the contract reads as one document
+    let document = read(
+        &lake_,
+        "SELECT document->>'status', document->'schema'->0->>'physicalName', \
+                json_array_length(document->'schema'->0->'properties'), \
+                document->'schema'->0->'properties'->0->>'primaryKey' \
+         FROM contract.odcs WHERE contract = 'c'",
+    )
+    .await;
+    assert_eq!(document, vec![text(&["active", "c.t", "2", "true"])]);
+
+    // what a person agreed is not an agent's to change
+    let term = lake_
+        .call(
+            agent(),
+            None,
+            &on_schema("").replace("p1", "p2"),
+            Some("r5"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(term.code(), Some("stated_by_a_person"));
+
+    // nor is an agreed column an agent's to drop through its view
+    let dropped = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE OR REPLACE VIEW c.v AS SELECT a FROM s.raw",
+            Some("r5"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(dropped.code(), Some("agreed_column"));
+
+    // a kept table outside a contract is an output nobody agreed
+    let outside = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s.v AS SELECT a FROM s.raw;
+               COMMENT ON VIEW s.v IS '{"table": "s.o", "reason": "w3"}';"#,
+            Some("r6"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found(&outside, "quality.output_without_contract"), Some(1));
+}

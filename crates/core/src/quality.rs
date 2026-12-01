@@ -2,7 +2,7 @@
 //! lake starts with. Each is a view like any other, made in a call of
 //! the server's, so its lineage is known and its result is kept up to
 //! date as the lake changes. A team changes or drops them and adds its
-//! own.
+//! own. They read the schema `contract`, which is made first.
 
 /// The schema these reads are in.
 pub const QUALITY: &str = "quality";
@@ -14,18 +14,28 @@ pub const REASON: &str = "the reads on the lake's own records that every lake st
 pub const READS: &str = r#"
 CREATE SCHEMA quality;
 
--- an output: a kept table that is no load and that no kept table reads
+-- an output: a table of a contract, or a kept table that is no load
+-- and that no kept table reads
 CREATE VIEW quality.output AS
 WITH kept AS (
   SELECT DISTINCT l.subject AS table_name, l.source AS view_name,
          EXISTS (SELECT 1 FROM gloss.lineage f
                  WHERE f.query = l.source AND f.source_kind = 'file') AS is_load
-  FROM gloss.lineage l WHERE l.source_kind = 'query')
-SELECT k.table_name, k.view_name FROM kept k
-WHERE NOT k.is_load
-  AND NOT EXISTS (SELECT 1 FROM gloss.lineage e JOIN kept other ON other.view_name = e.query
-                  WHERE e.source_kind = 'column'
-                    AND e.source_schema || '.' || e.source_object = k.table_name);
+  FROM gloss.lineage l WHERE l.source_kind = 'query'),
+agreed AS (SELECT subject AS table_name, contract FROM contract.subject WHERE stated_on = 'table')
+SELECT coalesce(a.table_name, k.table_name) AS table_name, k.view_name, a.contract
+FROM kept k FULL JOIN agreed a USING (table_name)
+WHERE a.table_name IS NOT NULL
+   OR (NOT k.is_load
+       AND NOT EXISTS (SELECT 1 FROM gloss.lineage e JOIN kept other ON other.view_name = e.query
+                       WHERE e.source_kind = 'column'
+                         AND e.source_schema || '.' || e.source_object = k.table_name));
+
+-- an output that is in no contract
+CREATE VIEW quality.output_without_contract AS
+SELECT table_name, view_name FROM quality.output WHERE contract IS NULL;
+COMMENT ON VIEW quality.output_without_contract IS
+  '{"check": {"rule": "every output is a table of a contract: of a schema that states its purpose"}, "reason": "an output nobody agreed has no owner, no meaning a reader can rely on and no rule it is held to"}';
 
 -- a column of an output that decides the rows of no check, itself or
 -- through the columns it flows into

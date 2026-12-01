@@ -12,6 +12,8 @@
 //! - [`facts`]: a comment is a JSON object of stated facts, checked and
 //!   written to the ledger.
 //! - [`lineage`]: what flows into each column, from the bound plan.
+//! - [`contract`]: a data contract as stated facts on a schema, its
+//!   tables and their columns, and the reads on them.
 //! - [`quality`]: the reads on the lake's own records that a new lake
 //!   starts with, in the schema `quality`.
 //! - [`kept`] and [`results`]: a view whose comment says what the server
@@ -24,6 +26,7 @@ pub mod actor;
 pub mod admit;
 pub mod call;
 pub mod catalog;
+pub mod contract;
 pub mod facts;
 pub mod kept;
 pub mod ledger;
@@ -39,6 +42,7 @@ use glossdb_engine::{Commit, Engine, EngineError, LAKE, Session, Write};
 
 pub use actor::{Actor, ActorKind, Caller};
 pub use call::{Called, Moved, Outcome, TableChange};
+pub use contract::CONTRACT;
 pub use glossdb_engine::{arrow, rows_as_text};
 pub use ledger::LEDGER;
 pub use quality::QUALITY;
@@ -117,6 +121,13 @@ impl Lake {
                 kind: ActorKind::Server,
                 id: "glossdb".to_string(),
             };
+            lake.call(
+                server.clone(),
+                None,
+                contract::READS,
+                Some(contract::REASON),
+            )
+            .await?;
             lake.call(server, None, quality::READS, Some(quality::REASON))
                 .await?;
         }
@@ -135,7 +146,7 @@ impl Lake {
                     .texts(
                         &format!(
                             "SELECT schema_name FROM duckdb_schemas() WHERE database_name = '{LAKE}' \
-                             AND schema_name NOT IN ('main', '{LEDGER}', '{QUALITY}') ORDER BY 1"
+                             AND schema_name NOT IN ('main', '{LEDGER}', '{QUALITY}', '{CONTRACT}') ORDER BY 1"
                         ),
                         &[],
                     )?
