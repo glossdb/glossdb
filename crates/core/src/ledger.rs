@@ -75,6 +75,29 @@ fn statements() -> Vec<String> {
     };
     vec![
         "CREATE SCHEMA gloss".to_string(),
+        // the lake's catalog with a schema named whole: a tree, or a
+        // tree and its part. The engine names a schema by its last name.
+        "CREATE VIEW gloss.catalog_schemas AS \
+         SELECT s.database_name, coalesce(s.parent_schema || '.', '') || s.schema_name AS schema_name, \
+                coalesce(s.parent_schema, s.schema_name) AS tree, \
+                CASE WHEN s.parent_schema IS NOT NULL THEN s.schema_name END AS part, s.oid AS schema_oid \
+         FROM duckdb_schemas() s WHERE s.database_name = current_database()"
+            .to_string(),
+        "CREATE VIEW gloss.catalog_tables AS \
+         SELECT t.* REPLACE (s.schema_name AS schema_name) \
+         FROM duckdb_tables() t JOIN gloss.catalog_schemas s ON s.schema_oid = t.schema_oid \
+         WHERE t.database_name = current_database()"
+            .to_string(),
+        "CREATE VIEW gloss.catalog_views AS \
+         SELECT v.* REPLACE (s.schema_name AS schema_name) \
+         FROM duckdb_views() v JOIN gloss.catalog_schemas s ON s.schema_oid = v.schema_oid \
+         WHERE v.database_name = current_database() AND NOT v.internal"
+            .to_string(),
+        "CREATE VIEW gloss.catalog_columns AS \
+         SELECT k.* REPLACE (s.schema_name AS schema_name) \
+         FROM duckdb_columns() k JOIN gloss.catalog_schemas s ON s.schema_oid = k.schema_oid \
+         WHERE k.database_name = current_database()"
+            .to_string(),
         // a property: a key a comment may carry, and the shape of its
         // value as DuckDB writes a structure; no shape admits any value
         format!("CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR, {WHO})"),
@@ -160,7 +183,7 @@ fn statements() -> Vec<String> {
          SELECT r.check_view, r.rule, r.broken_rows, r.sample, r.error, r.checked_at, \
                 r.snapshot_id \
          FROM lake.gloss.check_result r \
-         WHERE EXISTS (SELECT 1 FROM duckdb_views() v WHERE v.database_name = current_database() \
+         WHERE EXISTS (SELECT 1 FROM lake.gloss.catalog_views v WHERE v.database_name = current_database() \
                        AND v.schema_name = r.schema_name AND v.view_name = r.object_name) \
          QUALIFY row_number() OVER (PARTITION BY r.check_view \
                                     ORDER BY r.snapshot_id DESC NULLS FIRST) = 1"

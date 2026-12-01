@@ -43,7 +43,7 @@ CREATE VIEW quality.column_without_check AS
 WITH RECURSIVE checks AS (
   SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
   WHERE s.key = 'check'
-    AND s.subject IN (SELECT schema_name || '.' || view_name FROM duckdb_views()
+    AND s.subject IN (SELECT schema_name || '.' || view_name FROM gloss.catalog_views
                       WHERE database_name = current_database())),
 edge AS (
   SELECT DISTINCT source AS src, subject AS dst, query, role
@@ -55,7 +55,7 @@ reach AS (
   WHERE e.query NOT IN (SELECT view_name FROM checks))
 SELECT o.table_name, c.column_name
 FROM quality.output o
-JOIN duckdb_columns() c ON c.database_name = current_database()
+JOIN gloss.catalog_columns c ON c.database_name = current_database()
  AND c.schema_name || '.' || c.table_name = o.table_name
 WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'rows'
                   JOIN checks k ON k.view_name = e.query
@@ -83,10 +83,10 @@ WITH newest AS (
   SELECT * FROM gloss.statement
   QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
 there AS (
-  SELECT schema_name, table_name AS object_name FROM duckdb_tables()
+  SELECT schema_name, table_name AS object_name FROM gloss.catalog_tables
   WHERE database_name = current_database()
   UNION ALL
-  SELECT schema_name, view_name FROM duckdb_views() WHERE database_name = current_database())
+  SELECT schema_name, view_name FROM gloss.catalog_views WHERE database_name = current_database())
 SELECT s.subject, s.key, s.value, s.reason, s.actor
 FROM newest s
 WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL

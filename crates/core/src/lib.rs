@@ -145,7 +145,7 @@ impl Lake {
                 Ok(session
                     .texts(
                         &format!(
-                            "SELECT schema_name FROM duckdb_schemas() WHERE database_name = '{LAKE}' \
+                            "SELECT schema_name FROM {LAKE}.{LEDGER}.catalog_schemas WHERE database_name = '{LAKE}' \
                              AND schema_name NOT IN ('main', '{LEDGER}', '{QUALITY}', '{CONTRACT}') ORDER BY 1"
                         ),
                         &[],

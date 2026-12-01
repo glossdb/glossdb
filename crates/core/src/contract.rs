@@ -61,14 +61,14 @@ SELECT c.contract, c.contract AS subject, 'contract' AS stated_on,
 FROM contract.contract c
 UNION ALL
 SELECT c.contract, t.schema_name || '.' || t.table_name, 'table', t.table_name, NULL, NULL, 0
-FROM contract.contract c JOIN duckdb_tables() t
+FROM contract.contract c JOIN gloss.catalog_tables t
   ON t.database_name = current_database() AND t.schema_name = c.contract
 UNION ALL
 SELECT c.contract, k.schema_name || '.' || k.table_name || '.' || k.column_name, 'column',
        k.table_name, k.column_name, k.data_type, k.column_index
-FROM contract.contract c JOIN duckdb_columns() k
+FROM contract.contract c JOIN gloss.catalog_columns k
   ON k.database_name = current_database() AND k.schema_name = c.contract
-JOIN duckdb_tables() t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
+JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
  AND t.table_name = k.table_name;
 
 -- the terms as they stand. A term is agreed when a person stated it, or

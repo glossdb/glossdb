@@ -25,7 +25,7 @@ pub mod bound;
 pub mod lineage;
 pub mod parsed;
 
-pub use bound::{Entry, Kind, Name, Reads, Statement};
+pub use bound::{Entry, Kind, Name, PARTS, Reads, Statement};
 pub use lineage::{Column, FactTable, Lineage, Source};
 pub use parsed::Relation;
 

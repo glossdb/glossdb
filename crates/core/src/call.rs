@@ -105,7 +105,7 @@ pub struct Called {
 fn enter(session: &Session, schema: Option<&str>) -> Result<(), Refusal> {
     match schema {
         Some(schema) => session
-            .run(&format!("USE {LAKE}.{}", quote_name(schema)))
+            .run(&format!("USE {LAKE}.{}", Subject::schema_sql(schema)))
             .map_err(|_| {
                 refused(
                     "unknown_schema",

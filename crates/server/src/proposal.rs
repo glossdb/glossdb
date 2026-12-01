@@ -99,7 +99,7 @@ pub async fn read(
         log,
         person,
         &format!(
-            "SELECT column_name, data_type FROM duckdb_columns() \
+            "SELECT column_name, data_type FROM gloss.catalog_columns \
              WHERE database_name = current_database() \
                AND schema_name || '.' || table_name = {} ORDER BY column_index",
             quoted(table)

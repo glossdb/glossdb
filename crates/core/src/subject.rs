@@ -2,7 +2,7 @@
 //! schema of the lake), an object in it, or a column of an object.
 
 use glossdb_engine::{LAKE, quote_name};
-use glossdb_plan::Name;
+use glossdb_plan::{Name, PARTS};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Subject {
@@ -92,6 +92,11 @@ impl Subject {
                 None => return None,
             }
         }
+        // a tree and one of its parts are one schema
+        if parts.len() >= 2 && PARTS.contains(&parts[1].as_str()) {
+            let part = parts.remove(1);
+            parts[0] = format!("{}.{part}", parts[0]);
+        }
         let mut parts = parts.into_iter();
         let subject = Subject {
             schema: parts.next()?,
@@ -101,12 +106,35 @@ impl Subject {
         parts.next().is_none().then_some(subject)
     }
 
+    /// The schema as a statement writes it: a tree, or a tree and its
+    /// part.
+    pub fn schema_sql(schema: &str) -> String {
+        match tree_and_part(schema) {
+            (tree, Some(part)) => format!("{}.{part}", quote_name(tree)),
+            (tree, None) => quote_name(tree),
+        }
+    }
+
     /// The object as a query reads it; none for a schema.
     pub fn from(&self) -> Option<String> {
-        self.object
-            .as_ref()
-            .map(|object| format!("{LAKE}.{}.{}", quote_name(&self.schema), quote_name(object)))
+        self.object.as_ref().map(|object| {
+            format!(
+                "{LAKE}.{}.{}",
+                Subject::schema_sql(&self.schema),
+                quote_name(object)
+            )
+        })
     }
+}
+
+/// A schema as a tree and, where it is one, the part of the tree.
+pub fn tree_and_part(schema: &str) -> (&str, Option<&str>) {
+    for part in PARTS {
+        if let Some(tree) = schema.strip_suffix(part).and_then(|t| t.strip_suffix('.')) {
+            return (tree, Some(part));
+        }
+    }
+    (schema, None)
 }
 
 fn written(part: &str, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -119,7 +147,11 @@ fn written(part: &str, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 
 impl std::fmt::Display for Subject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        written(&self.schema, f)?;
+        let (tree, part) = tree_and_part(&self.schema);
+        written(tree, f)?;
+        if let Some(part) = part {
+            write!(f, ".{part}")?;
+        }
         for part in [&self.object, &self.column].into_iter().flatten() {
             write!(f, ".")?;
             written(part, f)?;
@@ -139,11 +171,26 @@ mod tests {
             Subject::object("s", "t"),
             Subject::column("s", "t", "a"),
             Subject::column("s", "t.1", "a\"b"),
+            Subject::schema("s._build"),
+            Subject::object("s._checks", "v"),
+            Subject::column("s._build", "t", "a"),
         ] {
             assert_eq!(Subject::parse(&subject.to_string()), Some(subject));
         }
         assert_eq!(Subject::column("s", "t.1", "a").to_string(), "s.\"t.1\".a");
-        for not_one in ["", "s.", ".t", "s.t.a.b", "s.\"t", "s.\"t\"x"] {
+        assert_eq!(
+            Subject::column("s._build", "t", "a").to_string(),
+            "s._build.t.a"
+        );
+        for not_one in [
+            "",
+            "s.",
+            ".t",
+            "s.t.a.b",
+            "s.\"t",
+            "s.\"t\"x",
+            "s._build.t.a.b",
+        ] {
             assert_eq!(Subject::parse(not_one), None, "{not_one}");
         }
     }

@@ -21,11 +21,11 @@ pub struct Object {
 /// ledger: the engine holds none for a schema.
 pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineError> {
     let sql = format!(
-        "SELECT schema_name, table_name, column_name, comment FROM duckdb_columns() \
+        "SELECT schema_name, table_name, column_name, comment FROM {LAKE}.{LEDGER}.catalog_columns \
            WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND comment IS NOT NULL \
-         UNION ALL SELECT schema_name, table_name, NULL, comment FROM duckdb_tables() \
+         UNION ALL SELECT schema_name, table_name, NULL, comment FROM {LAKE}.{LEDGER}.catalog_tables \
            WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND comment IS NOT NULL \
-         UNION ALL SELECT schema_name, view_name, NULL, comment FROM duckdb_views() \
+         UNION ALL SELECT schema_name, view_name, NULL, comment FROM {LAKE}.{LEDGER}.catalog_views \
            WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND NOT internal \
              AND comment IS NOT NULL \
          UNION ALL SELECT schema_name, NULL, NULL, comment FROM ( \
@@ -33,7 +33,7 @@ pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineEr
            QUALIFY row_number() OVER (PARTITION BY schema_name \
                                       ORDER BY snapshot_id DESC NULLS FIRST, rowid DESC) = 1) \
            WHERE comment IS NOT NULL AND schema_name <> '{LEDGER}' AND schema_name IN ( \
-             SELECT schema_name FROM duckdb_schemas() WHERE database_name = '{LAKE}')"
+             SELECT schema_name FROM {LAKE}.{LEDGER}.catalog_schemas WHERE database_name = '{LAKE}')"
     );
     Ok(session
         .texts(&sql, &[])?
@@ -55,9 +55,9 @@ pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineEr
 /// Every table and view of the lake, the ledger's included.
 pub fn objects(session: &Session) -> Result<BTreeMap<Subject, Object>, EngineError> {
     let sql = format!(
-        "SELECT false, schema_name, table_name, table_oid::VARCHAR FROM duckdb_tables() \
+        "SELECT false, schema_name, table_name, table_oid::VARCHAR FROM {LAKE}.{LEDGER}.catalog_tables \
            WHERE database_name = '{LAKE}' \
-         UNION ALL SELECT true, schema_name, view_name, view_oid::VARCHAR FROM duckdb_views() \
+         UNION ALL SELECT true, schema_name, view_name, view_oid::VARCHAR FROM {LAKE}.{LEDGER}.catalog_views \
            WHERE database_name = '{LAKE}' AND NOT internal"
     );
     Ok(session
@@ -102,10 +102,18 @@ pub fn columns_in(
     schema: &str,
     object: &str,
 ) -> Result<Vec<(String, String)>, EngineError> {
+    // the lake names a schema whole; another database has no parts
+    let catalog = if database == LAKE {
+        format!("{LAKE}.{LEDGER}.catalog_columns")
+    } else {
+        "duckdb_columns()".to_string()
+    };
     Ok(session
         .texts(
-            "SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = $database \
-             AND schema_name = $schema AND table_name = $object ORDER BY column_index",
+            &format!(
+                "SELECT column_name, data_type FROM {catalog} WHERE database_name = $database \
+                 AND schema_name = $schema AND table_name = $object ORDER BY column_index"
+            ),
             &[
                 ("database", database),
                 ("schema", schema),

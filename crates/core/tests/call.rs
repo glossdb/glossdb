@@ -2040,3 +2040,60 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .unwrap();
     assert_eq!(found(&outside, "quality.output_without_contract"), Some(1));
 }
+
+/// A tree of the lake: its tables in a top-level schema, its steps in
+/// `_build` and its checks in `_checks`. A view of `_build` fills a
+/// table of the tree, a view of `_checks` is run as a check, and every
+/// name in the ledger is the whole path.
+#[tokio::test]
+async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_whole_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let built = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 1 AS a, 2.0::DOUBLE AS n;
+               CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
+               CREATE VIEW c._build.v AS SELECT a, n FROM s.t;
+               COMMENT ON VIEW c._build.v IS '{"table": "c.o", "key": ["a"], "reason": "r1"}';
+               CREATE VIEW c._checks.k AS SELECT a FROM c.o WHERE n < 0;
+               COMMENT ON VIEW c._checks.k IS '{"check": {"rule": "r"}, "reason": "r1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(built.brought.len(), 1);
+    assert_eq!(built.brought[0].inserted, 1);
+    assert_eq!(found(&built, "c._checks.k"), Some(0));
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT DISTINCT subject, source FROM gloss.lineage \
+             WHERE source_kind IN ('query', 'column') AND subject NOT LIKE 'gloss%' \
+               AND subject NOT LIKE 'quality%' AND subject NOT LIKE 'contract%' ORDER BY ALL",
+        )
+        .await,
+        vec![
+            text(&["c._checks.k", "c.o.n"]),
+            text(&["c._checks.k.a", "c.o.a"]),
+            text(&["c.o", "c._build.v"]),
+            text(&["c.o.a", "s.t.a"]),
+            text(&["c.o.n", "s.t.n"]),
+        ]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT schema_name, object_name FROM gloss.statement WHERE key = 'check' AND schema_name LIKE 'c%'",
+        )
+        .await,
+        vec![text(&["c._checks", "k"])]
+    );
+    // a call opened on a part finds its own
+    let inside = lake_
+        .call(agent(), Some("c._build"), "SELECT count(*) FROM v", None)
+        .await
+        .unwrap();
+    assert_eq!(cells(&inside), vec![text(&["1"])]);
+}

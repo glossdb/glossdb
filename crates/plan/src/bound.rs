@@ -419,21 +419,40 @@ fn positioned(e: &mut Expression, input: &Value) {
     }
 }
 
+/// The parts a tree of the lake has beside its tables: schemas inside a
+/// top-level schema, one for the steps and one for the checks. No table
+/// bears one of these names.
+pub const PARTS: [&str; 2] = ["_build", "_checks"];
+
+/// A name as the plan writes it: the catalog, the schema, which is a
+/// top-level schema or one of its parts (`s` or `s._build`), and the
+/// object. A name that ends in a schema names the schema itself.
 fn name(v: &Value) -> Result<Name, Unread> {
-    match list(&v["qualified_name"], "path") {
-        [catalog, schema, object] => Ok(Name {
-            catalog: catalog.as_str().unwrap_or("").to_string(),
-            schema: schema.as_str().unwrap_or("").to_string(),
-            object: object.as_str().unwrap_or("").to_string(),
-        }),
-        // a schema, where the plan names it by itself
-        [catalog, schema] => Ok(Name {
-            catalog: catalog.as_str().unwrap_or("").to_string(),
-            schema: schema.as_str().unwrap_or("").to_string(),
-            object: String::new(),
-        }),
-        other => Err(Unread::Layout(format!("a name of {} parts", other.len()))),
-    }
+    let path: Vec<&str> = list(&v["qualified_name"], "path")
+        .iter()
+        .map(|part| part.as_str().unwrap_or(""))
+        .collect();
+    let (catalog, rest) = match path.as_slice() {
+        [catalog, rest @ ..] if (1..=3).contains(&rest.len()) => (*catalog, rest),
+        other => return Err(Unread::Layout(format!("a name of {} parts", other.len()))),
+    };
+    let in_part = rest.len() >= 2 && PARTS.contains(&rest[1]);
+    let (schema, object) = match (rest, in_part) {
+        ([schema], _) => ((*schema).to_string(), ""),
+        ([schema, part], true) => (format!("{schema}.{part}"), ""),
+        ([schema, object], false) => ((*schema).to_string(), *object),
+        ([schema, part, object], true) => (format!("{schema}.{part}"), *object),
+        _ => {
+            return Err(Unread::Layout(
+                "a schema inside a schema that is no part".into(),
+            ));
+        }
+    };
+    Ok(Name {
+        catalog: catalog.to_string(),
+        schema,
+        object: object.to_string(),
+    })
 }
 
 fn entry(kind: &str) -> Entry {
