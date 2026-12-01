@@ -1784,3 +1784,66 @@ async fn the_first_call_of_a_lake_may_take_a_part_of_todays_date() {
         text(&["true"])
     );
 }
+
+#[tokio::test]
+async fn a_comment_names_one_decision_per_property_where_its_facts_rest_on_different_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"{SETUP} {DECLARE_P}
+                   INSERT INTO gloss.property (name, shape, description) VALUES ('q', '"VARCHAR"', 'd');
+                   COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 1}}, "q": "u", "reason": "w1"}}';
+                   INSERT INTO gloss.question (subjects, question) VALUES (['s.t.n'], 'q1');"#
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    lake_
+        .call(
+            person(),
+            None,
+            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'yes' FROM gloss.question",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let decision = read(&lake_, "SELECT id FROM gloss.decision").await[0][0]
+        .clone()
+        .unwrap();
+    // the decision settles `p` and says nothing of `q`
+    let applied = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                r#"COMMENT ON COLUMN s.t.n IS
+                   '{{"p": {{"x": 1}}, "q": "u", "reason": "w2", "decision": {{"p": "{decision}"}}}}'"#
+            ),
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.stated, 1);
+    let rests = read(
+        &lake_,
+        "SELECT key, decision_id IS NOT NULL FROM gloss.statement WHERE subject = 's.t.n' \
+         QUALIFY row_number() OVER (PARTITION BY key ORDER BY stated_at DESC) = 1 ORDER BY key",
+    )
+    .await;
+    assert_eq!(rests, vec![text(&["p", "true"]), text(&["q", "false"])]);
+    // `q` is still the agent's to change, `p` is the person's
+    let own = r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 1}, "q": "v", "reason": "w3", "decision": {"p": "ID"}}'"#
+        .replace("ID", &decision);
+    lake_.call(agent(), None, &own, Some("r4")).await.unwrap();
+    let persons = r#"COMMENT ON COLUMN s.t.n IS '{"p": {"x": 2}, "q": "v", "reason": "w4"}'"#;
+    let refused = lake_
+        .call(agent(), None, persons, Some("r5"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("stated_by_a_person"));
+}

@@ -150,43 +150,68 @@ fn checked(
         })
 }
 
-/// The decision a comment names under `decision`, where it names one:
-/// it is a row of `gloss.decision`.
-fn decision_of(
+/// The decisions a comment names under `decision`: one id for all its
+/// facts, or an object that names one per property.
+#[derive(Debug, Default, PartialEq)]
+struct Decisions {
+    all: Option<String>,
+    by_key: BTreeMap<String, String>,
+}
+
+impl Decisions {
+    fn of(&self, key: &str) -> Option<&String> {
+        self.by_key.get(key).or(self.all.as_ref())
+    }
+}
+
+/// What a comment's `decision` says, unchecked: none where it has no
+/// such key or the key holds something else.
+fn decisions(facts: &Map<String, Value>) -> Option<Decisions> {
+    match facts.get(DECISION) {
+        None => Some(Decisions::default()),
+        Some(Value::String(id)) => Some(Decisions {
+            all: Some(id.clone()),
+            by_key: BTreeMap::new(),
+        }),
+        Some(Value::Object(by)) => by
+            .iter()
+            .map(|(key, id)| Some((key.clone(), id.as_str()?.to_string())))
+            .collect::<Option<BTreeMap<_, _>>>()
+            .map(|by_key| Decisions { all: None, by_key }),
+        Some(_) => None,
+    }
+}
+
+/// The decisions a comment names, each a row of `gloss.decision`.
+fn decisions_of(
     session: &Session,
     subject: &Subject,
     facts: &Map<String, Value>,
-) -> Result<Option<String>, Refusal> {
-    let Some(named) = facts.get(DECISION) else {
-        return Ok(None);
-    };
-    let Some(id) = named.as_str() else {
+) -> Result<Decisions, Refusal> {
+    let Some(named) = decisions(facts) else {
         return Err(refused(
             "decision_not_one_id",
             format!(
-                "the comment on {subject} carries `{DECISION}` as {named}. It holds one id, as \
-                 text: the decision that settles the facts this statement changes. Where several \
-                 decisions bear on them, name the one that decides the value and say the others \
-                 in `{REASON}`."
+                "the comment on {subject} carries `{DECISION}` as {}. It holds the id of the                  decision that settles the facts this statement changes, as text; or, where its                  facts rest on different decisions, an object with one id per property:                  {{\"<property>\": \"<id>\"}}.",
+                facts.get(DECISION).unwrap_or(&Value::Null)
             ),
         ));
     };
-    let known = session.texts(
-        &format!("SELECT 1 FROM {LAKE}.{LEDGER}.decision WHERE id = $id"),
-        &[("id", id)],
-    )?;
-    if known.is_empty() {
-        return Err(refused(
-            "unknown_decision",
-            format!(
-                "the comment on {subject} names the decision {named}, and gloss.decision holds no \
-                 row with that id. `decision` is the id of the person's decision these facts rest \
-                 on (SELECT id, question_id, answer FROM gloss.decision); leave the key out where \
-                 there is none."
-            ),
-        ));
+    for id in named.all.iter().chain(named.by_key.values()) {
+        let known = session.texts(
+            &format!("SELECT 1 FROM {LAKE}.{LEDGER}.decision WHERE id = $id"),
+            &[("id", id)],
+        )?;
+        if known.is_empty() {
+            return Err(refused(
+                "unknown_decision",
+                format!(
+                    "the comment on {subject} names the decision \"{id}\", and gloss.decision                      holds no row with that id. `decision` is the id of the person's decision                      these facts rest on (SELECT id, question_id, answer FROM gloss.decision);                      leave the key out where there is none."
+                ),
+            ));
+        }
     }
-    Ok(Some(id.to_string()))
+    Ok(named)
 }
 
 /// Refuses a change to a fact that is a person's: stated by one, or
@@ -244,12 +269,13 @@ fn of_comment(
         ));
     };
     let reason = reason_of(&new);
-    let decision = decision_of(session, subject, &new)?;
-    // a comment that names a decision it did not name before restates
-    // its facts: a value a person confirmed is a statement too
-    let decided_anew = decision.is_some() && old.get(DECISION) != new.get(DECISION);
+    let decision = decisions_of(session, subject, &new)?;
+    let before = decisions(old).unwrap_or_default();
     let from = out.len();
     for (key, value) in new.iter().filter(|(k, _)| !reserved(k)) {
+        // a fact that names a decision it did not name before is stated
+        // again: a value a person confirmed is a statement too
+        let decided_anew = decision.of(key).is_some() && decision.of(key) != before.of(key);
         if old.get(key) == Some(value) && !decided_anew {
             continue;
         }
@@ -259,7 +285,7 @@ fn of_comment(
             key: key.clone(),
             value: Some(value.clone()),
             reason: reason.clone(),
-            decision: decision.clone(),
+            decision: decision.of(key).cloned(),
         });
     }
     for key in old.keys().filter(|k| !reserved(k) && !new.contains_key(*k)) {
@@ -268,7 +294,7 @@ fn of_comment(
             key: key.clone(),
             value: None,
             reason: reason.clone(),
-            decision: decision.clone(),
+            decision: decision.of(key).cloned(),
         });
     }
     if out.len() > from && reason.is_none() {

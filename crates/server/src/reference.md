@@ -171,6 +171,10 @@ COMMENT ON COLUMN <schema>.<table>.<column> IS
   '{"<property>": <value>, "reason": "<why>", "decision": "<id from gloss.decision>"}';
 ```
 
+Where the facts of one comment rest on different decisions, `decision`
+is an object with one id per property: `"decision": {"<property>": "<id>"}`.
+A property it does not name rests on none.
+
 Such a fact counts as the person's. An agent changes it again only with
 a newer decision.
 
