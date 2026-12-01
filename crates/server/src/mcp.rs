@@ -118,10 +118,13 @@ fn card_tools() -> Vec<Tool> {
     }))));
     let mut own = Tool::new(
         card::CARD,
-        "A card's own: what it shows, as HTML, by `path`.",
+        "A card's own: what it shows, as HTML, by `path` and `method`.",
         object(serde_json::json!({
             "type": "object",
-            "properties": { "path": { "type": "string" } },
+            "properties": {
+                "path": { "type": "string" },
+                "method": { "type": "string", "enum": ["GET", "POST"] }
+            },
             "required": ["path"],
             "additionalProperties": { "type": "string" }
         })),

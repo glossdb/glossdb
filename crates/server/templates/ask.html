@@ -1,0 +1,36 @@
+{#- The open questions, or one question after its answer: each an
+    article. Text an agent wrote arrives escaped, with the ids it names
+    turned into references (`*_html`). -#}
+{% for q in questions %}
+{% if q.answer %}
+<article class="done" id="q-{{ q.id }}" {% if q.assumed and q.answer != "confirmed" %} data-differs{% endif %}{% if now %} data-now{% endif %}>
+  {% if q.about %}<p class="about">{% for s in q.about %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if q.more %} and {{ q.more }} more{% endif %}</p>{% endif %}
+  <h2>{{ q.question_html | safe }}</h2>
+  <p class="said">{% if q.answer == "confirmed" %}<b>Confirmed</b>{% if q.note %}: {{ q.note }}{% else %} as assumed{% endif %}{% elif q.note %}<b>Answered</b>: {{ q.note }}{% else %}<b>Answered</b>: {{ q.answer }}{% endif %}</p>
+</article>
+{% else %}
+<article id="q-{{ q.id }}" data-open>
+  {% if q.about %}<p class="about">{% for s in q.about %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if q.more %} and {{ q.more }} more{% endif %}</p>{% endif %}
+  <h2>{{ q.question_html | safe }}</h2>
+  {% if q.evidence_html %}<p class="evidence">{{ q.evidence_html | safe }}</p>{% endif %}
+  <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.id }}" fx-swap="outerHTML">
+    <input type="hidden" name="question_id" value="{{ q.id }}">
+    <input type="hidden" name="token" value="{{ q.token }}">
+    <div class="choices">
+      {% if q.assumed %}<button class="assumed" type="submit" name="choice" value="" title="What the agent would assume">{{ q.assumed }}</button>{% endif %}
+      {% for a in q.alternatives %}<button type="submit" name="choice" value="{{ a }}">{{ a }}</button>{% endfor %}
+    </div>
+    <details{% if q.own_words %} open{% endif %}>
+      <summary>Something else</summary>
+      <textarea name="note" rows="3" placeholder="What is right instead"></textarea>
+      <div class="choices">
+        <button type="submit" name="choice" value="*">Save this answer</button>
+        <button type="submit" name="choice" value="?">I don't know</button>
+      </div>
+    </details>
+  </form>
+</article>
+{% endif %}
+{% else %}
+<p class="about">No question is open.</p>
+{% endfor %}

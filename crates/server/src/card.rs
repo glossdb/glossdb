@@ -17,12 +17,30 @@ use crate::{CallLog, wire};
 pub const ASK_URI: &str = "ui://glossdb/ask.html";
 pub const APP_MIME: &str = "text/html;profile=mcp-app";
 
-/// The tool an agent calls, and the one a card calls: `path` names what
-/// the card wants, as a URL would, and a form's fields come with it.
+/// The tool an agent calls, and the one a card calls. The card's tool
+/// works as a route does: `path` names what is shown, `method` says
+/// whether the card reads it (`GET`) or sends a form to it (`POST`).
 pub const ASK: &str = "ask";
 pub const CARD: &str = "card";
-pub const QUESTIONS_PATH: &str = "ask/questions";
-pub const ANSWER_PATH: &str = "ask/answer";
+pub const ASK_PATH: &str = "ask";
+
+/// The HTML the server renders for a card, by its template.
+fn templates() -> &'static tera::Tera {
+    static TEMPLATES: OnceLock<tera::Tera> = OnceLock::new();
+    TEMPLATES.get_or_init(|| {
+        let mut tera = tera::Tera::new();
+        tera.add_raw_template("ask.html", include_str!("../templates/ask.html"))
+            .expect("the server's own template parses");
+        tera
+    })
+}
+
+fn render(template: &str, values: &Value) -> Result<String, String> {
+    let context = tera::Context::from_serialize(values).map_err(|e| e.to_string())?;
+    templates()
+        .render(template, &context)
+        .map_err(|e| e.to_string())
+}
 
 const PAGE: &str = include_str!("../assets/ask.html");
 const FIXI: &str = include_str!("../assets/vendor/fixi.js");
@@ -176,83 +194,36 @@ const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.alternatives, q.
      d.answer, d.note \
      FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
 
-fn about(row: &Value) -> String {
+/// One question as its template takes it.
+fn view(row: &Value, refs: &Refs) -> Value {
+    let id = text(row, "id").unwrap_or_default();
     let subjects = list(row, "subjects");
-    if subjects.is_empty() {
-        return String::new();
-    }
-    let shown: Vec<String> = subjects
-        .iter()
-        .take(4)
-        .map(|s| format!("<code>{}</code>", esc(s)))
+    let assumed = text(row, "assumed");
+    let alternatives: Vec<String> = list(row, "alternatives")
+        .into_iter()
+        .filter(|a| Some(a.as_str()) != assumed)
         .collect();
-    let more = match subjects.len().saturating_sub(4) {
-        0 => String::new(),
-        n => format!(" and {n} more"),
-    };
-    format!("<p class=\"about\">{}{more}</p>", shown.join(", "))
+    json!({
+        "id": id,
+        "about": subjects.iter().take(4).collect::<Vec<_>>(),
+        "more": subjects.len().saturating_sub(4),
+        "question_html": prose(text(row, "question").unwrap_or_default(), refs),
+        "evidence_html": text(row, "evidence").map(|e| prose(e, refs)),
+        "answer": text(row, "answer"),
+        "note": text(row, "note"),
+        "assumed": assumed,
+        // nothing to pick: the answer is the person's own words
+        "own_words": assumed.is_none() && alternatives.is_empty(),
+        "alternatives": alternatives,
+        "token": token(id),
+    })
 }
 
-/// One question as the card shows it: open with its form, or answered.
+/// Questions as the card shows them: open with a form, or answered.
 /// `now` marks an answer given in this card.
-fn article(row: &Value, now: bool, refs: &Refs) -> String {
-    let id = text(row, "id").unwrap_or_default();
-    let question = prose(text(row, "question").unwrap_or_default(), refs);
-    let head = format!("{}<h2>{question}</h2>", about(row));
-    if let Some(answer) = text(row, "answer") {
-        let said = match (answer, text(row, "note")) {
-            ("confirmed", None) => "<b>Confirmed</b> as assumed".to_string(),
-            ("confirmed", Some(note)) => format!("<b>Confirmed</b>: {}", esc(note)),
-            (_, Some(note)) => format!("<b>Answered</b>: {}", esc(note)),
-            (other, None) => format!("<b>Answered</b>: {}", esc(other)),
-        };
-        let now = if now { " data-now" } else { "" };
-        return format!(
-            "<article class=\"done\" id=\"q-{id}\" data-answer=\"{}\"{now}>{head}<p class=\"said\">{said}</p></article>",
-            esc(answer)
-        );
-    }
-    let evidence = text(row, "evidence")
-        .map(|e| format!("<p class=\"evidence\">{}</p>", prose(e, refs)))
-        .unwrap_or_default();
-    let assumed = text(row, "assumed");
-    let mut choices = String::new();
-    if let Some(assumed) = assumed {
-        choices.push_str(&format!(
-            "<button class=\"assumed\" type=\"submit\" name=\"choice\" value=\"\" \
-             title=\"What the agent would assume\">{}</button>",
-            esc(assumed)
-        ));
-    }
-    let alternatives = list(row, "alternatives");
-    // nothing to pick: the answer is the person's own words
-    let open = if assumed.is_none() && alternatives.is_empty() {
-        " open"
-    } else {
-        ""
-    };
-    for alternative in alternatives {
-        if Some(alternative.as_str()) == assumed {
-            continue;
-        }
-        choices.push_str(&format!(
-            "<button type=\"submit\" name=\"choice\" value=\"{0}\">{0}</button>",
-            esc(&alternative)
-        ));
-    }
-    format!(
-        "<article id=\"q-{id}\" data-open>{head}{evidence}\
-         <form fx-action=\"card:{ANSWER_PATH}\" fx-method=\"POST\" fx-target=\"#q-{id}\" fx-swap=\"outerHTML\">\
-         <input type=\"hidden\" name=\"question_id\" value=\"{id}\">\
-         <input type=\"hidden\" name=\"token\" value=\"{}\">\
-         <div class=\"choices\">{choices}</div>\
-         <details{open}><summary>Something else</summary>\
-         <textarea name=\"note\" rows=\"3\" placeholder=\"What is right instead\"></textarea>\
-         <div class=\"choices\"><button type=\"submit\" name=\"choice\" value=\"*\">Save this answer</button>\
-         <button type=\"submit\" name=\"choice\" value=\"?\">I don't know</button></div>\
-         </details></form></article>",
-        token(id)
-    )
+fn articles(rows: &[Value], now: bool, refs: &Refs) -> Result<String, String> {
+    let questions: Vec<Value> = rows.iter().map(|row| view(row, refs)).collect();
+    render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
 /// The open questions, each with its form.
@@ -264,11 +235,8 @@ pub async fn questions(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Str
         &format!("{QUESTIONS} WHERE d.id IS NULL ORDER BY q.snapshot_id, q.rowid"),
     )
     .await?;
-    if open.is_empty() {
-        return Ok("<p class=\"about\">No question is open.</p>".to_string());
-    }
     let refs = refs(lake, log, person).await?;
-    Ok(open.iter().map(|row| article(row, false, &refs)).collect())
+    articles(&open, false, &refs)
 }
 
 /// How many questions no person has answered.
@@ -334,10 +302,7 @@ pub async fn answer(
     }
     let after = rows(lake, log, person, &one).await?;
     let refs = refs(lake, log, person).await?;
-    Ok(after
-        .first()
-        .map(|row| article(row, true, &refs))
-        .unwrap_or_default())
+    articles(&after, true, &refs)
 }
 
 /// The person a card speaks for: whoever the interface named, as a person.
@@ -355,9 +320,10 @@ pub async fn fragment(
     person: &Actor,
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
-    match arguments.get("path").and_then(Value::as_str) {
-        Some(QUESTIONS_PATH) => questions(lake, log, person).await,
-        Some(ANSWER_PATH) => answer(lake, log, person, arguments).await,
+    let argument = |name: &str| arguments.get(name).and_then(Value::as_str);
+    match (argument("path"), argument("method").unwrap_or("GET")) {
+        (Some(ASK_PATH), "GET") => questions(lake, log, person).await,
+        (Some(ASK_PATH), "POST") => answer(lake, log, person, arguments).await,
         _ => Err("the card asked for something this server does not show".to_string()),
     }
 }
@@ -402,12 +368,12 @@ mod tests {
         .unwrap();
         let owner = person(&agent);
         let mut form = serde_json::Map::new();
-        form.insert("path".into(), QUESTIONS_PATH.into());
+        form.insert("path".into(), ASK_PATH.into());
         let shown = fragment(&lake, &log, &owner, &form).await.unwrap();
         assert!(!shown.contains("<b>"));
         assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 1);
 
-        form.insert("path".into(), ANSWER_PATH.into());
+        form.insert("method".into(), "POST".into());
         form.insert("question_id".into(), field(&shown, "question_id").into());
         form.insert("choice".into(), "y".into());
         form.insert("token".into(), "0".into());

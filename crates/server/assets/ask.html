@@ -57,10 +57,11 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   const tell = document.getElementById("tell");
   let told = false;
 
-  // the card's own tool, which the model is not offered: `path` says
-  // what the card wants, and the answer is a piece of HTML
-  async function card(path, fields) {
-    const result = await app.callServerTool({ name: "card", arguments: { ...fields, path } });
+  // the card's own tool, which the model is not offered. It works as a
+  // route does: a path, GET to read it and POST to send it a form; the
+  // answer is a piece of HTML
+  async function card(path, method, fields) {
+    const result = await app.callServerTool({ name: "card", arguments: { ...fields, path, method } });
     const html = result?.structuredContent?.html;
     if (typeof html === "string") return html;
     const text = result?.content?.[0]?.text ?? "no answer";
@@ -77,7 +78,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     if (!cfg.action || !cfg.action.startsWith("card:")) return;
     const path = cfg.action.slice(5);
     const fields = Object.fromEntries(cfg.body ?? []);
-    cfg.fetch = async () => ({ text: async () => card(path, fields) });
+    cfg.fetch = async () => ({ text: async () => card(path, cfg.method, fields) });
   });
   document.addEventListener("fx:before", (evt) => evt.target.closest("article")?.classList.add("fx-busy"));
   document.addEventListener("fx:finally", (evt) => evt.target.closest("article")?.classList.remove("fx-busy"));
@@ -96,7 +97,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     told = true;
     tell.hidden = true;
     const done = [...main.querySelectorAll("article.done[data-now]")];
-    const corrected = done.filter((a) => a.dataset.answer !== "confirmed").length;
+    const corrected = done.filter((a) => "differs" in a.dataset).length;
     const open = main.querySelectorAll("article[data-open]").length;
     const text = `I answered ${done.length} of your questions in the card` +
       (corrected ? `, ${corrected} not as you assumed` : "") +
@@ -107,7 +108,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   tell.addEventListener("click", say);
 
   async function load() {
-    main.innerHTML = await card("ask/questions", {});
+    main.innerHTML = await card("ask", "GET", {});
     state();
   }
 
