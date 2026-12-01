@@ -98,6 +98,12 @@ fn token(question: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// What a card showed, in a few characters: a form sends it back, and
+/// the server sees whether the same still stands.
+fn stamp(shown: &Value) -> String {
+    token(&shown.to_string())
+}
+
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -220,6 +226,7 @@ fn view(
     };
     json!({
         "proposal": table.map(proposal::Proposal::view),
+        "shown": table.map(|t| stamp(&t.shown())),
         "fields": form.as_ref().map(form::Form::view),
         "pick": form.as_ref().and_then(form::Form::pick),
         "given": given,
@@ -327,8 +334,14 @@ pub async fn answer(
         }
         // the table as proposed, or what the person changed in it
         (_, Some(table), _) => {
-            let changed = table.answered(arguments);
+            // the table changed under the card: the person looks again
+            if field("shown") != stamp(&table.shown()) {
+                let problem = Some("The table changed since this card was shown. Look again.");
+                return articles(lake, log, person, &before, false, problem).await;
+            }
+            let mut changed = table.answered(arguments);
             let as_proposed = changed.as_object().is_some_and(serde_json::Map::is_empty);
+            changed["shown"] = table.shown();
             let answer = if as_proposed && note.is_none() {
                 "confirmed"
             } else {
@@ -620,6 +633,13 @@ mod tests {
         }
         sent.insert("question_id".into(), id.clone().into());
         sent.insert("token".into(), token(&id).into());
+        // an answer on a table that is no longer the one shown is not stored
+        fragment(&lake, &log, &owner, &sent).await.unwrap();
+        assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 2);
+        let mut read = serde_json::Map::new();
+        read.insert("path".into(), ASK_PATH.into());
+        let card = fragment(&lake, &log, &owner, &read).await.unwrap();
+        sent.insert("shown".into(), field(&card, "shown").into());
         fragment(&lake, &log, &owner, &sent).await.unwrap();
         let decided = rows(
             &lake,
@@ -630,8 +650,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(decided[0]["answer"], "corrected");
+        let mut value: Value = serde_json::from_str(decided[0]["value"].as_str().unwrap()).unwrap();
+        assert_eq!(value["shown"].as_array().unwrap().len(), 3);
+        value.as_object_mut().unwrap().remove("shown");
         assert_eq!(
-            serde_json::from_str::<Value>(decided[0]["value"].as_str().unwrap()).unwrap(),
+            value,
             json!({ "drop": ["c"], "rename": { "b": "b2" }, "notes": { "a": "n1" }, "missing": "d" })
         );
     }
@@ -687,6 +710,7 @@ mod tests {
         }
         sent.insert("question_id".into(), field(&first, "question_id").into());
         sent.insert("token".into(), field(&first, "token").into());
+        sent.insert("shown".into(), field(&first, "shown").into());
         fragment(&lake, &log, &owner, &sent).await.unwrap();
 
         // the same table again, and another that states the same
