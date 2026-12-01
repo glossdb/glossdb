@@ -9,7 +9,9 @@ use crate::catalog::Object;
 use crate::facts::facts;
 use crate::ledger::{CHECK, KEY, LOAD, MEASURE, TABLE};
 use crate::refusal::{Refusal, refused};
-use crate::subject::Subject;
+use glossdb_plan::PARTS;
+
+use crate::subject::{Subject, tree_and_part};
 
 /// What the server keeps of a view's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,58 @@ fn table_of(view: &Subject, stated: &serde_json::Map<String, Value>) -> Result<K
     })
 }
 
+/// Where a kept view lives: a check in the `_checks` of its schema, a
+/// view that fills a table in the `_build`, and the table in the same
+/// schema. A load lives in the schema of its source.
+fn placed(view: &Subject, keeps: &Keeps) -> Result<(), Refusal> {
+    let (tree, part) = tree_and_part(&view.schema);
+    let name = view.object.as_deref().unwrap_or("");
+    let [build, checks] = PARTS;
+    match keeps {
+        Keeps::Check { .. } if part != Some(checks) => Err(refused(
+            "check_outside_checks",
+            format!(
+                "{view} carries `{CHECK}`. A check lives in the `{checks}` of the schema it \
+                 is about: create the view as `{tree}.{checks}.{name}`."
+            ),
+        )),
+        Keeps::Table { .. } if part != Some(build) => Err(refused(
+            "step_outside_build",
+            format!(
+                "{view} carries `{TABLE}`: it is a step, a view whose rows the server keeps in \
+                 a table. A step lives in the `{build}` of its schema: create the view as \
+                 `{tree}.{build}.{name}`."
+            ),
+        )),
+        Keeps::Table { table, source, .. } => {
+            let (of, in_part) = tree_and_part(&table.schema);
+            if of != tree || in_part == Some(checks) {
+                return Err(refused(
+                    "table_outside_schema",
+                    format!(
+                        "`{TABLE}` on {view} names {table}. A step fills a table of its own \
+                         schema: `{tree}.<table>` for one the schema's readers get, \
+                         `{tree}.{build}.<table>` for one that only later steps read."
+                    ),
+                ));
+            }
+            match source {
+                Some(source) if source != tree => Err(refused(
+                    "load_outside_source",
+                    format!(
+                        "{view} loads from the source `{source}` into the schema `{tree}`. A \
+                         source's tables live in the schema of its name: create the schemas \
+                         `{source}` and `{source}.{build}`, the view as \
+                         `{source}.{build}.{name}`, and name its table `{source}.<table>`."
+                    ),
+                )),
+                _ => Ok(()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The kept queries the comments of the lake's views state.
 pub fn kept(
     comments: &BTreeMap<Subject, String>,
@@ -128,6 +182,7 @@ pub fn kept(
                 ));
             }
         };
+        placed(view, &keeps)?;
         out.push(Kept {
             view: view.clone(),
             keeps,

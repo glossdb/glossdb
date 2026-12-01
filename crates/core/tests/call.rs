@@ -54,7 +54,7 @@ fn text(cells: &[&str]) -> Vec<Option<String>> {
     cells.iter().map(|c| Some((*c).to_string())).collect()
 }
 
-const SETUP: &str = "CREATE SCHEMA s; \
+const SETUP: &str = "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; \
     CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0), (2, 96.0)) v(a, n);";
 
 const DECLARE_P: &str =
@@ -221,19 +221,19 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.c AS SELECT * FROM s.t WHERE n < 10;
-               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+            r#"CREATE VIEW s._checks.c AS SELECT * FROM s.t WHERE n < 10;
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
             Some("r2"),
         )
         .await
         .unwrap();
     assert_eq!(ran(&called).len(), 1);
-    assert_eq!(ran(&called)[0].view, "s.c");
+    assert_eq!(ran(&called)[0].view, "s._checks.c");
     assert_eq!(ran(&called)[0].broken_rows, Some(1));
     let stored = read(
         &lake_,
         "SELECT rule, broken_rows, sample IS NOT NULL, snapshot_id FROM gloss.check_result \
-         WHERE schema_name = 's' ORDER BY checked_at DESC LIMIT 1",
+         WHERE schema_name = 's._checks' ORDER BY checked_at DESC LIMIT 1",
     )
     .await;
     assert_eq!(stored[0][..3], text(&["k1", "1", "true"])[..]);
@@ -254,15 +254,15 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
     // a check's state is its newest result; a dropped check keeps its
     // history and has no state
     let state = "SELECT check_view, broken_rows FROM gloss.check_state WHERE check_view LIKE 's.%'";
-    assert_eq!(read(&lake_, state).await, vec![text(&["s.c", "0"])]);
+    assert_eq!(read(&lake_, state).await, vec![text(&["s._checks.c", "0"])]);
     lake_
-        .call(agent(), None, "DROP VIEW s.c", Some("r4"))
+        .call(agent(), None, "DROP VIEW s._checks.c", Some("r4"))
         .await
         .unwrap();
     assert!(read(&lake_, state).await.is_empty());
     let history = read(
         &lake_,
-        "SELECT count(*) FROM gloss.check_result WHERE schema_name = 's'",
+        "SELECT count(*) FROM gloss.check_result WHERE schema_name = 's._checks'",
     )
     .await;
     assert_eq!(history[0], text(&["2"]));
@@ -374,7 +374,12 @@ async fn the_ledger_and_the_engines_switches_are_not_an_agents_to_write() {
     assert_eq!(refused.code(), Some("kept_table"));
     // a read that names the lake's schema for what follows is run
     lake_
-        .call(agent(), None, "CREATE SCHEMA s", Some("r1"))
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks",
+            Some("r1"),
+        )
         .await
         .unwrap();
     lake_
@@ -691,8 +696,8 @@ async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_m
             None,
             r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":1.0},"reason":"w1"}';
                CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
-               CREATE VIEW s.c AS SELECT * FROM s.v WHERE n < 0;
-               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w2"}'"#,
+               CREATE VIEW s._checks.c AS SELECT * FROM s.v WHERE n < 0;
+               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1"},"reason":"w2"}'"#,
             Some("r3"),
         )
         .await
@@ -722,7 +727,7 @@ async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_m
     );
     let checks = read(
         &lake_,
-        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's.c%'",
+        "SELECT count(*) FROM gloss.measurement WHERE subject LIKE 's._checks.c%'",
     )
     .await;
     assert_eq!(checks[0], text(&["0"]));
@@ -737,11 +742,11 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
+            r#"CREATE VIEW s._checks.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
                  WHERE gloss.measured('s.t.n', 'null_values') > 0;
-               COMMENT ON VIEW s.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
-               CREATE VIEW s.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count';
-               COMMENT ON VIEW s.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
+               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
+               CREATE VIEW s._checks.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count';
+               COMMENT ON VIEW s._checks.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
             Some("r2"),
         )
         .await
@@ -760,7 +765,10 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
         .iter()
         .map(|c| (c.view.as_str(), c.broken_rows))
         .collect();
-    assert_eq!(broken, vec![("s.c", Some(1)), ("s.d", Some(1))]);
+    assert_eq!(
+        broken,
+        vec![("s._checks.c", Some(1)), ("s._checks.d", Some(1))]
+    );
 }
 
 /// Subject, measure, part, the value before and now.
@@ -784,7 +792,7 @@ fn moved(called: &Called, measures: &[&str]) -> Vec<MovedRow> {
         .collect()
 }
 
-const CODES: &str = "CREATE SCHEMA s; \
+const CODES: &str = "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; \
     CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 'x'), (2, 'x'), (3, 'y')) v(a, c);";
 
 #[tokio::test]
@@ -920,10 +928,10 @@ async fn rows_of(lake_: &Lake, object: &str) -> Vec<Vec<Option<String>>> {
     read(lake_, &format!("SELECT * FROM {object} ORDER BY 1")).await
 }
 
-const KEPT: &str = r#"CREATE SCHEMA s;
+const KEPT: &str = r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
     CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0, 'x'), (2, 96.0, 'y'), (3, 5.0, 'z')) v(a, n, c);
-    CREATE VIEW s.v AS SELECT a, n * 2 AS m, c FROM s.t WHERE a < 10;
-    COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';"#;
+    CREATE VIEW s._build.v AS SELECT a, n * 2 AS m, c FROM s.t WHERE a < 10;
+    COMMENT ON VIEW s._build.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';"#;
 
 #[tokio::test]
 async fn a_kept_table_holds_its_views_rows_and_follows_them_row_by_row() {
@@ -932,7 +940,10 @@ async fn a_kept_table_holds_its_views_rows_and_follows_them_row_by_row() {
     let made = lake_.call(agent(), None, KEPT, Some("r1")).await.unwrap();
     assert_eq!(made.brought.len(), 1);
     assert!(made.brought[0].created);
-    assert_eq!(rows_of(&lake_, "s.r").await, rows_of(&lake_, "s.v").await);
+    assert_eq!(
+        rows_of(&lake_, "s.r").await,
+        rows_of(&lake_, "s._build.v").await
+    );
     let id = read(
         &lake_,
         "SELECT table_oid FROM duckdb_tables() WHERE schema_name = 's' AND table_name = 'r'",
@@ -970,7 +981,10 @@ async fn a_kept_table_holds_its_views_rows_and_follows_them_row_by_row() {
         ),
         (false, false, 1, 1, 1)
     );
-    assert_eq!(rows_of(&lake_, "s.r").await, rows_of(&lake_, "s.v").await);
+    assert_eq!(
+        rows_of(&lake_, "s.r").await,
+        rows_of(&lake_, "s._build.v").await
+    );
     // the answer names what the snapshot changed, from the change feed
     let fed = changed
         .changed
@@ -1010,14 +1024,14 @@ async fn a_kept_table_holds_its_views_rows_and_follows_them_row_by_row() {
         .call(
             agent(),
             None,
-            "CREATE OR REPLACE VIEW s.v AS SELECT a, (n * 2)::VARCHAR AS m, a + 1 AS z FROM s.t",
+            "CREATE OR REPLACE VIEW s._build.v AS SELECT a, (n * 2)::VARCHAR AS m, a + 1 AS z FROM s.t",
             Some("r4"),
         )
         .await
         .unwrap();
     assert_eq!(
         read(&lake_, "SELECT a, m, z FROM s.r ORDER BY 1").await,
-        read(&lake_, "SELECT a, m, z FROM s.v ORDER BY 1").await
+        read(&lake_, "SELECT a, m, z FROM s._build.v ORDER BY 1").await
     );
     assert_eq!(
         read(
@@ -1042,15 +1056,15 @@ async fn a_kept_table_is_the_servers_to_write_and_equals_its_query_or_the_call_i
         // two rows of the view would share their key
         ("INSERT INTO s.t VALUES (1, 7.0, 'x')", "key_not_unique"),
         (
-            r#"COMMENT ON VIEW s.v IS '{"table": "s.t", "reason": "w2"}'"#,
+            r#"COMMENT ON VIEW s._build.v IS '{"table": "s.t", "reason": "w2"}'"#,
             "table_exists",
         ),
         (
-            r#"COMMENT ON VIEW s.v IS '{"table": "s.r", "check": {"rule": "k"}, "reason": "w2"}'"#,
+            r#"COMMENT ON VIEW s._build.v IS '{"table": "s.r", "check": {"rule": "k"}, "reason": "w2"}'"#,
             "kept_two_ways",
         ),
         (
-            r#"COMMENT ON VIEW s.v IS '{"load": "x", "reason": "w2"}'"#,
+            r#"COMMENT ON VIEW s._build.v IS '{"load": "x", "reason": "w2"}'"#,
             "load_without_table",
         ),
     ] {
@@ -1069,8 +1083,8 @@ async fn a_kept_table_is_the_servers_to_write_and_equals_its_query_or_the_call_i
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.w AS SELECT c, n FROM s.t;
-               COMMENT ON VIEW s.w IS '{"table": "s.q", "reason": "w3"}'"#,
+            r#"CREATE VIEW s._build.w AS SELECT c, n FROM s.t;
+               COMMENT ON VIEW s._build.w IS '{"table": "s.q", "reason": "w3"}'"#,
             Some("r3"),
         )
         .await
@@ -1086,7 +1100,10 @@ async fn a_kept_table_is_the_servers_to_write_and_equals_its_query_or_the_call_i
         .unwrap();
     let q = whole.brought.iter().find(|b| b.table == "s.q").unwrap();
     assert_eq!((q.whole, q.deleted, q.inserted), (true, 3, 3));
-    assert_eq!(rows_of(&lake_, "s.q").await, rows_of(&lake_, "s.w").await);
+    assert_eq!(
+        rows_of(&lake_, "s.q").await,
+        rows_of(&lake_, "s._build.w").await
+    );
     let same = lake_
         .call(
             agent(),
@@ -1130,19 +1147,19 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
             agent(),
             None,
             &format!(
-                r#"CREATE SCHEMA s;
+                r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
                    CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2.0), (2, 96.0)) v(a, n);
                    CREATE TABLE s.u AS SELECT * FROM (VALUES (1, 'k'), (2, 'l')) v(a, d);
                    CREATE TABLE s.k AS SELECT a, n + 1 AS o FROM s.t WHERE n > 0;
                    {DECLARE_P}
                    COMMENT ON COLUMN s.t.n IS '{{"p": {{"x": 2}}, "reason": "w1"}}';
                    CREATE VIEW s.v1 AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS m FROM s.t;
-                   CREATE VIEW s.v2 AS SELECT v.a, v.m, u.d FROM s.v1 v JOIN s.u u USING (a);
-                   COMMENT ON VIEW s.v2 IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';
-                   CREATE VIEW s.c1 AS SELECT * FROM s.r WHERE m > 100;
-                   COMMENT ON VIEW s.c1 IS '{{"check": {{"rule": "k1"}}, "reason": "w3"}}';
-                   CREATE VIEW s.c2 AS SELECT * FROM s.u WHERE d IS NULL;
-                   COMMENT ON VIEW s.c2 IS '{{"check": {{"rule": "k2"}}, "reason": "w4"}}';"#
+                   CREATE VIEW s._build.v2 AS SELECT v.a, v.m, u.d FROM s.v1 v JOIN s.u u USING (a);
+                   COMMENT ON VIEW s._build.v2 IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';
+                   CREATE VIEW s._checks.c1 AS SELECT * FROM s.r WHERE m > 100;
+                   COMMENT ON VIEW s._checks.c1 IS '{{"check": {{"rule": "k1"}}, "reason": "w3"}}';
+                   CREATE VIEW s._checks.c2 AS SELECT * FROM s.u WHERE d IS NULL;
+                   COMMENT ON VIEW s._checks.c2 IS '{{"check": {{"rule": "k2"}}, "reason": "w4"}}';"#
             ),
             Some("r1"),
         )
@@ -1166,12 +1183,12 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
         vec![
             edge("rows", "column", "s.t.a", None),
             edge("rows", "column", "s.u.a", None),
-            edge("rows", "query", "s.v2", None),
+            edge("rows", "query", "s._build.v2", None),
         ]
     );
     // the view names the view it reads
     assert_eq!(
-        edges(&lake_, "s.v2").await,
+        edges(&lake_, "s._build.v2").await,
         vec![edge("value", "view", "s.v1", None)]
     );
     // a table a statement filled has that statement's lineage
@@ -1202,7 +1219,7 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
             .iter()
             .map(|c| c.view.as_str())
             .collect::<Vec<_>>(),
-        vec!["s.c1"]
+        vec!["s._checks.c1"]
     );
     assert_eq!(ran(&restated)[0].broken_rows, Some(1));
     assert_eq!(
@@ -1234,13 +1251,18 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
 
     // a dropped view takes its edges with it
     lake_
-        .call(agent(), None, "DROP VIEW s.c1; DROP VIEW s.c2", Some("r4"))
+        .call(
+            agent(),
+            None,
+            "DROP VIEW s._checks.c1; DROP VIEW s._checks.c2",
+            Some("r4"),
+        )
         .await
         .unwrap();
     assert!(
         read(
             &lake_,
-            "SELECT 1 FROM gloss.lineage WHERE query IN ('s.c1', 's.c2')"
+            "SELECT 1 FROM gloss.lineage WHERE query IN ('s._checks.c1', 's._checks.c2')"
         )
         .await
         .is_empty()
@@ -1259,12 +1281,17 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
     );
     let lake_ = open(dir.path()).await;
     lake_
-        .call(agent(), None, "CREATE SCHEMA s", Some("r1"))
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks",
+            Some("r1"),
+        )
         .await
         .unwrap();
     let load = format!(
-        r#"CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}', delim = ',', quote = '', header = true);
-           COMMENT ON VIEW s.l IS '{{"load": "f1", "table": "s.t", "key": ["a"], "reason": "w1"}}';"#
+        r#"CREATE VIEW s._build.l AS SELECT a, c FROM read_csv('{file}', delim = ',', quote = '', header = true);
+           COMMENT ON VIEW s._build.l IS '{{"load": "s", "table": "s.t", "key": ["a"], "reason": "w1"}}';"#
     );
     // a file is read by a load, under the location of a declared source
     for (statements, code) in [
@@ -1278,13 +1305,13 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
             "not_planned",
         ),
         (
-            format!("CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}')"),
+            format!("CREATE VIEW s._build.l AS SELECT a, c FROM read_csv('{file}')"),
             "file_outside_load",
         ),
         (load.clone(), "unknown_source"),
         (
             format!(
-                "INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}/elsewhere'); {load}"
+                "INSERT INTO gloss.source (name, location) VALUES ('s', '{location}/elsewhere'); {load}"
             ),
             "file_outside_source",
         ),
@@ -1300,7 +1327,7 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
             agent(),
             None,
             &format!(
-                "INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}'); {load}"
+                "INSERT INTO gloss.source (name, location) VALUES ('s', '{location}'); {load}"
             ),
             Some("r3"),
         )
@@ -1309,7 +1336,7 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
     assert!(loaded.brought[0].created);
     assert_eq!(rows_of(&lake_, "s.t").await.len(), 3);
     assert_eq!(
-        edges(&lake_, "s.l").await,
+        edges(&lake_, "s._build.l").await,
         vec![edge("value", "file", &file, None)]
     );
 
@@ -1333,7 +1360,7 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
         .call(
             agent(),
             None,
-            "INSERT INTO gloss.load (query) VALUES ('s.l')",
+            "INSERT INTO gloss.load (query) VALUES ('s._build.l')",
             Some("r5"),
         )
         .await
@@ -1346,14 +1373,14 @@ async fn a_file_is_read_by_a_load_under_its_source_and_a_reload_shows_what_the_s
         vec![text(&["1", "x"]), text(&["3", "q"]), text(&["4", "w"])]
     );
     let asked = read(&lake_, "SELECT query, actor FROM gloss.load").await;
-    assert_eq!(asked, vec![text(&["s.l", "a1"])]);
+    assert_eq!(asked, vec![text(&["s._build.l", "a1"])]);
 
     // a load asked for again with nothing new at the source changes no row
     let idle = lake_
         .call(
             agent(),
             None,
-            "INSERT INTO gloss.load (query) VALUES ('s.l')",
+            "INSERT INTO gloss.load (query) VALUES ('s._build.l')",
             Some("r6"),
         )
         .await
@@ -1387,20 +1414,20 @@ async fn a_macro_a_view_calls_is_in_its_lineage_and_a_change_to_one_reaches_only
             agent(),
             None,
             &format!(
-                r#"CREATE SCHEMA s;
-                   INSERT INTO gloss.source (name, location) VALUES ('f1', '{location}');
-                   CREATE VIEW s.l AS SELECT a, c FROM read_csv('{file}');
-                   COMMENT ON VIEW s.l IS '{{"load": "f1", "table": "s.t", "key": ["a"], "reason": "w1"}}';
+                r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+                   INSERT INTO gloss.source (name, location) VALUES ('s', '{location}');
+                   CREATE VIEW s._build.l AS SELECT a, c FROM read_csv('{file}');
+                   COMMENT ON VIEW s._build.l IS '{{"load": "s", "table": "s.t", "key": ["a"], "reason": "w1"}}';
                    CREATE MACRO s.m(x) AS x + 1;
-                   CREATE VIEW s.v AS SELECT a, s.m(a) AS b FROM s.t;
-                   COMMENT ON VIEW s.v IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';"#
+                   CREATE VIEW s._build.v AS SELECT a, s.m(a) AS b FROM s.t;
+                   COMMENT ON VIEW s._build.v IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';"#
             ),
             Some("r1"),
         )
         .await
         .unwrap();
     assert!(
-        edges(&lake_, "s.v")
+        edges(&lake_, "s._build.v")
             .await
             .contains(&edge("value", "macro", "s.m", None))
     );
@@ -1426,7 +1453,7 @@ async fn a_macro_a_view_calls_is_in_its_lineage_and_a_change_to_one_reaches_only
     assert_eq!(changed.brought[0].updated, 2);
     assert_eq!(rows_of(&lake_, "s.t").await.len(), 2);
     assert!(
-        edges(&lake_, "s.v")
+        edges(&lake_, "s._build.v")
             .await
             .contains(&edge("value", "macro", "s.m", None))
     );
@@ -1441,7 +1468,7 @@ async fn a_list_unnested_in_a_subquery_is_read_down_to_columns_and_a_dropped_tab
         .call(
             agent(),
             None,
-            "CREATE SCHEMA s; \
+            "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; \
              CREATE TABLE s.t AS SELECT 1 AS a, [{'k': 'x', 'v': 5}] AS l, 'x' AS q; \
              CREATE TABLE s.r AS SELECT a FROM s.t;",
             Some("r1"),
@@ -1454,8 +1481,8 @@ async fn a_list_unnested_in_a_subquery_is_read_down_to_columns_and_a_dropped_tab
             agent(),
             None,
             r#"DROP TABLE s.r;
-               CREATE VIEW s.v AS SELECT a, (SELECT e.i.v FROM unnest(l) AS e(i) WHERE e.i.k = q) AS b FROM s.t;
-               COMMENT ON VIEW s.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';
+               CREATE VIEW s._build.v AS SELECT a, (SELECT e.i.v FROM unnest(l) AS e(i) WHERE e.i.k = q) AS b FROM s.t;
+               COMMENT ON VIEW s._build.v IS '{"table": "s.r", "key": ["a"], "reason": "w1"}';
                CREATE VIEW s.f AS SELECT x.a, y.q FROM s.t x FULL JOIN s.t y ON x.a = y.a;"#,
             Some("r2"),
         )
@@ -1490,10 +1517,10 @@ async fn kept_tables_that_read_each_other_are_brought_up_to_date_in_their_order(
         .call(
             agent(),
             None,
-            r#"CREATE SCHEMA s;
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
                CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 2), (2, 3)) v(a, n);
-               CREATE VIEW s.v1 AS SELECT a, n * 2 AS m FROM s.t;
-               COMMENT ON VIEW s.v1 IS '{"table": "s.r1", "key": ["a"], "reason": "w1"}';"#,
+               CREATE VIEW s._build.v1 AS SELECT a, n * 2 AS m FROM s.t;
+               COMMENT ON VIEW s._build.v1 IS '{"table": "s.r1", "key": ["a"], "reason": "w1"}';"#,
             Some("r1"),
         )
         .await
@@ -1503,8 +1530,8 @@ async fn kept_tables_that_read_each_other_are_brought_up_to_date_in_their_order(
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.v3 AS SELECT sum(m) AS total FROM s.r1;
-               COMMENT ON VIEW s.v3 IS '{"table": "s.r3", "reason": "w3"}';"#,
+            r#"CREATE VIEW s._build.v3 AS SELECT sum(m) AS total FROM s.r1;
+               COMMENT ON VIEW s._build.v3 IS '{"table": "s.r3", "reason": "w3"}';"#,
             Some("r2"),
         )
         .await
@@ -1588,7 +1615,7 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
         .call(
             agent(),
             None,
-            "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT * FROM (VALUES ('1'), ('x')) v(c);",
+            "CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; CREATE TABLE s.t AS SELECT * FROM (VALUES ('1'), ('x')) v(c);",
             Some("r1"),
         )
         .await
@@ -1597,10 +1624,10 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.c AS SELECT * FROM s.t WHERE c::INT > 5;
-               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';
-               CREATE VIEW s.d AS SELECT * FROM s.t WHERE c = 'x';
-               COMMENT ON VIEW s.d IS '{"check": {"rule": "k2"}, "reason": "w1"}';"#,
+            r#"CREATE VIEW s._checks.c AS SELECT * FROM s.t WHERE c::INT > 5;
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';
+               CREATE VIEW s._checks.d AS SELECT * FROM s.t WHERE c = 'x';
+               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2"}, "reason": "w1"}';"#,
             Some("r2"),
         )
         .await
@@ -1613,7 +1640,7 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
     )
     .await;
     assert_eq!(state[0][2], Some("true".to_string()));
-    assert_eq!(state[1][..2], text(&["s.d", "1"])[..]);
+    assert_eq!(state[1][..2], text(&["s._checks.d", "1"])[..]);
 }
 
 #[tokio::test]
@@ -1624,11 +1651,11 @@ async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catal
         .call(
             agent(),
             None,
-            r#"CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 1 AS a;
-               CREATE VIEW s.c AS SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM duckdb_columns()
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; CREATE TABLE s.t AS SELECT 1 AS a;
+               CREATE VIEW s._checks.c AS SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM duckdb_columns()
                  WHERE database_name = current_database() AND schema_name = 's'
                    AND table_name = 'u' AND column_name = 'b');
-               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
             Some("r1"),
         )
         .await
@@ -1652,7 +1679,7 @@ async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catal
     assert_eq!(ran(&called).len(), 1);
     let state = read(
         &lake_,
-        "SELECT broken_rows FROM gloss.check_state WHERE check_view = 's.c'",
+        "SELECT broken_rows FROM gloss.check_state WHERE check_view = 's._checks.c'",
     )
     .await;
     assert_eq!(state, vec![text(&["0"])]);
@@ -1675,13 +1702,13 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .call(
             agent(),
             None,
-            r#"CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 1 AS a, 2.0 AS n;
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; CREATE TABLE s.t AS SELECT 1 AS a, 2.0 AS n;
                INSERT INTO gloss.property (name, shape, description) VALUES ('p', '"DOUBLE"', 'd');
                COMMENT ON COLUMN s.t.n IS '{"p": 3, "reason": "w1"}';
-               CREATE VIEW s.v AS SELECT a, n * gloss.fact('s.t.n', 'p')::DOUBLE AS m FROM s.t;
-               COMMENT ON VIEW s.v IS '{"table": "s.o", "key": ["a"], "reason": "w2"}';
-               CREATE VIEW s.c AS SELECT * FROM s.o WHERE m < 0;
-               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w3"}';"#,
+               CREATE VIEW s._build.v AS SELECT a, n * gloss.fact('s.t.n', 'p')::DOUBLE AS m FROM s.t;
+               COMMENT ON VIEW s._build.v IS '{"table": "s.o", "key": ["a"], "reason": "w2"}';
+               CREATE VIEW s._checks.c AS SELECT * FROM s.o WHERE m < 0;
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w3"}';"#,
             Some("r1"),
         )
         .await
@@ -1710,8 +1737,8 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.d AS SELECT * FROM s.o WHERE a IS NULL;
-               COMMENT ON VIEW s.d IS '{"check": {"rule": "k2"}, "reason": "w4"}';"#,
+            r#"CREATE VIEW s._checks.d AS SELECT * FROM s.o WHERE a IS NULL;
+               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2"}, "reason": "w4"}';"#,
             Some("r2"),
         )
         .await
@@ -1912,7 +1939,7 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
             agent(),
             None,
             &format!(
-                "CREATE SCHEMA c; CREATE TABLE c.t (a INTEGER, n DOUBLE); {} {} \
+                "CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE TABLE c.t (a INTEGER, n DOUBLE); {} {} \
                  INSERT INTO gloss.question (subjects, question) VALUES (['c'], 'q1');",
                 on_schema(""),
                 on_table("")
@@ -1964,9 +1991,9 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .call(
             agent(),
             None,
-            r#"CREATE SCHEMA s; CREATE TABLE s.raw AS SELECT 1 AS a, 2.0::DOUBLE AS n;
-               CREATE VIEW c.v AS SELECT a, n FROM s.raw;
-               COMMENT ON VIEW c.v IS '{"table": "c.t", "key": ["a"], "reason": "w2"}';"#,
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks; CREATE TABLE s.raw AS SELECT 1 AS a, 2.0::DOUBLE AS n;
+               CREATE VIEW c._build.v AS SELECT a, n FROM s.raw;
+               COMMENT ON VIEW c._build.v IS '{"table": "c.t", "key": ["a"], "reason": "w2"}';"#,
             Some("r4"),
         )
         .await
@@ -2012,7 +2039,7 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .call(
             agent(),
             None,
-            "CREATE OR REPLACE VIEW c.v AS SELECT a FROM s.raw",
+            "CREATE OR REPLACE VIEW c._build.v AS SELECT a FROM s.raw",
             Some("r5"),
         )
         .await
@@ -2024,8 +2051,8 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .call(
             agent(),
             None,
-            r#"CREATE VIEW s.v AS SELECT a FROM s.raw;
-               COMMENT ON VIEW s.v IS '{"table": "s.o", "reason": "w3"}';"#,
+            r#"CREATE VIEW s._build.v AS SELECT a FROM s.raw;
+               COMMENT ON VIEW s._build.v IS '{"table": "s.o", "reason": "w3"}';"#,
             Some("r6"),
         )
         .await
@@ -2094,6 +2121,32 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
         .await,
         vec![text(&["gloss"]), text(&["gloss._checks"])]
     );
+    // a check lives in `_checks`, a step in `_build`, the table it fills
+    // in its own schema, and a load in the schema of its source
+    for (statements, code) in [
+        (
+            r#"CREATE VIEW c.k2 AS SELECT a FROM c.o; COMMENT ON VIEW c.k2 IS '{"check": {"rule": "r"}, "reason": "r"}'"#,
+            "check_outside_checks",
+        ),
+        (
+            r#"CREATE VIEW c.v2 AS SELECT a FROM s.t; COMMENT ON VIEW c.v2 IS '{"table": "c.o2", "reason": "r"}'"#,
+            "step_outside_build",
+        ),
+        (
+            r#"CREATE VIEW c._build.v2 AS SELECT a FROM s.t; COMMENT ON VIEW c._build.v2 IS '{"table": "s.o2", "reason": "r"}'"#,
+            "table_outside_schema",
+        ),
+        (
+            r#"CREATE VIEW c._build.v2 AS SELECT a FROM s.t; COMMENT ON VIEW c._build.v2 IS '{"load": "s", "table": "c.o2", "reason": "r"}'"#,
+            "load_outside_source",
+        ),
+    ] {
+        let refused = lake_
+            .call(agent(), None, statements, Some("r2"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{statements}: {refused}");
+    }
     // what would make a name unreadable is refused
     for (statement, code) in [
         ("CREATE TABLE c._build (a INTEGER)", "reserved_name"),
