@@ -263,6 +263,11 @@ Where it does not hold:
   the macro. Which macro a macro calls is not known, so a call that
   creates, replaces or drops any macro brings up to date every kept
   query that calls one.
+- **A kept query that reads the engine's catalog** (`duckdb_columns()`
+  and the other functions named `duckdb_…`) is brought up to date by
+  every call that creates, replaces, alters or drops a table, a view or
+  a macro, or changes a comment on a table or a view: which entries it
+  reads is not known.
 - **A kept table without a key** is deleted and inserted whole when its
   rows differ, so the change feed shows every row. A view that returns
   floating point sums and states no key is written whole whenever a

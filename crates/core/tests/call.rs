@@ -1600,3 +1600,41 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
     assert_eq!(state[0][2], Some("true".to_string()));
     assert_eq!(state[1][..2], text(&["s.d", "1"])[..]);
 }
+
+#[tokio::test]
+async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 1 AS a;
+               CREATE VIEW s.c AS SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM duckdb_columns()
+                 WHERE database_name = current_database() AND schema_name = 's'
+                   AND table_name = 'u' AND column_name = 'b');
+               COMMENT ON VIEW s.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.checks.len(), 1);
+    // a write of rows changes no catalog entry
+    let called = lake_
+        .call(agent(), None, "INSERT INTO s.t VALUES (2)", Some("r2"))
+        .await
+        .unwrap();
+    assert_eq!(called.checks.len(), 0);
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            "CREATE TABLE s.u AS SELECT 1 AS b",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(called.checks.len(), 1);
+    let state = read(&lake_, "SELECT broken_rows FROM gloss.check_state").await;
+    assert_eq!(state, vec![text(&["0"])]);
+}

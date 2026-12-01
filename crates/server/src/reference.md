@@ -49,7 +49,9 @@ approve it, and nobody finds it next time.
    - **A check**: `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
      The view returns the rows that break the rule. The count and a few
      of the rows are stored; a call's result lists the checks it ran
-     that are not green.
+     that are not green. A check may read what the lake holds
+     (`duckdb_columns()`, `duckdb_tables()`): it then runs in every
+     call that creates, changes or drops a table or a view.
    - **A measure**: `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
      The view returns a number as `value`, or one per part as `part`
      and `value`. Write one where the numbers below cannot show a

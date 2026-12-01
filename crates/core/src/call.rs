@@ -369,6 +369,10 @@ fn derive_lineage(
             .filter(|(_, reads)| !reads.macros.is_empty());
         stale.extend(calling.map(|(view, _)| view.clone()));
     }
+    if effects.macros || !effects.reshaped.is_empty() || !commented.is_empty() {
+        let reading = before.views.iter().filter(|(_, reads)| reads.catalog);
+        stale.extend(reading.map(|(view, _)| view.clone()));
+    }
     // a view that reads something reshaped, or a view that changed,
     // reads something else now
     loop {

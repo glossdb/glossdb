@@ -392,9 +392,16 @@ pub struct Reads {
     pub files: Vec<String>,
     /// Macros of the lake its query calls.
     pub macros: Vec<String>,
+    /// It reads the engine's catalog: what tables, views, columns,
+    /// comments and macros there are.
+    pub catalog: bool,
     /// The tables the server keeps its rows in.
     pub results: BTreeSet<Subject>,
 }
+
+/// What the name of each of the engine's functions over its catalog
+/// starts with (`duckdb_tables`, `duckdb_columns`, …).
+const CATALOG: &str = "duckdb_";
 
 /// The lineage the ledger holds, by the view whose result it describes,
 /// and the tables that carry edges of a statement.
@@ -457,6 +464,9 @@ impl Graph {
                 ("fact", ..) => reads.any_fact = true,
                 ("file", _, source, _) => reads.files.push(source.clone().unwrap_or_default()),
                 ("macro", _, Some(name), _) => reads.macros.push(name.clone()),
+                ("function", _, Some(name), _) if name.starts_with(CATALOG) => {
+                    reads.catalog = true;
+                }
                 ("unread", ..) => reads.unread = true,
                 _ => {}
             }
