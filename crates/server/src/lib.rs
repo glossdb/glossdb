@@ -11,6 +11,7 @@
 #![warn(clippy::unwrap_used)]
 
 pub mod card;
+mod form;
 mod mcp;
 pub mod skills;
 mod wire;

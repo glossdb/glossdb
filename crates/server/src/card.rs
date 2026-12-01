@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use glossdb_core::{Actor, ActorKind, Lake};
 
-use crate::{CallLog, wire};
+use crate::{CallLog, form, wire};
 
 /// Where the card is read, and the type that makes a host show it.
 pub const ASK_URI: &str = "ui://glossdb/ask.html";
@@ -193,11 +193,11 @@ fn prose(written: &str, refs: &Refs) -> String {
 }
 
 const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.alternatives, q.evidence, q.assumed, \
-     d.answer, d.note \
+     q.form, d.answer, d.note, d.value \
      FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
 
 /// One question as its template takes it.
-fn view(row: &Value, refs: &Refs) -> Value {
+fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
     let id = text(row, "id").unwrap_or_default();
     let subjects = list(row, "subjects");
     let assumed = text(row, "assumed");
@@ -205,7 +205,16 @@ fn view(row: &Value, refs: &Refs) -> Value {
         .into_iter()
         .filter(|a| Some(a.as_str()) != assumed)
         .collect();
+    // a form that does not read is shown as a plain question
+    let form = text(row, "form").and_then(|written| form::parse(written).ok());
+    let given = form.as_ref().and_then(|form| {
+        let value = serde_json::from_str::<Value>(text(row, "value")?).ok()?;
+        Some(form.given(&value))
+    });
     json!({
+        "fields": form.as_ref().map(form::Form::view),
+        "given": given,
+        "problem": problem,
         "id": id,
         "about": subjects.iter().take(4).collect::<Vec<_>>(),
         "more": subjects.len().saturating_sub(4),
@@ -223,8 +232,13 @@ fn view(row: &Value, refs: &Refs) -> Value {
 
 /// Questions as the card shows them: open with a form, or answered.
 /// `now` marks an answer given in this card.
-fn articles(rows: &[Value], now: bool, refs: &Refs) -> Result<String, String> {
-    let questions: Vec<Value> = rows.iter().map(|row| view(row, refs)).collect();
+fn articles(
+    rows: &[Value],
+    now: bool,
+    refs: &Refs,
+    problem: Option<&str>,
+) -> Result<String, String> {
+    let questions: Vec<Value> = rows.iter().map(|row| view(row, refs, problem)).collect();
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
@@ -238,7 +252,7 @@ pub async fn questions(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Str
     )
     .await?;
     let refs = refs(lake, log, person).await?;
-    articles(&open, false, &refs)
+    articles(&open, false, &refs, None)
 }
 
 /// How many questions no person has answered.
@@ -271,18 +285,35 @@ pub async fn answer(
     if id.is_empty() || field("token") != token(id) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let note = field("note").trim();
-    let (answer, note) = match field("choice") {
-        "" => ("confirmed", None),
-        "?" => ("unknown", (!note.is_empty()).then_some(note)),
-        "*" if note.is_empty() => return Err("write what is right instead, then save".to_string()),
-        "*" => ("corrected", Some(note)),
-        chosen => ("corrected", Some(chosen)),
-    };
     let one = format!("{QUESTIONS} WHERE q.id = {}", quoted(id));
     let before = rows(lake, log, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
+    };
+    let refs = refs(lake, log, person).await?;
+    let note = Some(field("note").trim()).filter(|n| !n.is_empty());
+    let assumed = text(row, "assumed").is_some();
+    let otherwise = if assumed { "corrected" } else { "answered" };
+    let (answer, note, value) = match field("choice") {
+        "" => ("confirmed", None, None),
+        "?" => ("unknown", note, None),
+        "*" => match note {
+            Some(_) => (otherwise, note, None),
+            None => return Err("write what is right instead, then save".to_string()),
+        },
+        "form" => {
+            let Some(form) = text(row, "form").and_then(|w| form::parse(w).ok()) else {
+                return Err("this question has no form".to_string());
+            };
+            match form.read(arguments) {
+                Ok((value, Some(true))) => ("confirmed", note, Some(value)),
+                Ok((value, Some(false))) => ("corrected", note, Some(value)),
+                Ok((value, None)) => ("answered", note, Some(value)),
+                // the form again, saying what to change
+                Err(problem) => return articles(&before, false, &refs, Some(&problem)),
+            }
+        }
+        chosen => (otherwise, Some(chosen), None),
     };
     if text(row, "answer").is_none() {
         crate::call(
@@ -292,10 +323,12 @@ pub async fn answer(
             person.clone(),
             None,
             &format!(
-                "INSERT INTO gloss.decision (question_id, answer, note) VALUES ({}, {}, {})",
+                "INSERT INTO gloss.decision (question_id, answer, note, value) \
+                 VALUES ({}, {}, {}, {})",
                 quoted(id),
                 quoted(answer),
-                note.map_or("NULL".to_string(), quoted)
+                note.map_or("NULL".to_string(), quoted),
+                value.map_or("NULL".to_string(), |v| quoted(&v.to_string()))
             ),
             Some("answered in the card"),
         )
@@ -303,8 +336,33 @@ pub async fn answer(
         .map_err(|e| e.to_string())?;
     }
     let after = rows(lake, log, person, &one).await?;
-    let refs = refs(lake, log, person).await?;
-    articles(&after, true, &refs)
+    articles(&after, true, &refs, None)
+}
+
+/// The open questions whose `form` does not read, each with why: what an
+/// agent is told when it puts them before a person.
+pub async fn unreadable_forms(
+    lake: &Lake,
+    log: &CallLog,
+    person: &Actor,
+) -> Result<Vec<String>, String> {
+    let open = rows(
+        lake,
+        log,
+        person,
+        &format!("{QUESTIONS} WHERE d.id IS NULL"),
+    )
+    .await?;
+    Ok(open
+        .iter()
+        .filter_map(|row| {
+            let problem = form::parse(text(row, "form")?).err()?;
+            Some(format!(
+                "question {}: {problem}",
+                text(row, "id").unwrap_or_default()
+            ))
+        })
+        .collect())
 }
 
 /// The person a card speaks for: whoever the interface named, as a person.
@@ -398,6 +456,79 @@ mod tests {
         assert_eq!(
             decided,
             vec![json!({ "answer": "corrected", "note": "y", "actor_kind": "person" })]
+        );
+    }
+
+    /// A question with a form is answered with its fields' values; a
+    /// form that leaves a required field empty is not stored.
+    #[tokio::test]
+    async fn a_form_is_answered_with_its_fields_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let lake = Lake::open(Config::directory(dir.path())).await.unwrap();
+        let log = CallLog::none();
+        let agent = Actor {
+            kind: ActorKind::Agent,
+            id: "a1".into(),
+        };
+        lake.call(
+            agent.clone(),
+            None,
+            r#"INSERT INTO gloss.question (subjects, question, form) VALUES (['s.t'], 'q1',
+               '{"properties": {"a": {"type": "string"}, "n": {"type": "integer", "default": 3},
+                 "k": {"type": "string", "enum": ["x", "y"], "default": "x"},
+                 "m": {"type": "array", "items": {"type": "string", "enum": ["p", "q"]}}},
+                 "required": ["a"]}'),
+               (['s.t'], 'q2', '{"properties": {"a": {"type": "tree"}}}')"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+        let owner = person(&agent);
+        assert_eq!(
+            unreadable_forms(&lake, &log, &owner).await.unwrap().len(),
+            1
+        );
+        let id = rows(
+            &lake,
+            &log,
+            &owner,
+            "SELECT id FROM gloss.question WHERE question = 'q1'",
+        )
+        .await
+        .unwrap()[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut sent = serde_json::Map::new();
+        for (name, value) in [
+            ("path", ASK_PATH),
+            ("method", "POST"),
+            ("choice", "form"),
+            ("f.n", "3"),
+            ("f.k", "y"),
+            ("f.m[]", r#"["p","q"]"#),
+        ] {
+            sent.insert(name.into(), value.into());
+        }
+        sent.insert("question_id".into(), id.clone().into());
+        sent.insert("token".into(), token(&id).into());
+        fragment(&lake, &log, &owner, &sent).await.unwrap();
+        assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 2);
+
+        sent.insert("f.a".into(), "t1".into());
+        fragment(&lake, &log, &owner, &sent).await.unwrap();
+        let decided = rows(
+            &lake,
+            &log,
+            &owner,
+            "SELECT answer, value FROM gloss.decision",
+        )
+        .await
+        .unwrap();
+        assert_eq!(decided[0]["answer"], "corrected");
+        assert_eq!(
+            serde_json::from_str::<Value>(decided[0]["value"].as_str().unwrap()).unwrap(),
+            json!({ "a": "t1", "n": 3, "k": "y", "m": ["p", "q"] })
         );
     }
 

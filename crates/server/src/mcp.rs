@@ -103,12 +103,17 @@ fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
         "Put the open questions before the person, as a card in the conversation. Write the \
-         questions into `gloss.question` first (with `subjects`, `alternatives`, `evidence` and \
-         what you would `assumed`), then call this. Write them for a person: no ids, and \
-         `alternatives` only where each is an answer they can pick with one click; leave them out \
-         where the answer is their own words. The person answers in the card; each answer is \
-         stored as their decision in `gloss.decision`. After the call, end your turn: the person's \
-         next message says that they answered. Then read `gloss.decision` and go on.",
+         questions into `gloss.question` first, then call this. A question is one of two kinds. \
+         One that is settled by a pick or a sentence has `alternatives` (each an answer the person \
+         can pick with one click) and `assumed` (what you would go on with). One that needs \
+         several values has `form`: the fields, as MCP describes the form of an elicitation, \
+         `{\"properties\": {\"<field>\": {\"type\": \"string\", \"title\": \"…\", \"default\": \"…\"}}, \
+         \"required\": [\"<field>\"]}`, with `string`, `number`, `integer`, `boolean`, a choice \
+         (`enum`) or several (`array` of `enum`); a field's `default` is what you would assume. \
+         Give every question its `subjects` and its `evidence`, and write for a person: no ids. \
+         The person answers in the card; each answer is their decision in `gloss.decision`, with \
+         the fields' values as JSON in `value`. After the call, end your turn: the person's next \
+         message says that they answered. Then read `gloss.decision` and go on.",
         none(),
     );
     ask.meta = Some(MetaObject(object(serde_json::json!({
@@ -126,7 +131,7 @@ fn card_tools() -> Vec<Tool> {
                 "method": { "type": "string", "enum": ["GET", "POST"] }
             },
             "required": ["path"],
-            "additionalProperties": { "type": "string" }
+            "additionalProperties": true
         })),
     );
     own.meta = Some(MetaObject(object(
@@ -151,10 +156,19 @@ impl LakeMcp {
                 Ok(0) => CallToolResult::success(vec![ContentBlock::text(
                     "No question is open. Write the questions into gloss.question first.",
                 )]),
-                Ok(open) => CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{open} open questions are before the person in a card. End your turn and \
+                Ok(open) => match card::unreadable_forms(&self.lake, &self.log, &person).await {
+                    Ok(unreadable) if !unreadable.is_empty() => {
+                        CallToolResult::error(vec![ContentBlock::text(format!(
+                            "The person sees these as plain questions, without their fields. \
+                             Write them again with a form that reads:\n{}",
+                            unreadable.join("\n")
+                        ))])
+                    }
+                    _ => CallToolResult::success(vec![ContentBlock::text(format!(
+                        "{open} open questions are before the person in a card. End your turn and \
                      wait for their message; then read gloss.decision."
-                ))]),
+                    ))]),
+                },
                 Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
             },
             card::CARD => {

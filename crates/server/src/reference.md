@@ -152,6 +152,27 @@ VALUES (['<schema>.<table>.<column>'], '<the question>',
         ['<alternative>', '<alternative>'], '<what the data shows>', '<the assumption>');
 ```
 
+A question that needs several values carries a form in place of the
+alternatives: its fields, described as MCP describes the form of an
+elicitation. A field's `default` is the assumption worked with
+meanwhile.
+
+```sql
+INSERT INTO gloss.question (subjects, question, evidence, form)
+VALUES (['<schema>.<table>'], '<the question>', '<what the data shows>',
+        '{"properties": {
+            "<field>": {"type": "string", "title": "<what it is called>", "default": "<assumed>"},
+            "<field>": {"type": "string", "enum": ["<choice>", "<choice>"]},
+            "<field>": {"type": "integer", "minimum": 1}},
+          "required": ["<field>"]}');
+```
+
+The tool `ask` puts the open questions before the person, as a card
+in the conversation; they answer there. An answer is `confirmed` (as
+assumed), `corrected` (otherwise), `answered` (nothing was assumed) or
+`unknown`; `note` holds what they wrote, `value` the fields of a form
+as JSON.
+
 A person answers and signs. Both are a person's to write:
 
 ```sql

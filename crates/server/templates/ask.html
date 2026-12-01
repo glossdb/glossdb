@@ -3,10 +3,11 @@
     turned into references (`*_html`). -#}
 {% for q in questions %}
 {% if q.answer %}
-<article class="done" id="q-{{ q.id }}" {% if q.assumed and q.answer != "confirmed" %} data-differs{% endif %}{% if now %} data-now{% endif %}>
+<article class="done" id="q-{{ q.id }}" {% if q.answer == "corrected" %} data-differs{% endif %}{% if now %} data-now{% endif %}>
   {% if q.about %}<p class="about">{% for s in q.about %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if q.more %} and {{ q.more }} more{% endif %}</p>{% endif %}
   <h2>{{ q.question_html | safe }}</h2>
-  <p class="said">{% if q.answer == "confirmed" %}<b>Confirmed</b>{% if q.note %}: {{ q.note }}{% else %} as assumed{% endif %}{% elif q.note %}<b>Answered</b>: {{ q.note }}{% else %}<b>Answered</b>: {{ q.answer }}{% endif %}</p>
+  {% if q.given %}<dl class="given">{% for g in q.given %}<dt>{{ g.title }}</dt><dd>{{ g.value }}</dd>{% endfor %}</dl>{% endif %}
+  <p class="said">{% if q.given %}<b>{% if q.answer == "confirmed" %}Confirmed{% elif q.answer == "unknown" %}Not known{% else %}Answered{% endif %}</b>{% if q.note %}: {{ q.note }}{% endif %}{% elif q.answer == "confirmed" %}<b>Confirmed</b>{% if q.note %}: {{ q.note }}{% else %} as assumed{% endif %}{% elif q.note %}<b>Answered</b>: {{ q.note }}{% else %}<b>Answered</b>: {{ q.answer }}{% endif %}</p>
 </article>
 {% else %}
 <article id="q-{{ q.id }}" data-open>
@@ -16,6 +17,35 @@
   <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.id }}" fx-swap="outerHTML">
     <input type="hidden" name="question_id" value="{{ q.id }}">
     <input type="hidden" name="token" value="{{ q.token }}">
+    {% if q.fields %}
+    {% if q.problem %}<p class="problem">{{ q.problem }}</p>{% endif %}
+    <div class="fields">
+      {% for f in q.fields %}
+      <label class="field{% if f.assumed %} has-assumed{% endif %}">
+        <span class="name">{{ f.title }}{% if f.required %} <i>required</i>{% endif %}</span>
+        {% if f.description %}<span class="hint">{{ f.description }}</span>{% endif %}
+        {% if f.kind == "choice" %}
+        <span class="choices">{% for o in f.options %}<label class="pick"><input type="radio" name="f.{{ f.name }}" value="{{ o.value }}"{% if o.chosen %} checked{% endif %}{% if f.required %} required{% endif %}><span>{{ o.title }}</span></label>{% endfor %}</span>
+        {% elif f.kind == "many" %}
+        <span class="choices">{% for o in f.options %}<label class="pick"><input type="checkbox" name="f.{{ f.name }}[]" value="{{ o.value }}"{% if o.chosen %} checked{% endif %}><span>{{ o.title }}</span></label>{% endfor %}</span>
+        {% elif f.kind == "yesno" %}
+        <span class="choices"><label class="pick"><input type="checkbox" name="f.{{ f.name }}" value="true"{% if f.value == "true" %} checked{% endif %}><span>Yes</span></label></span>
+        {% else %}
+        <input type="{{ f.input }}" name="f.{{ f.name }}" value="{{ f.value }}"{% if f.required %} required{% endif %}{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}{% if f.step %} step="{{ f.step }}"{% endif %}{% if f.maxlength %} maxlength="{{ f.maxlength }}"{% endif %}>
+        {% endif %}
+        {% if f.assumed %}<span class="hint">The agent would assume: {{ f.assumed }}</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    <div class="choices">
+      <button class="go" type="submit" name="choice" value="form">Save</button>
+      <button type="submit" name="choice" value="?" formnovalidate>I don't know</button>
+    </div>
+    <details>
+      <summary>Add a remark</summary>
+      <textarea name="note" rows="2" placeholder="What the agent should know beyond these fields"></textarea>
+    </details>
+    {% else %}
     <div class="choices">
       {% if q.assumed %}<button class="assumed" type="submit" name="choice" value="" title="What the agent would assume">{{ q.assumed }}</button>{% endif %}
       {% for a in q.alternatives %}<button type="submit" name="choice" value="{{ a }}">{{ a }}</button>{% endfor %}
@@ -28,6 +58,7 @@
         <button type="submit" name="choice" value="?">I don't know</button>
       </div>
     </details>
+    {% endif %}
   </form>
 </article>
 {% endif %}

@@ -98,9 +98,9 @@ fn statements() -> Vec<String> {
         ),
         format!(
             "CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[], question VARCHAR, \
-             alternatives VARCHAR[], evidence VARCHAR, assumed VARCHAR, {WHO})"
+             alternatives VARCHAR[], evidence VARCHAR, assumed VARCHAR, form VARCHAR, {WHO})"
         ),
-        format!("CREATE TABLE gloss.decision (id VARCHAR, question_id VARCHAR, answer VARCHAR, note VARCHAR, {WHO})"),
+        format!("CREATE TABLE gloss.decision (id VARCHAR, question_id VARCHAR, answer VARCHAR, note VARCHAR, value VARCHAR, {WHO})"),
         // an approval is of a subject as it stood at a snapshot
         format!("CREATE TABLE gloss.approval (id VARCHAR, subject VARCHAR, note VARCHAR, snapshot_id BIGINT, {WHO})"),
         // a check as run: the rows that break its rule, a few of them, or
