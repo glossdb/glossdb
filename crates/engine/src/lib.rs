@@ -236,12 +236,6 @@ fn open(config: &Config) -> Result<Database, EngineError> {
     }
     session.run("INSTALL ducklake")?;
     session.run("LOAD ducklake")?;
-    // The time zone extension is loaded here and not on demand: loaded
-    // while a statement that needs it is being bound for its plan
-    // (`current_date` under a function), the engine answers with a wrong
-    // error or ends the process.
-    session.run("INSTALL icu")?;
-    session.run("LOAD icu")?;
     let catalog = if config.catalog.starts_with("ducklake:") {
         config.catalog.clone()
     } else {

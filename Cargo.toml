@@ -47,9 +47,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 arrow = { version = "60", default-features = false, features = ["ffi", "chrono-tz"] }
 arrow-json = "60"
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
-# json and parquet extensions. The lake extension (ducklake) is DuckDB's
-# own loadable file. Nothing of ours is loaded into the engine.
-duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet"] }
+# json, parquet and icu (time zones) extensions. The lake extension
+# (ducklake) is DuckDB's own loadable file. Nothing of ours is loaded
+# into the engine.
+duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet", "bundled-icu"] }
 axum = "0.8"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
