@@ -98,7 +98,7 @@ fn statements() -> Vec<String> {
         ),
         format!(
             "CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[], question VARCHAR, \
-             evidence VARCHAR, form VARCHAR, {WHO})"
+             evidence VARCHAR, form VARCHAR, proposal VARCHAR, {WHO})"
         ),
         format!("CREATE TABLE gloss.decision (id VARCHAR, question_id VARCHAR, answer VARCHAR, note VARCHAR, value VARCHAR, {WHO})"),
         // an approval is of a subject as it stood at a snapshot

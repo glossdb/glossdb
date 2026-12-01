@@ -196,7 +196,10 @@ impl Field {
                 .ok_or_else(|| format!("{}: `{value}` is not one of the choices", self.title))
         };
         let value = match &self.kind {
-            Kind::YesNo => Some(Value::Bool(text(format!("f.{}", self.name)).is_some())),
+            // a box ticked, or the button of a yes/no that stands alone
+            Kind::YesNo => Some(Value::Bool(
+                text(format!("f.{}", self.name)).is_some_and(|sent| sent != "false"),
+            )),
             Kind::Many(options) => {
                 let ticked: Vec<String> = text(format!("f.{}[]", self.name))
                     .and_then(|list| serde_json::from_str(list).ok())
@@ -248,20 +251,31 @@ impl Form {
         self.fields.iter().any(|f| f.default.is_some())
     }
 
-    /// The one choice a form consists of, where it is nothing else: a
-    /// question a person answers with one click.
+    /// The one choice or yes/no a form consists of, where it is nothing
+    /// else: a question a person answers with one click.
     pub fn pick(&self) -> Option<Value> {
         let [field] = self.fields.as_slice() else {
             return None;
         };
-        let Kind::Choice(options) = &field.kind else {
-            return None;
+        let yes_no = [
+            ("true".to_string(), "Yes".to_string()),
+            ("false".to_string(), "No".to_string()),
+        ];
+        let assumed_text = match &field.default {
+            Some(Value::Bool(b)) => Some(b.to_string()),
+            Some(Value::String(s)) => Some(s.clone()),
+            _ => None,
         };
-        let assumed = field.default.as_ref().and_then(Value::as_str);
+        let assumed = assumed_text.as_deref();
+        let options = match &field.kind {
+            Kind::Choice(options) => options.as_slice(),
+            Kind::YesNo => yes_no.as_slice(),
+            _ => return None,
+        };
         let options: Vec<Value> = options
             .iter()
             .map(|(value, title)| {
-                json!({ "value": value, "title": title, "chosen": assumed == Some(value) })
+                json!({ "value": value, "title": title, "chosen": assumed == Some(value.as_str()) })
             })
             .collect();
         Some(json!({ "name": field.name, "options": options }))

@@ -104,14 +104,20 @@ fn card_tools() -> Vec<Tool> {
         card::ASK,
         "Put the open questions before the person, as a card in the conversation. Write the \
          questions into `gloss.question` first, then call this. A question has its `subjects`, \
-         its `evidence` and a `form`: the fields the person settles, as MCP describes the form \
-         of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \"string\", \"title\": \"…\", \
-         \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": [\"<field>\"]}`, with `string`, \
-         `number`, `integer`, `boolean`, a choice (`enum`) or several (`array` of `enum`). A \
-         field's `default` is what you would assume. One choice field makes a question the \
-         person answers with one click; no form, one they answer in their own words. Write for \
-         a person: no ids. Each answer is their decision in `gloss.decision`: the fields' values \
-         as JSON in `value`, what they wrote beside or in place of them in `note`. After the \
+         its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
+         MCP describes the form of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \
+         \"string\", \"title\": \"…\", \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": \
+         [\"<field>\"]}`, with `string`, `number`, `integer`, `boolean`, a choice (`enum`) or \
+         several (`array` of `enum`); a field's `default` is what you would assume. One choice \
+         field, or one `boolean` for a yes/no, is answered with one click. (2) `proposal`: the \
+         name of a table you declared, `<schema>.<table>`. The card shows it column by column \
+         with what you stated about each, and the person keeps, leaves out, renames or remarks \
+         on each column and says what is missing. Use it for a table and its columns; it needs \
+         no form. (3) Neither: the person answers in their own words. Every question lets the \
+         person write a remark or say that they do not know, so add no field for that. Write \
+         for a person: no ids. Each answer is their decision in `gloss.decision`: `value` \
+         holds the fields as JSON, or for a proposal what they changed (`drop`, `rename`, \
+         `notes`, `missing`); `note` what they wrote beside or in place of that. After the \
          call, end your turn: the person's next message says that they answered. Then read \
          `gloss.decision` and go on.",
         none(),
@@ -156,11 +162,10 @@ impl LakeMcp {
                 Ok(0) => CallToolResult::success(vec![ContentBlock::text(
                     "No question is open. Write the questions into gloss.question first.",
                 )]),
-                Ok(open) => match card::unreadable_forms(&self.lake, &self.log, &person).await {
+                Ok(open) => match card::unreadable(&self.lake, &self.log, &person).await {
                     Ok(unreadable) if !unreadable.is_empty() => {
                         CallToolResult::error(vec![ContentBlock::text(format!(
-                            "The person sees these as plain questions, without their fields. \
-                             Write them again with a form that reads:\n{}",
+                            "The card cannot show these as written. Write them again:\n{}",
                             unreadable.join("\n")
                         ))])
                     }

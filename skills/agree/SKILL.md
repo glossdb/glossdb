@@ -40,22 +40,28 @@ write.
    column the question does not show is one the owner did not see. The
    owner's readers use the names the owner gives.
 
-   A question carries its proposal as a form (`form`), so the owner
-   answers by confirming or changing fields, not by writing:
-   - a fork is one choice field, your proposal its `default`;
-   - a list to confirm (the columns of a table, the values of a code)
-     is a field of several choices with all of your proposal ticked,
-     and a text field beside it for what is missing;
+   A question carries what you propose, so the owner answers by
+   confirming or changing it, not by writing:
+   - a table and its columns: declare the table, state what you know
+     of it and of each column, and put it before the owner as it stands
+     (`proposal`, the table's name). They keep, leave out or rename
+     each column, remark on it and say what is missing. One question
+     per table;
+   - a fork is a form (`form`) of one choice field, your proposal its
+     `default`; a yes or no is one `boolean`;
+   - a list of values to confirm (the values of a code) is a field of
+     several choices with your proposal ticked;
    - a value you assume (a unit, a rate, a refresh) is a field with
      the value as its `default`.
-   Keep a form short enough to read: one table per question, not the
-   whole contract in one.
+   Every question already lets the owner write a remark. Keep a form
+   short enough to read.
 3. **Write the proposal into the lake** in one call: the schema, its
    comment, each table and the comments on it and its columns. Then put
    the questions (`gloss.question`), several in one call, and call the
    tool `ask`: it puts them before the owner, who answers there. `subjects`
    lists everything the question puts before the owner: the schema,
-   each table, each column. A decision agrees the terms of the subjects
+   each table, each column; a `proposal` covers its table and that
+   table's columns by itself. A decision agrees the terms of the subjects
    its question names and no others; a question on a table says nothing
    about its columns.
 4. **State what was agreed.** When the owner has answered, read their

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use glossdb_core::{Actor, ActorKind, Lake};
 
-use crate::{CallLog, form, wire};
+use crate::{CallLog, form, proposal, wire};
 
 /// Where the card is read, and the type that makes a host show it.
 pub const ASK_URI: &str = "ui://glossdb/ask.html";
@@ -105,7 +105,7 @@ fn esc(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
@@ -128,7 +128,12 @@ fn list(row: &Value, key: &str) -> Vec<String> {
 }
 
 /// The rows of one read, as the person the card speaks for.
-async fn rows(lake: &Lake, log: &CallLog, person: &Actor, sql: &str) -> Result<Vec<Value>, String> {
+pub(crate) async fn rows(
+    lake: &Lake,
+    log: &CallLog,
+    person: &Actor,
+    sql: &str,
+) -> Result<Vec<Value>, String> {
     let called = crate::call(lake, log, "card", person.clone(), None, sql, None)
         .await
         .map_err(|e| e.to_string())?;
@@ -192,20 +197,29 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.evidence, q.form, d.answer, d.note, d.value \
+const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
+     d.value \
      FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
 
 /// One question as its template takes it.
-fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
+fn view(
+    row: &Value,
+    refs: &Refs,
+    problem: Option<&str>,
+    table: Option<&proposal::Proposal>,
+) -> Value {
     let id = text(row, "id").unwrap_or_default();
     let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
-    let given = form.as_ref().and_then(|form| {
-        let value = serde_json::from_str::<Value>(text(row, "value")?).ok()?;
-        Some(form.given(&value))
-    });
+    let value = text(row, "value").and_then(|v| serde_json::from_str::<Value>(v).ok());
+    let given = match (&value, &form) {
+        (Some(value), _) if text(row, "proposal").is_some() => Some(proposal::given(value)),
+        (Some(value), Some(form)) => Some(form.given(value)),
+        _ => None,
+    };
     json!({
+        "proposal": table.map(proposal::Proposal::view),
         "fields": form.as_ref().map(form::Form::view),
         "pick": form.as_ref().and_then(form::Form::pick),
         "given": given,
@@ -223,13 +237,26 @@ fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
 
 /// Questions as the card shows them: open with a form, or answered.
 /// `now` marks an answer given in this card.
-fn articles(
+async fn articles(
+    lake: &Lake,
+    log: &CallLog,
+    person: &Actor,
     rows: &[Value],
     now: bool,
-    refs: &Refs,
     problem: Option<&str>,
 ) -> Result<String, String> {
-    let questions: Vec<Value> = rows.iter().map(|row| view(row, refs, problem)).collect();
+    let refs = refs(lake, log, person).await?;
+    let mut questions = Vec::new();
+    for row in rows {
+        // an open question shows its table as it stands now
+        let table = match text(row, "proposal") {
+            Some(table) if text(row, "answer").is_none() => {
+                proposal::read(lake, log, person, table).await?
+            }
+            _ => None,
+        };
+        questions.push(view(row, &refs, problem, table.as_ref()));
+    }
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
@@ -242,8 +269,7 @@ pub async fn questions(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Str
         &format!("{QUESTIONS} WHERE d.id IS NULL ORDER BY q.snapshot_id, q.rowid"),
     )
     .await?;
-    let refs = refs(lake, log, person).await?;
-    articles(&open, false, &refs, None)
+    articles(lake, log, person, &open, false, None).await
 }
 
 /// How many questions no person has answered.
@@ -281,26 +307,44 @@ pub async fn answer(
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
     };
-    let refs = refs(lake, log, person).await?;
     let note = Some(field("note").trim()).filter(|n| !n.is_empty());
+    let table = match text(row, "proposal") {
+        Some(table) => proposal::read(lake, log, person, table).await?,
+        None => None,
+    };
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
     let assumed = form.as_ref().is_some_and(form::Form::assumes);
-    let (answer, value) = match (field("do"), &form) {
-        ("?", _) => ("unknown", None),
+    let (answer, value) = match (field("do"), &table, &form) {
+        ("?", _, _) => ("unknown", None),
         // in the person's own words, where no field fits or none is there
-        ("*", _) | (_, None) => {
+        ("*", _, _) | (_, None, None) => {
             if note.is_none() {
-                return articles(&before, false, &refs, Some("Write your answer, then save."));
+                let problem = Some("Write your answer, then save.");
+                return articles(lake, log, person, &before, false, problem).await;
             }
-            (if assumed { "corrected" } else { "answered" }, None)
+            let proposed = assumed || table.is_some();
+            (if proposed { "corrected" } else { "answered" }, None)
         }
-        (_, Some(form)) => match form.read(arguments) {
+        // the table as proposed, or what the person changed in it
+        (_, Some(table), _) => {
+            let changed = table.answered(arguments);
+            let as_proposed = changed.as_object().is_some_and(serde_json::Map::is_empty);
+            let answer = if as_proposed && note.is_none() {
+                "confirmed"
+            } else {
+                "corrected"
+            };
+            (answer, Some(changed))
+        }
+        (_, None, Some(form)) => match form.read(arguments) {
             Ok((value, form::Stands::AsAssumed)) if note.is_none() => ("confirmed", Some(value)),
             Ok((value, form::Stands::Changed)) => ("corrected", Some(value)),
             // nothing assumed was changed, and the person said more
             Ok((value, _)) => ("answered", Some(value)),
             // the form again, saying what to change
-            Err(problem) => return articles(&before, false, &refs, Some(&problem)),
+            Err(problem) => {
+                return articles(lake, log, person, &before, false, Some(&problem)).await;
+            }
         },
     };
     if text(row, "answer").is_none() {
@@ -324,16 +368,12 @@ pub async fn answer(
         .map_err(|e| e.to_string())?;
     }
     let after = rows(lake, log, person, &one).await?;
-    articles(&after, true, &refs, None)
+    articles(lake, log, person, &after, true, None).await
 }
 
-/// The open questions whose `form` does not read, each with why: what an
-/// agent is told when it puts them before a person.
-pub async fn unreadable_forms(
-    lake: &Lake,
-    log: &CallLog,
-    person: &Actor,
-) -> Result<Vec<String>, String> {
+/// The open questions the card cannot show as written, each with why:
+/// what an agent is told when it puts them before a person.
+pub async fn unreadable(lake: &Lake, log: &CallLog, person: &Actor) -> Result<Vec<String>, String> {
     let open = rows(
         lake,
         log,
@@ -341,16 +381,30 @@ pub async fn unreadable_forms(
         &format!("{QUESTIONS} WHERE d.id IS NULL"),
     )
     .await?;
-    Ok(open
-        .iter()
-        .filter_map(|row| {
-            let problem = form::parse(text(row, "form")?).err()?;
-            Some(format!(
-                "question {}: {problem}",
-                text(row, "id").unwrap_or_default()
-            ))
-        })
-        .collect())
+    let mut problems = Vec::new();
+    for row in &open {
+        let id = text(row, "id").unwrap_or_default();
+        let form = text(row, "form");
+        if let Some(problem) = form.and_then(|written| form::parse(written).err()) {
+            problems.push(format!("question {id}: {problem}"));
+        }
+        if let Some(table) = text(row, "proposal") {
+            if form.is_some() {
+                problems.push(format!(
+                    "question {id}: it has a `form` and a `proposal`. A question shows a table \
+                     column by column or asks for fields, not both; put the fields in a question \
+                     of their own."
+                ));
+            }
+            if proposal::read(lake, log, person, table).await?.is_none() {
+                problems.push(format!(
+                    "question {id}: `proposal` names `{table}`, and the lake holds no such table. \
+                     It is `<schema>.<table>` of a table declared with CREATE TABLE."
+                ));
+            }
+        }
+    }
+    Ok(problems)
 }
 
 /// The person a card speaks for: whoever the interface named, as a person.
@@ -472,10 +526,7 @@ mod tests {
         .await
         .unwrap();
         let owner = person(&agent);
-        assert_eq!(
-            unreadable_forms(&lake, &log, &owner).await.unwrap().len(),
-            1
-        );
+        assert_eq!(unreadable(&lake, &log, &owner).await.unwrap().len(), 1);
         let id = rows(
             &lake,
             &log,
@@ -516,6 +567,72 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(decided[0]["value"].as_str().unwrap()).unwrap(),
             json!({ "a": "t1", "n": 3, "k": "y", "m": ["p", "q"] })
+        );
+    }
+
+    /// A table put before a person is answered with what they changed:
+    /// the columns left out and renamed, the remarks, what is missing.
+    #[tokio::test]
+    async fn a_proposed_table_is_answered_with_what_the_person_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let lake = Lake::open(Config::directory(dir.path())).await.unwrap();
+        let log = CallLog::none();
+        let agent = Actor {
+            kind: ActorKind::Agent,
+            id: "a1".into(),
+        };
+        lake.call(
+            agent.clone(),
+            None,
+            "CREATE SCHEMA s; CREATE TABLE s.t (a INTEGER, b VARCHAR, c DOUBLE); \
+             INSERT INTO gloss.question (subjects, question, proposal) VALUES \
+               (['s.t'], 'q1', 's.t'), (['s.u'], 'q2', 's.u')",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+        let owner = person(&agent);
+        assert_eq!(unreadable(&lake, &log, &owner).await.unwrap().len(), 1);
+        let id = rows(
+            &lake,
+            &log,
+            &owner,
+            "SELECT id FROM gloss.question WHERE question = 'q1'",
+        )
+        .await
+        .unwrap()[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut sent = serde_json::Map::new();
+        for (name, value) in [
+            ("path", ASK_PATH),
+            ("method", "POST"),
+            ("c.a.keep", "yes"),
+            ("c.a.name", "a"),
+            ("c.b.keep", "yes"),
+            ("c.b.name", "b2"),
+            ("c.c.name", "c"),
+            ("c.a.note", "n1"),
+            ("missing", "d"),
+        ] {
+            sent.insert(name.into(), value.into());
+        }
+        sent.insert("question_id".into(), id.clone().into());
+        sent.insert("token".into(), token(&id).into());
+        fragment(&lake, &log, &owner, &sent).await.unwrap();
+        let decided = rows(
+            &lake,
+            &log,
+            &owner,
+            "SELECT answer, value FROM gloss.decision",
+        )
+        .await
+        .unwrap();
+        assert_eq!(decided[0]["answer"], "corrected");
+        assert_eq!(
+            serde_json::from_str::<Value>(decided[0]["value"].as_str().unwrap()).unwrap(),
+            json!({ "drop": ["c"], "rename": { "b": "b2" }, "notes": { "a": "n1" }, "missing": "d" })
         );
     }
 

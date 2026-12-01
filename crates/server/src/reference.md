@@ -161,15 +161,29 @@ VALUES (['<schema>.<table>.<column>'], '<the question>', '<what the data shows>'
 
 A field is a `string`, `number`, `integer` or `boolean`; a choice is a
 string with `enum`, several choices an `array` whose `items` have
-`enum`. A question with one choice is answered with one click. One
-without a form is answered in the person's own words.
+`enum`. A question with one choice, or one `boolean` for a yes/no, is
+answered with one click. One without a form is answered in the person's
+own words.
+
+A table and its columns are put before a person as a proposal, not as
+a form: the question names the declared table, and the card shows each
+column with its type and what is stated about it. The person keeps,
+leaves out, renames or remarks on each column and says what is
+missing. Such a decision agrees the terms of the table and of its
+columns.
+
+```sql
+INSERT INTO gloss.question (subjects, question, proposal)
+VALUES (['<schema>.<table>'], '<the question>', '<schema>.<table>');
+```
 
 The tool `ask` puts the open questions before the person, as a card
 in the conversation; they answer there. An answer is `confirmed` (as
 assumed, nothing added), `corrected` (an assumption changed),
 `answered` (nothing assumed was changed, and the person said more) or
-`unknown`. `value` holds the fields as JSON, `note` what the person
-wrote beside them, or in place of them where no field fitted.
+`unknown`. `value` holds the fields as JSON, or for a proposal what the
+person changed (`drop`, `rename`, `notes`, `missing`); `note` what they
+wrote beside that, or in place of it where nothing fitted.
 
 A person answers and signs. Both are a person's to write:
 

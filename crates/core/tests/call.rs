@@ -1948,8 +1948,9 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .call(
             agent(),
             None,
-            "INSERT INTO gloss.question (subjects, question) \
-             VALUES (['c.t', 'c.t.a', 'c.t.n'], 'q2')",
+            // a question that puts a table before the person covers its columns
+            "INSERT INTO gloss.question (subjects, question, proposal) \
+             VALUES (['c.t'], 'q2', 'c.t')",
             Some("r3"),
         )
         .await

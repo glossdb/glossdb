@@ -72,7 +72,7 @@ WHERE l.source_kind = 'query'
 
 -- a question no person has answered
 CREATE VIEW quality.question_open AS
-SELECT q.id, q.subjects, q.question, q.form, q.actor, q.stated_at
+SELECT q.id, q.subjects, q.question, q.form, q.proposal, q.actor, q.stated_at
 FROM gloss.question q
 WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 
@@ -94,7 +94,8 @@ WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL
   AND (s.object_name IS NULL
        OR EXISTS (SELECT 1 FROM there t
                   WHERE t.schema_name = s.schema_name AND t.object_name = s.object_name))
-  AND NOT EXISTS (SELECT 1 FROM gloss.question q, unnest(q.subjects) u(about)
+  AND NOT EXISTS (SELECT 1 FROM gloss.question q,
+                         unnest(list_append(coalesce(q.subjects, []::VARCHAR[]), q.proposal)) u(about)
                   WHERE about = s.subject OR starts_with(about, s.subject || '.')
                      OR starts_with(s.subject, about || '.'));
 COMMENT ON VIEW quality.assumption_not_asked IS

@@ -73,18 +73,21 @@ JOIN duckdb_tables() t ON t.database_name = k.database_name AND t.schema_name = 
 
 -- the terms as they stand. A term is agreed when a person stated it, or
 -- when it rests on a person's decision on a question that names the
--- term's subject: a decision on another subject says nothing about it.
+-- term's subject, or that put the subject's table before them column by
+-- column (`proposal`): a decision on another subject says nothing
+-- about it.
 CREATE VIEW contract.term AS
 WITH newest AS (
   SELECT * FROM gloss.statement
   QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
 asked AS (
-  SELECT d.id AS decision_id, q.subjects
+  SELECT d.id AS decision_id, q.subjects, q.proposal
   FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id
   WHERE d.actor_kind = 'person')
 SELECT u.contract, u.subject, u.stated_on, u.table_name, u.column_name, s.key AS property,
        s.value::JSON AS value, s.reason, s.decision_id,
-       (s.actor_kind = 'person' OR coalesce(list_contains(a.subjects, u.subject), false)) AS agreed,
+       (s.actor_kind = 'person' OR coalesce(list_contains(a.subjects, u.subject), false)
+        OR coalesce(u.subject = a.proposal OR starts_with(u.subject, a.proposal || '.'), false)) AS agreed,
        s.actor_kind, s.actor, s.stated_at
 FROM contract.subject u
 JOIN newest s ON s.subject = u.subject AND s.value IS NOT NULL

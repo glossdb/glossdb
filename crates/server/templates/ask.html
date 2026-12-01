@@ -1,8 +1,10 @@
 {#- The open questions, or one question after its answer: each an
     article. Text an agent wrote arrives escaped, with the ids it names
     turned into references (`*_html`). A question is its form: one
-    choice is answered with one click, several fields are filled in and
-    saved, and without a form the person answers in their own words. -#}
+    choice or a yes/no is answered with one click, several fields are
+    filled in and saved, and without a form the person answers in their
+    own words. A question with a proposal shows a table column by
+    column: each a row to keep, leave out, rename or remark on. -#}
 {% for q in questions %}
 {% if q.answer %}
 <article class="done" id="q-{{ q.id }}"{% if q.answer == "corrected" %} data-differs{% elif q.answer == "unknown" %} data-unknown{% endif %}{% if now %} data-now{% endif %}>
@@ -20,7 +22,29 @@
   <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.id }}" fx-swap="outerHTML">
     <input type="hidden" name="question_id" value="{{ q.id }}">
     <input type="hidden" name="token" value="{{ q.token }}">
-    {% if q.pick %}
+    {% if q.proposal %}
+    {% if q.proposal.about %}<dl class="given">{% for a in q.proposal.about %}<dt>{{ a.title }}</dt><dd>{{ a.value }}</dd>{% endfor %}</dl>{% endif %}
+    <table class="columns">
+      <thead><tr><th>Keep</th><th>Column</th><th>Meaning</th><th>Your remark</th></tr></thead>
+      <tbody>
+        {% for c in q.proposal.columns %}
+        <tr>
+          <td><input type="checkbox" name="c.{{ c.name }}.keep" value="yes" checked aria-label="Keep {{ c.name }}"></td>
+          <td><input type="text" name="c.{{ c.name }}.name" value="{{ c.name }}" aria-label="Name of {{ c.name }}"><span class="hint">{{ c.type }}</span></td>
+          <td>{% if c.meaning %}{{ c.meaning }}{% else %}<span class="hint">no meaning stated</span>{% endif %}{% if c.tags %}<span class="tags">{% for t in c.tags %}<span>{{ t }}</span>{% endfor %}</span>{% endif %}</td>
+          <td><input type="text" name="c.{{ c.name }}.note" aria-label="Remark on {{ c.name }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <label class="field">
+      <span class="name">What is missing</span>
+      <input type="text" name="missing" placeholder="Columns your readers use that are not in the list">
+    </label>
+    <div class="choices">
+      <button class="go" type="submit">Save</button>
+    </div>
+    {% elif q.pick %}
     <div class="choices">
       {% for o in q.pick.options %}<button{% if o.chosen %} class="assumed" title="What the agent would assume"{% endif %} type="submit" name="f.{{ q.pick.name }}" value="{{ o.value }}">{{ o.title }}</button>{% endfor %}
     </div>
@@ -47,9 +71,9 @@
       <button class="go" type="submit">Save</button>
     </div>
     {% endif %}
-    <details{% if not q.fields %} open{% endif %}>
-      <summary>{% if q.fields %}Something else{% else %}Your answer{% endif %}</summary>
-      <textarea name="note" rows="3" placeholder="{% if q.fields %}What is right instead, or what the agent should know beside this{% else %}In your own words{% endif %}"></textarea>
+    <details{% if not q.fields and not q.proposal %} open{% endif %}>
+      <summary>{% if q.fields or q.proposal %}Something else{% else %}Your answer{% endif %}</summary>
+      <textarea name="note" rows="3" placeholder="{% if q.fields or q.proposal %}What is right instead, or what the agent should know beside this{% else %}In your own words{% endif %}"></textarea>
       <div class="choices">
         <button type="submit" name="do" value="*" formnovalidate>Save this answer</button>
         <button type="submit" name="do" value="?" formnovalidate>I don't know</button>

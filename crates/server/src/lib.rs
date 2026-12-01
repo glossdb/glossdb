@@ -13,6 +13,7 @@
 pub mod card;
 mod form;
 mod mcp;
+mod proposal;
 pub mod skills;
 mod wire;
 

@@ -47,6 +47,16 @@ input[type=text], input[type=number], input[type=date], input[type=datetime-loca
 .pick input:checked + span::before { content: "✓ "; color: var(--go); }
 .pick input:focus-visible + span { outline: 2px solid var(--go); }
 button.go { border-color: var(--go); }
+.columns { width: 100%; border-collapse: collapse; margin: 8px 0 10px; }
+.columns th { text-align: left; font-weight: 400; color: var(--sub); font-size: 12px; padding: 0 8px 4px 0; }
+.columns td { vertical-align: top; padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
+.columns td:first-child { width: 36px; }
+.columns td:nth-child(2) { width: 24%; }
+.columns td:nth-child(4) { width: 28%; }
+.columns tr:has(input[type=checkbox]:not(:checked)) td:nth-child(n+2) { opacity: .45; text-decoration: line-through; }
+.columns tr:has(input[type=checkbox]:not(:checked)) td:nth-child(4) { text-decoration: none; opacity: 1; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.tags span { font-size: 12px; color: var(--sub); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
 .given { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 6px; }
 .given dt { color: var(--sub); }
 .given dd { margin: 0; }
