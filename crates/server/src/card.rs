@@ -101,7 +101,26 @@ fn token(question: &str) -> String {
 /// What a card showed, in a few characters: a form sends it back, and
 /// the server sees whether the same still stands.
 fn stamp(shown: &Value) -> String {
-    token(&shown.to_string())
+    token(&ordered(shown).to_string())
+}
+
+/// A value with the keys of every object in order, so that the same
+/// content is written the same way whichever order it was read in. A
+/// list keeps its order: that of a table's columns says something.
+fn ordered(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            Value::Object(
+                keys.into_iter()
+                    .map(|key| (key.clone(), ordered(&map[key])))
+                    .collect(),
+            )
+        }
+        Value::Array(all) => Value::Array(all.iter().map(ordered).collect()),
+        other => other.clone(),
+    }
 }
 
 fn esc(text: &str) -> String {
@@ -728,6 +747,17 @@ mod tests {
             (again.matches("data-column=").count(), seen(&again)),
             (6, 4)
         );
+    }
+
+    /// What a card showed is recognised whichever order its facts were
+    /// read in; a different order of columns is a different table.
+    #[test]
+    fn the_same_content_is_the_same_whatever_order_its_keys_came_in() {
+        let one = json!([{ "column": "a", "facts": { "description": "d", "unit": "u" } }, { "column": "b" }]);
+        let other = json!([{ "facts": { "unit": "u", "description": "d" }, "column": "a" }, { "column": "b" }]);
+        let turned = json!([{ "column": "b" }, { "column": "a", "facts": { "description": "d", "unit": "u" } }]);
+        assert_eq!(stamp(&one), stamp(&other));
+        assert_ne!(stamp(&one), stamp(&turned));
     }
 
     /// The card is one file: its scripts are in it, and the bridge's

@@ -116,7 +116,8 @@ pub async fn read(
         &format!(
             "SELECT subject, key, value FROM (SELECT * FROM gloss.statement \
                QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1) \
-             WHERE value IS NOT NULL AND (subject = {0} OR starts_with(subject, {0} || '.'))",
+             WHERE value IS NOT NULL AND (subject = {0} OR starts_with(subject, {0} || '.')) \
+             ORDER BY subject, key",
             quoted(table)
         ),
     )
