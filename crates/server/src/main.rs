@@ -8,9 +8,10 @@ use std::sync::Arc;
 use glossdb_core::{Config, Lake};
 use glossdb_server::{CallLog, router};
 
-const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] | glossdb --version | glossdb --help
+const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] [--skills <dir>]... | glossdb --version | glossdb --help
 --workspace is the directory that holds the lake's catalog (catalog.ducklake), its files (warehouse/) and the record of every call (calls.jsonl); all are created if missing.
 --addr, --row-cap and --memory-limit also read GLOSSDB_ADDR, GLOSSDB_ROW_CAP and GLOSSDB_MEMORY_LIMIT, the flag winning.
+--skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS names such folders too, comma-separated.
 GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, else as insecure_dev_mode; nothing is verified. This build has no other arrangement.
 GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.";
 
@@ -19,6 +20,7 @@ struct Flags {
     addr: String,
     row_cap: Option<usize>,
     memory_limit_mb: Option<u64>,
+    skills: Vec<PathBuf>,
 }
 
 fn flags() -> Result<Flags, String> {
@@ -26,6 +28,16 @@ fn flags() -> Result<Flags, String> {
     let mut addr = std::env::var("GLOSSDB_ADDR").ok();
     let mut row_cap = std::env::var("GLOSSDB_ROW_CAP").ok();
     let mut memory = std::env::var("GLOSSDB_MEMORY_LIMIT").ok();
+    let mut skills: Vec<PathBuf> = std::env::var("GLOSSDB_SKILLS")
+        .map(|folders| {
+            folders
+                .split(',')
+                .map(str::trim)
+                .filter(|f| !f.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} takes a value"));
@@ -34,6 +46,7 @@ fn flags() -> Result<Flags, String> {
             "--addr" => addr = Some(value()?),
             "--row-cap" => row_cap = Some(value()?),
             "--memory-limit" => memory = Some(value()?),
+            "--skills" => skills.push(PathBuf::from(value()?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -52,6 +65,7 @@ fn flags() -> Result<Flags, String> {
                     .map_err(|_| format!("--memory-limit is megabytes, not `{n}`"))
             })
             .transpose()?,
+        skills,
     })
 }
 
@@ -112,7 +126,11 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
             .filter(|h| !h.is_empty())
             .collect()
     });
-    let app = router(lake, log, allowed_hosts);
+    let laid_out = std::env::temp_dir()
+        .join("glossdb")
+        .join(format!("skills-{}", std::process::id()));
+    let skills = Arc::new(glossdb_server::skills::catalog(&laid_out, &flags.skills)?);
+    let app = router(lake, log, skills, allowed_hosts);
     let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
     tracing::info!(addr = %flags.addr, "glossdb listening: / (schemas), /mcp, /<schema>/mcp, /query, /<schema>/query");
     axum::serve(listener, app)

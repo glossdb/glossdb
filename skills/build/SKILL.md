@@ -1,0 +1,69 @@
+---
+name: build
+description: Build an output table in the lake from sources, so that a person can sign it and other agents can answer from it - loads, views kept as tables, stated facts instead of numbers in queries, checks, questions for a person. Use when asked to build, model, harmonise or change a table.
+---
+
+# Build
+
+The owner of an output signs it, and other agents answer from it. They
+have the lake and nothing else: not you, not your notes. An auditor may
+ask of any value which assumptions are in it, who stated each, why and
+since when. What is in the lake as a stated fact, a check or a question
+is there for them. A number or a rule inside a query, or in your
+report, is not.
+
+Read `doc://glossdb/reference.md` before the first write.
+
+## The target comes first
+
+Build to what was agreed: the output's tables, columns, types and key.
+Where you were given a contract or a specification, that is the target.
+Where you were not, propose one and have a person confirm it before
+you build far (a question in `gloss.question`).
+
+## The order of work
+
+1. **Load what the target needs, and no more.** One load per file,
+   with its `key` where the file has one. The load selects and names
+   columns; cleaning comes after.
+2. **Shape in views over the loaded tables.** Keep every output, and
+   every step worth looking at, as a table (`table` in the view's
+   comment). Read the tables, not the views.
+3. **Whatever shapes a value is a stated fact, and the query reads
+   it.** A unit conversion, a code mapping, a date format, a tolerance,
+   which rows are in and which are out. Declare the property, state the
+   fact on the column or table it belongs to, and read it in the view
+   with `gloss.fact`. One property per kind of fact; look at
+   `gloss.property` first.
+4. **Write the checks.** One for every rule the target requires, and
+   one for whatever a later load could break: a key that must stay
+   unique, a code outside its list, a reference without its row, a
+   total that must agree between two tables.
+5. **Read each call's result.** It says what changed, which checks are
+   not green and which measures moved. A check that is not green is
+   either a fault in the data, to be reported, or a rule that is wrong,
+   to be asked about. Do not change a rule to make it green.
+6. **What the data and the target cannot settle is a person's to
+   decide.** Put it as a question with the columns it concerns, the
+   alternatives and what the data shows. State the assumption you work
+   with as a fact, and go on.
+
+## When a person has answered
+
+```sql
+SELECT q.id AS question_id, d.id AS decision_id, q.subjects, q.question, q.assumed, d.answer, d.note
+FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id;
+```
+
+Where an answer corrects your assumption, change the stated fact, and
+through it the table. Every fact an answer settles, corrected or
+confirmed, names that decision (`decision` in the comment). Read what
+the call moved: it is what the decision changed.
+
+## Done
+
+The output is served under the agreed names, every rule that shapes it
+is a stated fact its query reads, the checks are in place, and what is
+open is a question in the lake. Close with a short report: what was
+built, the properties you declared and why, what the checks found, and
+what a person must decide.

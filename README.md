@@ -66,6 +66,20 @@ The server has one tool, `sql`, and one page,
 ([the same text](crates/server/src/reference.md)). `/<schema>/mcp` opens
 every call on that schema.
 
+The page says what holds in the lake. How to do one job in it is a
+skill, served over MCP (the skills extension) and readable as a
+resource at `skill://<name>/SKILL.md`:
+
+| Skill | The job |
+|---|---|
+| [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
+| [`build`](skills/build/SKILL.md) | an output table a person can sign and other agents answer from |
+| [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |
+| [`audit`](skills/audit/SKILL.md) | how a table's values came about, from the lake alone |
+
+`--skills <dir>` serves the skills of a folder beside these, one folder
+per skill.
+
 ## As a person
 
 Statements go to the query endpoint, a write's reason as `?reason=`:

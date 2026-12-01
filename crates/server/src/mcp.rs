@@ -1,13 +1,17 @@
-//! The agent's interface: one tool, `sql`, and one page that says how the
-//! lake works. Everything else an agent reads through SQL.
+//! The agent's interface: one tool, `sql`, one page that says how the lake
+//! works, and the skills, each saying how to do one job in it. Everything
+//! else an agent reads through SQL.
 
 use std::sync::Arc;
 
+use rmcp::handler::server::skill_catalog::SkillCatalog;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeRequestParams, InitializeResult, ListResourcesResult, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
-    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
+    GetSkillResult, Implementation, InitializeRequestParams, InitializeResult, ListResourcesResult,
+    ListSkillsResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+    ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler};
@@ -26,16 +30,19 @@ anything carries a `reason`; a comment is a JSON object of stated facts, each ke
 property; a file is read by a load, not by a query; a view whose comment carries `table`, `check` \
 or `measure` has its result kept by the server and brought up to date when something it reads \
 changes. Read `doc://glossdb/reference.md` before the first write: it is short, and the lake \
-refuses what breaks its rules.";
+refuses what breaks its rules. The server's skills say how to do one job here: `explore` (look before building), `build` (an output table a person can sign), `reload` (the next delivery: what changed, can it be trusted), `audit` (how a value came about, from the lake alone). Use the one that fits \
+the task; where your client does not list them as skills, read `skill://<name>/SKILL.md` as a \
+resource.";
 
 pub struct LakeMcp {
     lake: Arc<Lake>,
     log: Arc<CallLog>,
+    skills: Arc<SkillCatalog>,
 }
 
 impl LakeMcp {
-    pub fn new(lake: Arc<Lake>, log: Arc<CallLog>) -> Self {
-        LakeMcp { lake, log }
+    pub fn new(lake: Arc<Lake>, log: Arc<CallLog>, skills: Arc<SkillCatalog>) -> Self {
+        LakeMcp { lake, log, skills }
     }
 
     fn tool(&self, bound: Option<&str>) -> Tool {
@@ -86,6 +93,7 @@ impl ServerHandler for LakeMcp {
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
+                .enable_skills_with_directory_read()
                 .build(),
         );
         info.server_info = Implementation::new("glossdb", env!("CARGO_PKG_VERSION"));
@@ -127,15 +135,41 @@ impl ServerHandler for LakeMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
+        let mut resources = vec![
+            Resource::new(REFERENCE_URI, "reference")
+                .with_description("How this lake works: the rules, and the statement for each.")
+                .with_mime_type("text/markdown")
+                .with_size(REFERENCE.len() as u64),
+        ];
+        resources.extend(self.skills.resources());
         Ok(ListResourcesResult {
-            resources: vec![
-                Resource::new(REFERENCE_URI, "reference")
-                    .with_description("How this lake works: the rules, and the statement for each.")
-                    .with_mime_type("text/markdown")
-                    .with_size(REFERENCE.len() as u64),
-            ],
+            resources,
             ..Default::default()
         })
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        Ok(self.skills.list_skills())
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        self.skills.get_skill(&request.uri)
+    }
+
+    async fn read_resource_directory(
+        &self,
+        request: ReadResourceDirectoryRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceDirectoryResult, McpError> {
+        self.skills.read_resource_directory(&request.uri)
     }
 
     async fn read_resource(
@@ -144,10 +178,13 @@ impl ServerHandler for LakeMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
         if request.uri != REFERENCE_URI {
-            return Err(McpError::resource_not_found(
-                format!("no resource at `{}`", request.uri),
-                None,
-            ));
+            return self
+                .skills
+                .read_resource(&request.uri)
+                .map(Into::into)
+                .ok_or_else(|| {
+                    McpError::resource_not_found(format!("no resource at `{}`", request.uri), None)
+                });
         }
         Ok(ReadResourceResult::new(vec![
             ResourceContents::text(REFERENCE, request.uri).with_mime_type("text/markdown"),

@@ -11,6 +11,7 @@
 #![warn(clippy::unwrap_used)]
 
 mod mcp;
+pub mod skills;
 mod wire;
 
 use std::io::Write;
@@ -28,6 +29,7 @@ use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::json;
 
 pub use mcp::{LakeMcp, REFERENCE, REFERENCE_URI};
+pub use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// What every caller is named while the interfaces are served open.
 pub const INSECURE_DEV_MODE: &str = "insecure_dev_mode";
@@ -209,7 +211,12 @@ async fn stamp(
 
 /// The interfaces, served open: a fixed name in place of a verified one,
 /// the interface still saying which kind of caller speaks.
-pub fn router(lake: Arc<Lake>, log: Arc<CallLog>, allowed_hosts: Option<Vec<String>>) -> Router {
+pub fn router(
+    lake: Arc<Lake>,
+    log: Arc<CallLog>,
+    skills: Arc<SkillCatalog>,
+    allowed_hosts: Option<Vec<String>>,
+) -> Router {
     // Stateless for every revision of the protocol: no session id, no
     // GET stream, a JSON response. A request without the version marker
     // is served at the server's own revision.
@@ -224,7 +231,13 @@ pub fn router(lake: Arc<Lake>, log: Arc<CallLog>, allowed_hosts: Option<Vec<Stri
         let lake = Arc::clone(&lake);
         let log = Arc::clone(&log);
         StreamableHttpService::new(
-            move || Ok(LakeMcp::new(Arc::clone(&lake), Arc::clone(&log))),
+            move || {
+                Ok(LakeMcp::new(
+                    Arc::clone(&lake),
+                    Arc::clone(&log),
+                    Arc::clone(&skills),
+                ))
+            },
             Arc::new(NeverSessionManager::default()),
             config,
         )

@@ -214,7 +214,7 @@ connection and adds one snapshot. Its stages:
 | `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
 | `core` | the data model as types, the ledger's schema, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
-| `server` | the interfaces, the caller's identity, the record of calls | `core` |
+| `server` | the interfaces, the caller's identity, the record of calls, the skills (`skills/`, compiled in; a folder named at start adds more) | `core` |
 
 **Writes** go through one queue to one task that owns the writing
 connection. The queue is bounded; a call that finds it full is refused

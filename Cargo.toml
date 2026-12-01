@@ -51,7 +51,7 @@ arrow-json = "60"
 # own loadable file. Nothing of ours is loaded into the engine.
 duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet"] }
 axum = "0.8"
-rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
+rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

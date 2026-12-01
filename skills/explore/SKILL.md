@@ -1,0 +1,51 @@
+---
+name: explore
+description: Look at sources and at what the lake already holds before anything is built - which files a source has, what a table contains, what is already stated, checked and asked. Use first in a lake you do not know, or before proposing what to build.
+---
+
+# Explore
+
+Exploring changes nothing that others rely on. Its result is a
+proposal: what could be built, from which sources, and what is unclear.
+
+## What the lake already holds
+
+Read before you load. Another session may have done the work.
+
+```sql
+SELECT name, location, description FROM gloss.source;
+SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND schema_name <> 'gloss';
+SELECT subject, key, value, reason, actor_kind, decision_id FROM gloss.statement ORDER BY stated_at;
+SELECT * FROM gloss.check_state;
+SELECT * FROM gloss.question;
+```
+
+## What a source holds
+
+A file is read by a load, never by a query (`doc://glossdb/reference.md`,
+"Loading a file").
+
+1. Declare the source once (`gloss.source`).
+2. Load the list of its files: a load over `glob('<location>/**')`.
+3. Load the texts that describe the data (`read_text`), and read them
+   before the data.
+4. Load a file only to look at it when its name and description do not
+   say enough. A load is kept and has a history; do not load what you
+   will not need.
+
+## Looking at a table
+
+- `DESCRIBE <schema>.<table>`, then counts, not rows:
+  `SELECT count(*), count(DISTINCT <column>), count(*) FILTER (WHERE <column> IS NULL)`.
+- `gloss.measurement` already holds `row_count` and, per column,
+  `null_values`, `distinct_values` and `sum`.
+- For a coded column: `SELECT <column>, count(*) … GROUP BY 1 ORDER BY 2 DESC`.
+- A candidate key: `SELECT <columns>, count(*) … GROUP BY ALL HAVING count(*) > 1`.
+
+## What you leave
+
+Say what you found in your answer: the sources, what each could give,
+and what only a person can settle. A question that a person must
+decide goes into the lake (`gloss.question`), with the columns it
+concerns and what the data shows. Build nothing yet: building follows
+the skill `build`.
