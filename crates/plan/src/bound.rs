@@ -428,10 +428,14 @@ pub const PARTS: [&str; 2] = ["_build", "_checks"];
 /// top-level schema or one of its parts (`s` or `s._build`), and the
 /// object. A name that ends in a schema names the schema itself.
 fn name(v: &Value) -> Result<Name, Unread> {
-    let path: Vec<&str> = list(&v["qualified_name"], "path")
+    // a schema is named with an empty name in the object's place
+    let mut path: Vec<&str> = list(&v["qualified_name"], "path")
         .iter()
         .map(|part| part.as_str().unwrap_or(""))
         .collect();
+    while path.len() > 2 && path.last() == Some(&"") {
+        path.pop();
+    }
     let (catalog, rest) = match path.as_slice() {
         [catalog, rest @ ..] if (1..=3).contains(&rest.len()) => (*catalog, rest),
         other => return Err(Unread::Layout(format!("a name of {} parts", other.len()))),
@@ -442,11 +446,10 @@ fn name(v: &Value) -> Result<Name, Unread> {
         ([schema, part], true) => (format!("{schema}.{part}"), ""),
         ([schema, object], false) => ((*schema).to_string(), *object),
         ([schema, part, object], true) => (format!("{schema}.{part}"), *object),
-        _ => {
-            return Err(Unread::Layout(
-                "a schema inside a schema that is no part".into(),
-            ));
-        }
+        // deeper than a part, or inside a schema that is no part: the
+        // last name stands as the object, and the layout's rule refuses
+        ([schema, .., last], _) => ((*schema).to_string(), *last),
+        ([], _) => return Err(Unread::Layout("a name without a schema".into())),
     };
     Ok(Name {
         catalog: catalog.to_string(),

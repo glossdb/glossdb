@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 
 use glossdb_engine::{LAKE, Parsed, Piece, Session};
 use glossdb_plan::parsed::relations;
-use glossdb_plan::{Entry, Kind, Name, Relation, Statement, Unread, statements};
+use glossdb_plan::{Entry, Kind, Name, PARTS, Relation, Statement, Unread, statements};
 
 use crate::actor::{Actor, ActorKind};
 use crate::ledger::{LEDGER, PERSONS, SERVERS};
 use crate::refusal::{Refusal, refused};
-use crate::subject::Subject;
+use crate::subject::{Subject, tree_and_part};
 
 /// One statement of a call, as the engine sees it.
 #[derive(Debug, Clone)]
@@ -280,6 +280,39 @@ pub fn admit(
                 format!(
                     "this statement is not run here: the server does not know what {operator} \
                      does to the lake"
+                ),
+            ));
+        }
+        _ => {}
+    }
+    // the layout of a tree: its tables, and the two parts beside them
+    match &statement.kind {
+        Kind::CreateTable(name) | Kind::CreateView(name)
+            if name.object.is_empty() || PARTS.contains(&name.object.as_str()) =>
+        {
+            return Err(refused(
+                "reserved_name",
+                format!(
+                    "`{}` and `{}` are the parts of a schema, where its steps and its checks \
+                     live: no table or view bears one of these names. Give it another name, or \
+                     create it inside the part: `<schema>.{}.<name>`.",
+                    PARTS[0], PARTS[1], PARTS[0]
+                ),
+            ));
+        }
+        Kind::CreateSchema(name)
+            if !name.object.is_empty()
+                || PARTS.contains(&name.schema.as_str())
+                || tree_and_part(&name.schema).0.contains('.') =>
+        {
+            return Err(refused(
+                "schema_layout",
+                format!(
+                    "a schema of the lake is a top-level schema, or one of the two parts of one: \
+                     `<schema>.{}` for its steps, `<schema>.{}` for its checks. Nothing lies \
+                     deeper, no schema bears a part's name by itself, and a schema's name holds \
+                     no dot.",
+                    PARTS[0], PARTS[1]
                 ),
             ));
         }

@@ -2090,6 +2090,24 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
         .await,
         vec![text(&["c._checks", "k"])]
     );
+    // what would make a name unreadable is refused
+    for (statement, code) in [
+        ("CREATE TABLE c._build (a INTEGER)", "reserved_name"),
+        (
+            "CREATE VIEW c._build._checks AS SELECT 1 AS a",
+            "reserved_name",
+        ),
+        ("CREATE SCHEMA c.x", "schema_layout"),
+        ("CREATE SCHEMA c._build.x", "schema_layout"),
+        ("CREATE SCHEMA _build", "schema_layout"),
+        ("CREATE SCHEMA \"x.y\"", "schema_layout"),
+    ] {
+        let refused = lake_
+            .call(agent(), None, statement, Some("r2"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some(code), "{statement}: {refused}");
+    }
     // a call opened on a part finds its own
     let inside = lake_
         .call(agent(), Some("c._build"), "SELECT count(*) FROM v", None)
