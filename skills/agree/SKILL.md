@@ -39,15 +39,28 @@ write.
    which columns their readers use that the proposal leaves out. A
    column the question does not show is one the owner did not see. The
    owner's readers use the names the owner gives.
+
+   A question carries its proposal as a form (`form`), so the owner
+   answers by confirming or changing fields, not by writing:
+   - a fork is one choice field, your proposal its `default`;
+   - a list to confirm (the columns of a table, the values of a code)
+     is a field of several choices with all of your proposal ticked,
+     and a text field beside it for what is missing;
+   - a value you assume (a unit, a rate, a refresh) is a field with
+     the value as its `default`.
+   Keep a form short enough to read: one table per question, not the
+   whole contract in one.
 3. **Write the proposal into the lake** in one call: the schema, its
    comment, each table and the comments on it and its columns. Then put
-   the questions (`gloss.question`), several in one call. `subjects`
+   the questions (`gloss.question`), several in one call, and call the
+   tool `ask`: it puts them before the owner, who answers there. `subjects`
    lists everything the question puts before the owner: the schema,
    each table, each column. A decision agrees the terms of the subjects
    its question names and no others; a question on a table says nothing
    about its columns.
-4. **State what was agreed.** When the owner has answered, write each
-   comment again as agreed, with the decision it rests on (`decision`).
+4. **State what was agreed.** When the owner has answered, read their
+   decisions (`gloss.decision`: `value` holds the fields, `note` what
+   they wrote beside them) and write each comment again as agreed, with the decision it rests on (`decision`).
    Where the terms of one comment rest on different decisions, name
    one per property: `"decision": {"<property>": "<id>"}`. Where the
    answer changes a column or a type, change the table; a table the
