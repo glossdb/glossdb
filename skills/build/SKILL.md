@@ -16,10 +16,16 @@ Read `doc://glossdb/reference.md` before the first write.
 
 ## The target comes first
 
-Build to what was agreed: the output's tables, columns, types and key.
-Where you were given a contract or a specification, that is the target.
-Where you were not, propose one and have a person confirm it before
-you build far (a question in `gloss.question`).
+Build to what was agreed: a data contract. It is a schema whose tables
+are declared, with their columns and types, and whose terms are stated
+facts (`SELECT * FROM contract.term`). Where no contract is agreed for
+what you were asked to build, agree one first: the skill `agree`. A
+kept table outside a contract is an output nobody agreed, and
+`quality.output_without_contract` says so.
+
+Each table of the contract is filled by one view that returns its
+columns with their types and names it under `table`. Loads and steps
+go into another schema.
 
 ## The order of work
 

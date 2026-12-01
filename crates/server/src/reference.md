@@ -118,9 +118,9 @@ Every row of `gloss.load` is a load that was run, with who and when.
 ## Properties
 
 A property is a key a comment may carry, with the shape of its value.
-Five are declared at the start, because the server reads them: `table`,
-`key`, `load`, `check`, `measure`. Every other one is declared by
-whoever needs it. `reason` and `decision` are keys of every comment and
+Five are declared at the start because the server reads them (`table`,
+`key`, `load`, `check`, `measure`), and with them the terms of a data
+contract (below). Every other one is declared by whoever needs it. `reason` and `decision` are keys of every comment and
 not properties.
 
 Look first, so that one thing has one name:
@@ -188,7 +188,7 @@ VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<wh
 ## Who and when
 
 Every row written to `gloss.property`, `gloss.source`, `gloss.load`,
-`gloss.question`, `gloss.relationship`, `gloss.decision` and
+`gloss.schema_comment`, `gloss.question`, `gloss.relationship`, `gloss.decision` and
 `gloss.approval` gets its `id`, `actor_kind`, `actor` and `stated_at`
 from the server. Leave them out of the insert, as above.
 
@@ -238,6 +238,52 @@ third read of the table below says which columns the change reaches.
 | `SELECT * FROM gloss.question` | what was asked, by whom, when |
 | `SELECT * FROM gloss.decision`, `gloss.approval` | what a person answered and signed |
 
+## A data contract
+
+A contract says what the owner of an output gets. Here it is a schema
+of the lake that states `purpose`: its name is the contract's name, and
+every table in it is an output.
+
+```sql
+CREATE SCHEMA <contract>;
+INSERT INTO gloss.schema_comment (schema_name, comment) VALUES ('<contract>',
+  '{"purpose": "<what it is for>", "usage": "<who reads it, for what>",
+    "limitations": "<what it does not cover>", "owner": "<who decides>",
+    "sla": {"frequency": "<how often>", "latency": "<how old at most>"},
+    "instructions": "<what an agent answering from it must know>",
+    "constraints": ["<what an agent must not do with it>"], "reason": "<why>"}');
+CREATE TABLE <contract>.<table> (<column> <type>, <column> <type>);
+COMMENT ON TABLE <contract>.<table> IS
+  '{"grain": "<what one row is>", "key": ["<column>"],
+    "quality": [{"rule": "<a rule in words>", "dimension": "<dimension>"}], "reason": "<why>"}';
+COMMENT ON COLUMN <contract>.<table>.<column> IS
+  '{"description": "<what it means>", "required": true, "unit": "<unit>",
+    "allowed_values": ["<value>"], "reason": "<why>"}';
+```
+
+- **A schema's comment is a row.** The engine takes no comment on a
+  schema, so it is written to `gloss.schema_comment`. It is a comment
+  in every other respect: stated facts by key, with a reason; a row
+  replaces the one before it.
+- **A table is declared before it is built**, empty. A view whose
+  comment names it under `table` fills it, as long as it is empty or
+  already that view's.
+- **A term is agreed when it rests on a decision** (`decision`), or a
+  person stated it. From then on an agent changes it only with a newer
+  decision, and a view that no longer returns an agreed column, in name
+  or type, is refused.
+- `unit`, `allowed_values`, `required` and `quality` are stated where a
+  column or a table has them. A check reads them like any fact
+  (`gloss.fact('<contract>.<table>.<column>', 'allowed_values')`).
+
+| Read | Gives |
+|---|---|
+| `SELECT * FROM contract.item` | the terms a contract states: the property, whether it is stated on the contract, a table or a column, and whether a contract is open without it |
+| `SELECT * FROM contract.term` | every term as it stands, with the decision it rests on and whether it is agreed |
+| `SELECT * FROM contract.item_open` | a check: the terms a contract needs and does not state, or states without a person's word |
+| `SELECT * FROM contract.table_not_built` | a check: the tables of a contract no view fills |
+| `SELECT document FROM contract.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
+
 ## What the lake says about its own state
 
 The schema `quality` holds reads on the lake's own records: lineage,
@@ -250,7 +296,8 @@ one is a check that reads its measure
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM quality.output` | the outputs: each kept table that is no load and that no kept table reads |
+| `SELECT * FROM quality.output` | the outputs: each table of a contract, and each kept table that is no load and that no kept table reads |
+| `SELECT * FROM quality.output_without_contract` | a check: the outputs that are in no contract |
 | `SELECT * FROM quality.column_without_check` | the columns of an output that decide the rows of no check, themselves or through what they flow into |
 | `SELECT * FROM quality.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
 | `SELECT * FROM quality.question_open` | the questions no person has answered |

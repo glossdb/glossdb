@@ -73,6 +73,7 @@ resource at `skill://<name>/SKILL.md`:
 | Skill | The job |
 |---|---|
 | [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
+| [`agree`](skills/agree/SKILL.md) | a data contract with the owner of an output, before the build |
 | [`build`](skills/build/SKILL.md) | an output table a person can sign and other agents answer from |
 | [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |
 | [`audit`](skills/audit/SKILL.md) | how a table's values came about, from the lake alone |

@@ -161,6 +161,18 @@ that reads something it changed: its rows, and per column the empty
 values, the distinct values and the sum of numbers. A view whose
 comment carries `measure` adds numbers of its author's own.
 
+**A data contract.** A contract is a schema that states `purpose`. Its
+tables are declared before they are built, and a kept view fills a
+declared table while it is empty. Its terms are stated facts on the
+schema, its tables and their columns, so each has its shape, its reason
+and the decision it rests on; the engine takes no comment on a schema,
+so a schema's comment is the newest row of `gloss.schema_comment`. A
+new lake gets the properties of those terms and the schema `contract`:
+the terms as they stand, what is open, what no view fills, and each
+contract as an ODCS document. A column whose facts are a person's is
+not dropped or retyped through an agent's view. Nothing else in the
+server knows a contract.
+
 **The lake's own state.** A new lake gets the schema `quality`: views
 over lineage, stated facts and questions that list what is open (the
 outputs, the columns of an output no check covers, the facts an agent
@@ -222,7 +234,7 @@ connection and adds one snapshot. Its stages:
 |---|---|---|
 | `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
-| `core` | the data model as types, the ledger's schema, the reads of the schema `quality`, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
+| `core` | the data model as types, the ledger's schema, the reads of the schemas `contract` and `quality`, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
 | `server` | the interfaces, the caller's identity, the record of calls, the skills (`skills/`, compiled in; a folder named at start adds more) | `core` |
 
 **Writes** go through one queue to one task that owns the writing
