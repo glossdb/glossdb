@@ -71,25 +71,32 @@ FROM contract.contract c JOIN duckdb_columns() k
 JOIN duckdb_tables() t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
  AND t.table_name = k.table_name;
 
--- the terms as they stand. A term is agreed when it rests on a person's
--- decision or a person stated it.
+-- the terms as they stand. A term is agreed when a person stated it, or
+-- when it rests on a person's decision on a question that names the
+-- term's subject: a decision on another subject says nothing about it.
 CREATE VIEW contract.term AS
 WITH newest AS (
   SELECT * FROM gloss.statement
-  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1)
+  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
+asked AS (
+  SELECT d.id AS decision_id, q.subjects
+  FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id
+  WHERE d.actor_kind = 'person')
 SELECT u.contract, u.subject, u.stated_on, u.table_name, u.column_name, s.key AS property,
        s.value::JSON AS value, s.reason, s.decision_id,
-       (s.decision_id IS NOT NULL OR s.actor_kind = 'person') AS agreed,
+       (s.actor_kind = 'person' OR coalesce(list_contains(a.subjects, u.subject), false)) AS agreed,
        s.actor_kind, s.actor, s.stated_at
 FROM contract.subject u
 JOIN newest s ON s.subject = u.subject AND s.value IS NOT NULL
-JOIN contract.item i ON i.property = s.key AND i.stated_on = u.stated_on;
+JOIN contract.item i ON i.property = s.key AND i.stated_on = u.stated_on
+LEFT JOIN asked a ON a.decision_id = s.decision_id;
 
 -- a term a contract needs and does not state, or states without its
 -- owner's word
 CREATE VIEW contract.item_open AS
 SELECT u.contract, u.subject, i.property,
-       CASE WHEN t.property IS NULL THEN 'not stated' ELSE 'stated, not agreed by a person' END AS state
+       CASE WHEN t.property IS NULL THEN 'not stated' WHEN t.decision_id IS NULL THEN 'stated, not agreed by a person'
+            ELSE 'stated, and the question of its decision does not name it' END AS state
 FROM contract.subject u
 JOIN contract.item i ON i.stated_on = u.stated_on
 LEFT JOIN contract.term t ON t.subject = u.subject AND t.property = i.property

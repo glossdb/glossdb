@@ -1857,6 +1857,32 @@ fn found(called: &Called, view: &str) -> Option<u64> {
         .and_then(|c| c.broken_rows)
 }
 
+/// A person decides the question with this text; the decision's id.
+async fn decided(lake_: &Lake, question: &str) -> String {
+    lake_
+        .call(
+            person(),
+            None,
+            &format!(
+                "INSERT INTO gloss.decision (question_id, answer) \
+                 SELECT id, 'yes' FROM gloss.question WHERE question = '{question}'"
+            ),
+            Some("r"),
+        )
+        .await
+        .unwrap();
+    read(
+        lake_,
+        &format!(
+            "SELECT d.id FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id \
+             WHERE q.question = '{question}'"
+        ),
+    )
+    .await[0][0]
+        .clone()
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then_built() {
     let dir = tempfile::tempdir().unwrap();
@@ -1905,24 +1931,35 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .unwrap();
     assert_eq!(found(&proposed, "contract.item_open"), Some(13));
     assert_eq!(found(&proposed, "contract.table_not_built"), Some(1));
-    lake_
-        .call(
-            person(),
-            None,
-            "INSERT INTO gloss.decision (question_id, answer) SELECT id, 'yes' FROM gloss.question",
-            Some("r2"),
-        )
-        .await
-        .unwrap();
-    let decision = read(&lake_, "SELECT id FROM gloss.decision").await[0][0]
-        .clone()
-        .unwrap();
+    let decision = decided(&lake_, "q1").await;
     let rests = format!(r#", "decision": "{decision}""#);
     let agreed = lake_
         .call(
             agent(),
             None,
             &format!("{} {}", on_schema(&rests), on_table(&rests)),
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    // a decision agrees the terms of the subjects its question names
+    assert_eq!(found(&agreed, "contract.item_open"), Some(6));
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question) \
+             VALUES (['c.t', 'c.t.a', 'c.t.n'], 'q2')",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let second = decided(&lake_, "q2").await;
+    let agreed = lake_
+        .call(
+            agent(),
+            None,
+            &on_table(&format!(r#", "decision": "{second}""#)),
             Some("r3"),
         )
         .await

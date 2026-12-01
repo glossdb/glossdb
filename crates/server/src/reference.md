@@ -268,10 +268,12 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 - **A table is declared before it is built**, empty. A view whose
   comment names it under `table` fills it, as long as it is empty or
   already that view's.
-- **A term is agreed when it rests on a decision** (`decision`), or a
-  person stated it. From then on an agent changes it only with a newer
-  decision, and a view that no longer returns an agreed column, in name
-  or type, is refused.
+- **A term is agreed when it rests on a decision** (`decision`) on a
+  question that names the term's subject in `subjects`, or when a
+  person stated it. A decision on a table agrees the table's terms, not
+  those of its columns. From then on an agent changes the term only
+  with a newer decision, and a view that no longer returns an agreed
+  column, in name or type, is refused.
 - `unit`, `allowed_values`, `required` and `quality` are stated where a
   column or a table has them. A check reads them like any fact
   (`gloss.fact('<contract>.<table>.<column>', 'allowed_values')`).
@@ -280,7 +282,7 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 |---|---|
 | `SELECT * FROM contract.item` | the terms a contract states: the property, whether it is stated on the contract, a table or a column, and whether a contract is open without it |
 | `SELECT * FROM contract.term` | every term as it stands, with the decision it rests on and whether it is agreed |
-| `SELECT * FROM contract.item_open` | a check: the terms a contract needs and does not state, or states without a person's word |
+| `SELECT * FROM contract.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
 | `SELECT * FROM contract.table_not_built` | a check: the tables of a contract no view fills |
 | `SELECT document FROM contract.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
 

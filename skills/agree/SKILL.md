@@ -29,20 +29,29 @@ write.
 
 1. **Look**, as far as a proposal needs: which sources there are, what
    they hold (the skill `explore`). Do not load what you may not need.
+   Propose a term the data can hold: before you call a column
+   `required` or give it `allowed_values`, read how often the source is
+   empty there and which values it holds.
 2. **Propose, do not interview.** The owner answers what you ask and
    does not volunteer the rest. A good question carries a proposal they
-   confirm or correct: the tables, what one row is, the key, the
-   columns with their names, types and meaning. The owner's readers use
-   the names the owner gives.
+   confirm or correct: the tables, what one row is, the key, and every
+   column by name with its type and meaning. Ask what is missing, too:
+   which columns their readers use that the proposal leaves out. A
+   column the question does not show is one the owner did not see. The
+   owner's readers use the names the owner gives.
 3. **Write the proposal into the lake** in one call: the schema, its
    comment, each table and the comments on it and its columns. Then put
-   the questions (`gloss.question`), with the schema, table or column
-   each is about in `subjects`. Several in one call.
+   the questions (`gloss.question`), several in one call. `subjects`
+   lists everything the question puts before the owner: the schema,
+   each table, each column. A decision agrees the terms of the subjects
+   its question names and no others; a question on a table says nothing
+   about its columns.
 4. **State what was agreed.** When the owner has answered, write each
    comment again as agreed, with the decision it rests on (`decision`).
    Where the terms of one comment rest on different decisions, name
    one per property: `"decision": {"<property>": "<id>"}`. Where the
-   answer changes a column or a type, change the table.
+   answer changes a column or a type, change the table; a table the
+   answer renames or drops is dropped, not left beside the new one.
 5. **Read what is open**: `SELECT * FROM contract.item_open`. It is a
    check, so each call's result counts it. A term the owner could not
    settle stays open with your proposal stated; say so in the report.
@@ -57,9 +66,17 @@ The skill `build` takes it from here. Each table of the contract gets a
 view that returns its columns with their types and names the table
 (`table` in the view's comment): the server fills the declared table.
 `contract.table_not_built` lists the tables nothing fills yet. Each
-rule under `quality` becomes a check. Where the build shows that
-something cannot be had as agreed, ask the owner and change the term;
-do not leave the gap.
+rule under `quality` becomes a check, in a schema of your own beside
+the loads; `contract` and `quality` hold what the server shipped.
+
+Where the build shows that something cannot be had as agreed, ask the
+owner and change the term; do not leave the gap. This holds for a check
+too. Rows that break an agreed term are a fault of the data or a term
+that asked too much, and the owner says which. When they accept the
+rows (lines without a date are kept, a rounding difference is fine),
+state the term as they now decided it and write the check to that
+term. A check that is red on rows the owner accepted tells its reader
+of a fault that is none.
 
 ## Done
 
