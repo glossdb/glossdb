@@ -24,21 +24,23 @@ pub const ASK: &str = "ask";
 pub const CARD: &str = "card";
 pub const ASK_PATH: &str = "ask";
 
-/// The HTML the server renders for a card, by its template.
-fn templates() -> &'static tera::Tera {
-    static TEMPLATES: OnceLock<tera::Tera> = OnceLock::new();
+/// The HTML the server renders for a card, by its template. A name that
+/// ends in `.html` has every value escaped unless the template says
+/// otherwise.
+fn templates() -> &'static minijinja::Environment<'static> {
+    static TEMPLATES: OnceLock<minijinja::Environment<'static>> = OnceLock::new();
     TEMPLATES.get_or_init(|| {
-        let mut tera = tera::Tera::new();
-        tera.add_raw_template("ask.html", include_str!("../templates/ask.html"))
+        let mut all = minijinja::Environment::new();
+        all.add_template("ask.html", include_str!("../templates/ask.html"))
             .expect("the server's own template parses");
-        tera
+        all
     })
 }
 
 fn render(template: &str, values: &Value) -> Result<String, String> {
-    let context = tera::Context::from_serialize(values).map_err(|e| e.to_string())?;
     templates()
-        .render(template, &context)
+        .get_template(template)
+        .and_then(|t| t.render(minijinja::value::Serde(values)))
         .map_err(|e| e.to_string())
 }
 
