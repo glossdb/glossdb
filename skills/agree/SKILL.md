@@ -99,6 +99,15 @@ of a fault that is none.
 
 ## Done
 
+An agreed contract is not the output. Where an output was asked for, go
+on to the build in the same piece of work; stop after the agreement
+only where the agreement alone was asked for.
+
+The terms of the contract itself (purpose, usage, owner and the rest
+on the schema) need the owner's word like any other: put them in a
+form, one field per term with your wording as its `default`, in a
+question that names the schema.
+
 `contract.item_open` and `contract.table_not_built` are green, or what
 is left is in your report with the reason. Close with the contract in
 five lines and what a person still has to decide.
