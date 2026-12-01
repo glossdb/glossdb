@@ -2085,7 +2085,7 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
     assert_eq!(
         read(
             &lake_,
-            "SELECT schema_name, object_name FROM gloss.statement WHERE key = 'check' AND schema_name LIKE 'c%'",
+            "SELECT schema_name, object_name FROM gloss.statement WHERE key = 'check' AND schema_name LIKE 'c.%'",
         )
         .await,
         vec![text(&["c._checks", "k"])]
