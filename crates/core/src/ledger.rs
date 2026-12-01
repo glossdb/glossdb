@@ -75,6 +75,8 @@ fn statements() -> Vec<String> {
     };
     vec![
         "CREATE SCHEMA gloss".to_string(),
+        // the server's own checks, as in any schema of the lake
+        "CREATE SCHEMA gloss._checks".to_string(),
         // the lake's catalog with a schema named whole: a tree, or a
         // tree and its part. The engine names a schema by its last name.
         "CREATE VIEW gloss.catalog_schemas AS \

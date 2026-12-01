@@ -8,13 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use glossdb_engine::{LAKE, Session, quote_name, quote_text};
 
 use crate::catalog::{self, Object};
-use crate::contract::CONTRACT;
 use crate::kept::{Keeps, Kept};
 use crate::ledger::{KEY, LEDGER, LOAD, TABLE};
 use crate::lineage::{Graph, Reads};
-use crate::quality::QUALITY;
 use crate::refusal::{Refusal, refused};
-use crate::subject::Subject;
+use crate::subject::{Subject, tree_and_part};
 
 /// The rows of a kept query as read in this call, before they are
 /// compared with its table. It lives in the writing connection's
@@ -422,7 +420,7 @@ fn measure_object(
     };
     let mut select = vec!["count(*)::DOUBLE".to_string()];
     let mut named = vec![(object.clone(), "row_count")];
-    let columns = if object.schema == QUALITY || object.schema == CONTRACT {
+    let columns = if tree_and_part(&object.schema).0 == LEDGER {
         Vec::new()
     } else {
         catalog::columns(session, object)?
@@ -637,7 +635,9 @@ pub fn bring_up_to_date(
     let kept_views: BTreeSet<&Subject> = kept.iter().map(|k| &k.view).collect();
     let mut measured = Vec::new();
     for (object, found) in &now {
-        if object.schema == LEDGER {
+        // of the ledger, the reads the server made in a call: its tables
+        // and the views it is made with are not measured
+        if object.schema == LEDGER && !(found.view && graph.views.contains_key(object)) {
             continue;
         }
         let due = if found.view {

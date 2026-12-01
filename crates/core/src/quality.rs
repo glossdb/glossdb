@@ -1,28 +1,26 @@
-//! The schema `quality`: reads on the lake's own records that every new
-//! lake starts with. Each is a view like any other, made in a call of
-//! the server's, so its lineage is known and its result is kept up to
-//! date as the lake changes. A team changes or drops them and adds its
-//! own. They read the schema `contract`, which is made first.
-
-/// The schema these reads are in.
-pub const QUALITY: &str = "quality";
+//! Reads on the lake's own records that every new lake starts with: the
+//! views in `gloss`, and the checks among them in `gloss._checks`. They
+//! are made in a call of the server's, so their lineage is known and a
+//! check's result is kept up to date as the lake changes. They are the
+//! server's, as all of `gloss` is; a team's own checks live in the
+//! `_checks` of its own schemas. They read the contract's views, which
+//! are made first.
 
 /// Why the server made them, as the snapshot records it.
 pub const REASON: &str = "the reads on the lake's own records that every lake starts with";
 
 /// The reads, as one call.
 pub const READS: &str = r#"
-CREATE SCHEMA quality;
 
 -- an output: a table of a contract, or a kept table that is no load
 -- and that no kept table reads
-CREATE VIEW quality.output AS
+CREATE VIEW gloss.output AS
 WITH kept AS (
   SELECT DISTINCT l.subject AS table_name, l.source AS view_name,
          EXISTS (SELECT 1 FROM gloss.lineage f
                  WHERE f.query = l.source AND f.source_kind = 'file') AS is_load
   FROM gloss.lineage l WHERE l.source_kind = 'query'),
-agreed AS (SELECT subject AS table_name, contract FROM contract.subject WHERE stated_on = 'table')
+agreed AS (SELECT subject AS table_name, contract FROM gloss.contract_subject WHERE stated_on = 'table')
 SELECT coalesce(a.table_name, k.table_name) AS table_name, k.view_name, a.contract
 FROM kept k FULL JOIN agreed a USING (table_name)
 WHERE a.table_name IS NOT NULL
@@ -32,14 +30,14 @@ WHERE a.table_name IS NOT NULL
                          AND e.source_schema || '.' || e.source_object = k.table_name));
 
 -- an output that is in no contract
-CREATE VIEW quality.output_without_contract AS
-SELECT table_name, view_name FROM quality.output WHERE contract IS NULL;
-COMMENT ON VIEW quality.output_without_contract IS
+CREATE VIEW gloss._checks.output_without_contract AS
+SELECT table_name, view_name FROM gloss.output WHERE contract IS NULL;
+COMMENT ON VIEW gloss._checks.output_without_contract IS
   '{"check": {"rule": "every output is a table of a contract: of a schema that states its purpose"}, "reason": "an output nobody agreed has no owner, no meaning a reader can rely on and no rule it is held to"}';
 
 -- a column of an output that decides the rows of no check, itself or
 -- through the columns it flows into
-CREATE VIEW quality.column_without_check AS
+CREATE VIEW gloss.column_without_check AS
 WITH RECURSIVE checks AS (
   SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
   WHERE s.key = 'check'
@@ -54,7 +52,7 @@ reach AS (
   SELECT r.col, e.dst FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'value'
   WHERE e.query NOT IN (SELECT view_name FROM checks))
 SELECT o.table_name, c.column_name
-FROM quality.output o
+FROM gloss.output o
 JOIN gloss.catalog_columns c ON c.database_name = current_database()
  AND c.schema_name || '.' || c.table_name = o.table_name
 WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'rows'
@@ -62,7 +60,7 @@ WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role =
                   WHERE r.col = o.table_name || '.' || c.column_name);
 
 -- a loaded table that no query reads
-CREATE VIEW quality.load_not_read AS
+CREATE VIEW gloss.load_not_read AS
 SELECT DISTINCT l.subject AS table_name, l.source AS view_name
 FROM gloss.lineage l
 WHERE l.source_kind = 'query'
@@ -71,14 +69,14 @@ WHERE l.source_kind = 'query'
                     AND e.source_schema || '.' || e.source_object = l.subject);
 
 -- a question no person has answered
-CREATE VIEW quality.question_open AS
+CREATE VIEW gloss.question_open AS
 SELECT q.id, q.subjects, q.question, q.form, q.proposal, q.actor, q.stated_at
 FROM gloss.question q
 WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 
 -- a fact an agent stated that rests on no decision and that no question
 -- is about: neither its subject, nor a column of it, nor its table
-CREATE VIEW quality.assumption_not_asked AS
+CREATE VIEW gloss._checks.assumption_not_asked AS
 WITH newest AS (
   SELECT * FROM gloss.statement
   QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
@@ -98,6 +96,6 @@ WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL
                          unnest(list_append(coalesce(q.subjects, []::VARCHAR[]), q.proposal)) u(about)
                   WHERE about = s.subject OR starts_with(about, s.subject || '.')
                      OR starts_with(s.subject, about || '.'));
-COMMENT ON VIEW quality.assumption_not_asked IS
+COMMENT ON VIEW gloss._checks.assumption_not_asked IS
   '{"check": {"rule": "a fact an agent stated rests on a decision, or a question in gloss.question names its subject"}, "reason": "what an agent assumed and put to nobody is in the figures without a person knowing of it"}';
 "#;

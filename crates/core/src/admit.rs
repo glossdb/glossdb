@@ -254,7 +254,7 @@ fn in_ledger(kind: &Kind, name: &Name) -> bool {
                 ..
             }
     );
-    name.schema == LEDGER || (schema && name.object == LEDGER)
+    tree_and_part(&name.schema).0 == LEDGER || (schema && name.object == LEDGER)
 }
 
 /// The stage "admit": the rules over one analysed statement. `results`
@@ -359,7 +359,8 @@ pub fn admit(
             ),
         ));
     }
-    if in_ledger(&statement.kind, name) {
+    // the server makes its own reads in a call like any other
+    if in_ledger(&statement.kind, name) && actor.kind != ActorKind::Server {
         if object {
             return Err(refused(
                 "kept_table",

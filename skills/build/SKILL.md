@@ -18,10 +18,10 @@ Read `doc://glossdb/reference.md` before the first write.
 
 Build to what was agreed: a data contract. It is a schema whose tables
 are declared, with their columns and types, and whose terms are stated
-facts (`SELECT * FROM contract.term`). Where no contract is agreed for
+facts (`SELECT * FROM gloss.term`). Where no contract is agreed for
 what you were asked to build, agree one first: the skill `agree`. A
 kept table outside a contract is an output nobody agreed, and
-`quality.output_without_contract` says so.
+`gloss._checks.output_without_contract` says so.
 
 Each table of the contract is filled by one view that returns its
 columns with their types and names it under `table`. Loads and steps
@@ -74,22 +74,22 @@ feeling. The first four are views the lake keeps in the schema
 `quality`; the result of a call names them when they move.
 
 - **Every column of the output is covered.**
-  `SELECT * FROM quality.column_without_check` lists the columns of an
+  `SELECT * FROM gloss.column_without_check` lists the columns of an
   output that decide the rows of no check. For each: which check would
   turn red if its values went wrong at the next load? A column that is
   only copied still has a type, a range or a list of codes to hold. Add
   the checks that are missing.
 - **Every assumption is put to a person.**
-  `SELECT * FROM quality.assumption_not_asked` lists the facts you
+  `SELECT * FROM gloss._checks.assumption_not_asked` lists the facts you
   stated that no question is about. It is a check, so a call that
   states such a fact says so. Ask what the owner could have decided
   otherwise (a question with the fact's column in `subjects`); a fact
   the documentation settles is asked too, with the passage as evidence.
 - **Nothing is loaded that nothing reads.**
-  `SELECT * FROM quality.load_not_read`. A list of file names or a text
+  `SELECT * FROM gloss.load_not_read`. A list of file names or a text
   you loaded to read yourself may stay; say so in the report.
 - **What waits for a person is in the report.**
-  `SELECT * FROM quality.question_open`.
+  `SELECT * FROM gloss.question_open`.
 - **Every rule of the target has its check**: the key, the required
   columns, the allowed values, the references between tables.
 - **No rule lives in a query alone.** Read your views once more: a

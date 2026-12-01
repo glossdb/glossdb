@@ -6,10 +6,7 @@
 //! facts on the schema, on each table and on each column, so each has
 //! its shape, its reason and the decision it rests on. Nothing else in
 //! the server knows a contract: these are properties and views, made in
-//! a call of the server's, and a team changes them.
-
-/// The schema these reads are in.
-pub const CONTRACT: &str = "contract";
+//! a call of the server's, in `gloss` and `gloss._checks`.
 
 /// Why the server made them, as the snapshot records it.
 pub const REASON: &str =
@@ -32,11 +29,10 @@ INSERT INTO gloss.property (name, shape, description) VALUES
  ('allowed_values', '["VARCHAR"]', 'On a column: the values it may hold.'),
  ('quality', '[{"rule":"VARCHAR","dimension":"VARCHAR"}]', 'A term of a data contract, on a table or a column of it: the rules it must hold, each with its dimension: accuracy, completeness, conformity, consistency, coverage, timeliness or uniqueness. Each rule becomes a check.');
 
-CREATE SCHEMA contract;
 
 -- what a contract states: the properties that are its terms, where each
 -- is stated, and whether a contract is open without it
-CREATE TABLE contract.item AS
+CREATE TABLE gloss.contract_item AS
 SELECT * FROM (VALUES
   ('purpose', 'contract', true), ('usage', 'contract', true), ('limitations', 'contract', true),
   ('owner', 'contract', true), ('sla', 'contract', true), ('instructions', 'contract', true),
@@ -47,7 +43,7 @@ SELECT * FROM (VALUES
 ) v(property, stated_on, needed);
 
 -- a contract is a schema that states `purpose`
-CREATE VIEW contract.contract AS
+CREATE VIEW gloss.contract AS
 SELECT subject AS contract FROM (
   SELECT subject, value FROM gloss.statement
   WHERE key = 'purpose' AND object_name IS NULL
@@ -55,18 +51,18 @@ SELECT subject AS contract FROM (
 WHERE value IS NOT NULL;
 
 -- what a contract covers: itself, its tables and their columns
-CREATE VIEW contract.subject AS
+CREATE VIEW gloss.contract_subject AS
 SELECT c.contract, c.contract AS subject, 'contract' AS stated_on,
        NULL AS table_name, NULL AS column_name, NULL AS data_type, 0 AS position
-FROM contract.contract c
+FROM gloss.contract c
 UNION ALL
 SELECT c.contract, t.schema_name || '.' || t.table_name, 'table', t.table_name, NULL, NULL, 0
-FROM contract.contract c JOIN gloss.catalog_tables t
+FROM gloss.contract c JOIN gloss.catalog_tables t
   ON t.database_name = current_database() AND t.schema_name = c.contract
 UNION ALL
 SELECT c.contract, k.schema_name || '.' || k.table_name || '.' || k.column_name, 'column',
        k.table_name, k.column_name, k.data_type, k.column_index
-FROM contract.contract c JOIN gloss.catalog_columns k
+FROM gloss.contract c JOIN gloss.catalog_columns k
   ON k.database_name = current_database() AND k.schema_name = c.contract
 JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
  AND t.table_name = k.table_name;
@@ -76,7 +72,7 @@ JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_na
 -- term's subject, or that put the subject's table before them column by
 -- column (`proposal`): a decision on another subject says nothing
 -- about it.
-CREATE VIEW contract.term AS
+CREATE VIEW gloss.term AS
 WITH newest AS (
   SELECT * FROM gloss.statement
   QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
@@ -89,36 +85,36 @@ SELECT u.contract, u.subject, u.stated_on, u.table_name, u.column_name, s.key AS
        (s.actor_kind = 'person' OR coalesce(list_contains(a.subjects, u.subject), false)
         OR coalesce(u.subject = a.proposal OR starts_with(u.subject, a.proposal || '.'), false)) AS agreed,
        s.actor_kind, s.actor, s.stated_at
-FROM contract.subject u
+FROM gloss.contract_subject u
 JOIN newest s ON s.subject = u.subject AND s.value IS NOT NULL
-JOIN contract.item i ON i.property = s.key AND i.stated_on = u.stated_on
+JOIN gloss.contract_item i ON i.property = s.key AND i.stated_on = u.stated_on
 LEFT JOIN asked a ON a.decision_id = s.decision_id;
 
 -- a term a contract needs and does not state, or states without its
 -- owner's word
-CREATE VIEW contract.item_open AS
+CREATE VIEW gloss._checks.item_open AS
 SELECT u.contract, u.subject, i.property,
        CASE WHEN t.property IS NULL THEN 'not stated' WHEN t.decision_id IS NULL THEN 'stated, not agreed by a person'
             ELSE 'stated, and the question of its decision does not name it' END AS state
-FROM contract.subject u
-JOIN contract.item i ON i.stated_on = u.stated_on
-LEFT JOIN contract.term t ON t.subject = u.subject AND t.property = i.property
+FROM gloss.contract_subject u
+JOIN gloss.contract_item i ON i.stated_on = u.stated_on
+LEFT JOIN gloss.term t ON t.subject = u.subject AND t.property = i.property
 WHERE (i.needed AND t.property IS NULL) OR (t.property IS NOT NULL AND NOT t.agreed);
-COMMENT ON VIEW contract.item_open IS
+COMMENT ON VIEW gloss._checks.item_open IS
   '{"check": {"rule": "every term a contract needs is stated and rests on a decision of its owner"}, "reason": "the owner agrees the contract, not the agent"}';
 
 -- a table of a contract that no kept view fills
-CREATE VIEW contract.table_not_built AS
-SELECT u.contract, u.subject AS table_name FROM contract.subject u
+CREATE VIEW gloss._checks.table_not_built AS
+SELECT u.contract, u.subject AS table_name FROM gloss.contract_subject u
 WHERE u.stated_on = 'table'
   AND NOT EXISTS (SELECT 1 FROM gloss.lineage l
                   WHERE l.subject = u.subject AND l.source_kind = 'query');
-COMMENT ON VIEW contract.table_not_built IS
+COMMENT ON VIEW gloss._checks.table_not_built IS
   '{"check": {"rule": "every table of a contract holds the rows of a kept view"}, "reason": "a declared table that nothing fills is an output its readers do not get"}';
 
 -- each contract as a document of the Open Data Contract Standard 3.2
-CREATE VIEW contract.odcs AS
-WITH term AS (SELECT * FROM contract.term),
+CREATE VIEW gloss.odcs AS
+WITH term AS (SELECT * FROM gloss.term),
 said AS (SELECT contract, property, value->>'$' AS said FROM term WHERE stated_on = 'contract'),
 rules AS (
   SELECT t.subject,
@@ -160,7 +156,7 @@ col AS (
                                                   lambda v: json_object('value', v)))
                     FROM term t WHERE t.subject = u.subject AND t.property = 'allowed_values'),
            'quality', (SELECT r.doc FROM rules r WHERE r.subject = u.subject))) AS doc
-  FROM contract.subject u WHERE u.stated_on = 'column'),
+  FROM gloss.contract_subject u WHERE u.stated_on = 'column'),
 tbl AS (
   SELECT u.contract, u.table_name,
          json_merge_patch('{}', json_object(
@@ -171,13 +167,13 @@ tbl AS (
            'properties', (SELECT to_json(list(c.doc ORDER BY c.position)) FROM col c
                           WHERE c.contract = u.contract AND c.table_name = u.table_name),
            'quality', (SELECT r.doc FROM rules r WHERE r.subject = u.subject))) AS doc
-  FROM contract.subject u WHERE u.stated_on = 'table')
+  FROM gloss.contract_subject u WHERE u.stated_on = 'table')
 SELECT c.contract,
        json_merge_patch('{}', json_object(
          'apiVersion', 'v3.2.0', 'kind', 'DataContract',
          'id', regexp_replace(c.contract, '[^A-Za-z0-9_-]+', '_', 'g'),
          'name', c.contract, 'version', '1.0.0',
-         'status', CASE WHEN EXISTS (SELECT 1 FROM contract.item_open o WHERE o.contract = c.contract)
+         'status', CASE WHEN EXISTS (SELECT 1 FROM gloss._checks.item_open o WHERE o.contract = c.contract)
                         THEN 'draft' ELSE 'active' END,
          'description', json_object(
            'purpose', (SELECT said FROM said x WHERE x.contract = c.contract AND x.property = 'purpose'),
@@ -198,5 +194,5 @@ SELECT c.contract,
            'constraints', (SELECT to_json(list_transform(t.value::VARCHAR[],
                                                          lambda k: json_object('constraint', k)))
                            FROM term t WHERE t.contract = c.contract AND t.property = 'constraints')))) AS document
-FROM contract.contract c;
+FROM gloss.contract c;
 "#;

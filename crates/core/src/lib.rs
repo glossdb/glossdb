@@ -42,10 +42,8 @@ use glossdb_engine::{Commit, Engine, EngineError, LAKE, Session, Write};
 
 pub use actor::{Actor, ActorKind, Caller};
 pub use call::{Called, Moved, Outcome, TableChange};
-pub use contract::CONTRACT;
 pub use glossdb_engine::{arrow, rows_as_text};
 pub use ledger::LEDGER;
-pub use quality::QUALITY;
 pub use refusal::Refusal;
 pub use results::{Brought, Check};
 pub use subject::Subject;
@@ -145,8 +143,8 @@ impl Lake {
                 Ok(session
                     .texts(
                         &format!(
-                            "SELECT schema_name FROM {LAKE}.{LEDGER}.catalog_schemas WHERE database_name = '{LAKE}' \
-                             AND schema_name NOT IN ('main', '{LEDGER}', '{QUALITY}', '{CONTRACT}') ORDER BY 1"
+                            "SELECT schema_name FROM {LAKE}.{LEDGER}.catalog_schemas WHERE part IS NULL \
+                             AND schema_name NOT IN ('main', '{LEDGER}') ORDER BY 1"
                         ),
                         &[],
                     )?

@@ -1665,7 +1665,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
     let count = |view: &'static str| {
         let lake_ = &lake_;
         async move {
-            read(lake_, &format!("SELECT count(*) FROM quality.{view}")).await[0][0]
+            read(lake_, &format!("SELECT count(*) FROM gloss.{view}")).await[0][0]
                 .clone()
                 .unwrap()
         }
@@ -1687,15 +1687,11 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .await
         .unwrap();
     assert_eq!(
-        read(&lake_, "SELECT table_name FROM quality.output").await,
+        read(&lake_, "SELECT table_name FROM gloss.output").await,
         vec![text(&["s.o"])]
     );
     assert_eq!(
-        read(
-            &lake_,
-            "SELECT column_name FROM quality.column_without_check"
-        )
-        .await,
+        read(&lake_, "SELECT column_name FROM gloss.column_without_check").await,
         vec![text(&["a"])]
     );
     // the fact the agent stated is put to nobody: the check says so in
@@ -1704,7 +1700,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         called
             .checks
             .iter()
-            .find(|c| c.view == "quality.assumption_not_asked")
+            .find(|c| c.view == "gloss._checks.assumption_not_asked")
             .and_then(|c| c.broken_rows)
     };
     assert_eq!(open_(&built), Some(1));
@@ -1724,7 +1720,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
     let moved: Vec<_> = covered
         .moved
         .iter()
-        .filter(|m| m.subject == "quality.column_without_check")
+        .filter(|m| m.subject == "gloss.column_without_check")
         .map(|m| (m.measure.as_str(), m.before, m.now))
         .collect();
     assert_eq!(moved, vec![("row_count", Some(1.0), Some(0.0))]);
@@ -1754,16 +1750,12 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .await
         .unwrap();
     assert_eq!(count("question_open").await, "0");
-    // the reads are views of the lake: a team drops one like any other
-    lake_
-        .call(
-            person(),
-            None,
-            "DROP VIEW quality.load_not_read",
-            Some("r5"),
-        )
+    // the reads are the server's, as all of its schema is
+    let dropped = lake_
+        .call(person(), None, "DROP VIEW gloss.load_not_read", Some("r5"))
         .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(dropped.code(), Some("kept_table"));
 }
 
 #[tokio::test]
@@ -1929,8 +1921,8 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         )
         .await
         .unwrap();
-    assert_eq!(found(&proposed, "contract.item_open"), Some(13));
-    assert_eq!(found(&proposed, "contract.table_not_built"), Some(1));
+    assert_eq!(found(&proposed, "gloss._checks.item_open"), Some(13));
+    assert_eq!(found(&proposed, "gloss._checks.table_not_built"), Some(1));
     let decision = decided(&lake_, "q1").await;
     let rests = format!(r#", "decision": "{decision}""#);
     let agreed = lake_
@@ -1943,7 +1935,7 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         .await
         .unwrap();
     // a decision agrees the terms of the subjects its question names
-    assert_eq!(found(&agreed, "contract.item_open"), Some(6));
+    assert_eq!(found(&agreed, "gloss._checks.item_open"), Some(6));
     lake_
         .call(
             agent(),
@@ -1965,7 +1957,7 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         )
         .await
         .unwrap();
-    assert_eq!(found(&agreed, "contract.item_open"), Some(0));
+    assert_eq!(found(&agreed, "gloss._checks.item_open"), Some(0));
 
     // a kept view fills the declared table, and the terms stay on it
     let built = lake_
@@ -1982,13 +1974,13 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
     assert_eq!(built.brought.len(), 1);
     assert!(!built.brought[0].created);
     assert_eq!(built.brought[0].inserted, 1);
-    assert_eq!(found(&built, "contract.table_not_built"), Some(0));
+    assert_eq!(found(&built, "gloss._checks.table_not_built"), Some(0));
     assert_eq!(
-        read(&lake_, "SELECT count(*) FROM contract.term WHERE agreed").await[0],
+        read(&lake_, "SELECT count(*) FROM gloss.term WHERE agreed").await[0],
         text(&["13"])
     );
     assert_eq!(
-        read(&lake_, "SELECT table_name, contract FROM quality.output").await,
+        read(&lake_, "SELECT table_name, contract FROM gloss.output").await,
         vec![text(&["c.t", "c"])]
     );
 
@@ -1998,7 +1990,7 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         "SELECT document->>'status', document->'schema'->0->>'physicalName', \
                 json_array_length(document->'schema'->0->'properties'), \
                 document->'schema'->0->'properties'->0->>'primaryKey' \
-         FROM contract.odcs WHERE contract = 'c'",
+         FROM gloss.odcs WHERE contract = 'c'",
     )
     .await;
     assert_eq!(document, vec![text(&["active", "c.t", "2", "true"])]);
@@ -2038,7 +2030,10 @@ async fn a_contract_is_a_schema_with_declared_tables_agreed_by_a_person_and_then
         )
         .await
         .unwrap();
-    assert_eq!(found(&outside, "quality.output_without_contract"), Some(1));
+    assert_eq!(
+        found(&outside, "gloss._checks.output_without_contract"),
+        Some(1)
+    );
 }
 
 /// A tree of the lake: its tables in a top-level schema, its steps in
@@ -2070,8 +2065,7 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
         read(
             &lake_,
             "SELECT DISTINCT subject, source FROM gloss.lineage \
-             WHERE source_kind IN ('query', 'column') AND subject NOT LIKE 'gloss%' \
-               AND subject NOT LIKE 'quality%' AND subject NOT LIKE 'contract%' ORDER BY ALL",
+             WHERE source_kind IN ('query', 'column') AND subject NOT LIKE 'gloss%' ORDER BY ALL",
         )
         .await,
         vec![
@@ -2089,6 +2083,16 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
         )
         .await,
         vec![text(&["c._checks", "k"])]
+    );
+    // the lake's schemas are its trees; the server's own is one schema
+    assert_eq!(lake_.schemas().await.unwrap(), vec!["c", "s"]);
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT schema_name FROM gloss.catalog_schemas WHERE tree NOT IN ('c', 's', 'main') ORDER BY 1",
+        )
+        .await,
+        vec![text(&["gloss"]), text(&["gloss._checks"])]
     );
     // what would make a name unreadable is refused
     for (statement, code) in [

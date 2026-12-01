@@ -26,7 +26,7 @@ pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineEr
          UNION ALL SELECT schema_name, table_name, NULL, comment FROM {LAKE}.{LEDGER}.catalog_tables \
            WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND comment IS NOT NULL \
          UNION ALL SELECT schema_name, view_name, NULL, comment FROM {LAKE}.{LEDGER}.catalog_views \
-           WHERE database_name = '{LAKE}' AND schema_name <> '{LEDGER}' AND NOT internal \
+           WHERE database_name = '{LAKE}' AND NOT internal \
              AND comment IS NOT NULL \
          UNION ALL SELECT schema_name, NULL, NULL, comment FROM ( \
            SELECT schema_name, comment FROM {LAKE}.{LEDGER}.schema_comment \

@@ -22,7 +22,7 @@ write.
   build fills them later.
 - **Its terms are stated facts**, each where it belongs: on the schema
   what holds for the whole contract, on a table what one row is and its
-  key, on a column what it means. `contract.item` lists them, with
+  key, on a column what it means. `gloss.contract_item` lists them, with
   where each is stated and whether a contract is open without it.
 
 ## The order of work
@@ -82,7 +82,7 @@ write.
    one per property: `"decision": {"<property>": "<id>"}`. Where the
    answer changes a column or a type, change the table; a table the
    answer renames or drops is dropped, not left beside the new one.
-5. **Read what is open**: `SELECT * FROM contract.item_open`. It is a
+5. **Read what is open**: `SELECT * FROM gloss._checks.item_open`. It is a
    check, so each call's result counts it. A term the owner could not
    settle stays open with your proposal stated; say so in the report.
 
@@ -95,7 +95,7 @@ agreed column.
 The skill `build` takes it from here. Each table of the contract gets a
 view that returns its columns with their types and names the table
 (`table` in the view's comment): the server fills the declared table.
-`contract.table_not_built` lists the tables nothing fills yet. Each
+`gloss._checks.table_not_built` lists the tables nothing fills yet. Each
 rule under `quality` becomes a check, in a schema of your own beside
 the loads; `contract` and `quality` hold what the server shipped.
 
@@ -119,8 +119,8 @@ on the schema) need the owner's word like any other: put them in a
 form, one field per term with your wording as its `default`, in a
 question that names the schema.
 
-`contract.item_open` and `contract.table_not_built` are green, or what
+`gloss._checks.item_open` and `gloss._checks.table_not_built` are green, or what
 is left is in your report with the reason. Close with the contract in
 five lines and what a person still has to decide.
-`SELECT document FROM contract.odcs WHERE contract = '<contract>'` is
+`SELECT document FROM gloss.odcs WHERE contract = '<contract>'` is
 the contract as a document of the Open Data Contract Standard.

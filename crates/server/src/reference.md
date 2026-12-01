@@ -315,11 +315,11 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM contract.item` | the terms a contract states: the property, whether it is stated on the contract, a table or a column, and whether a contract is open without it |
-| `SELECT * FROM contract.term` | every term as it stands, with the decision it rests on and whether it is agreed |
-| `SELECT * FROM contract.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
-| `SELECT * FROM contract.table_not_built` | a check: the tables of a contract no view fills |
-| `SELECT document FROM contract.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
+| `SELECT * FROM gloss.contract_item` | the terms a contract states: the property, whether it is stated on the contract, a table or a column, and whether a contract is open without it |
+| `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on and whether it is agreed |
+| `SELECT * FROM gloss._checks.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
+| `SELECT * FROM gloss._checks.table_not_built` | a check: the tables of a contract no view fills |
+| `SELECT document FROM gloss.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
 
 ## What the lake says about its own state
 
@@ -329,16 +329,16 @@ to date after every call, and the result of a call names them: the
 check under `checks_not_green`, the others under `moved` with their
 `row_count`. A team changes or drops them and adds its own; a limit on
 one is a check that reads its measure
-(`gloss.measured('quality.column_without_check', 'row_count')`).
+(`gloss.measured('gloss.column_without_check', 'row_count')`).
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM quality.output` | the outputs: each table of a contract, and each kept table that is no load and that no kept table reads |
-| `SELECT * FROM quality.output_without_contract` | a check: the outputs that are in no contract |
-| `SELECT * FROM quality.column_without_check` | the columns of an output that decide the rows of no check, themselves or through what they flow into |
-| `SELECT * FROM quality.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
-| `SELECT * FROM quality.question_open` | the questions no person has answered |
-| `SELECT * FROM quality.load_not_read` | the loaded tables no query reads |
+| `SELECT * FROM gloss.output` | the outputs: each table of a contract, and each kept table that is no load and that no kept table reads |
+| `SELECT * FROM gloss._checks.output_without_contract` | a check: the outputs that are in no contract |
+| `SELECT * FROM gloss.column_without_check` | the columns of an output that decide the rows of no check, themselves or through what they flow into |
+| `SELECT * FROM gloss._checks.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
+| `SELECT * FROM gloss.question_open` | the questions no person has answered |
+| `SELECT * FROM gloss.load_not_read` | the loaded tables no query reads |
 
 ## Not run here
 

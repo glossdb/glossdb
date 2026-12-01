@@ -378,7 +378,7 @@ fn derive_lineage(
     kept: &[Kept],
     commented: &BTreeSet<Subject>,
 ) -> Result<BTreeSet<Subject>, Refusal> {
-    let is_view = |s: &Subject| s.schema != LEDGER && objects.get(s).is_some_and(|o| o.view);
+    let is_view = |s: &Subject| objects.get(s).is_some_and(|o| o.view);
     let mut stale: BTreeSet<Subject> = effects.views.keys().cloned().collect();
     stale.extend(commented.iter().cloned());
     if effects.macros {
