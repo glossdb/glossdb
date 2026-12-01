@@ -276,7 +276,7 @@ async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
         .call(
             agent(),
             None,
-            "INSERT INTO gloss.question (subjects, question, alternatives) VALUES (['s.t.n'], 'q1', ['x', 'y']); \
+            "INSERT INTO gloss.question (subjects, question, evidence) VALUES (['s.t.n'], 'q1', 'e1'); \
              INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns) VALUES ('s.t', ['a'], 's.u', ['a']);",
             Some("r1"),
         )
@@ -1733,8 +1733,8 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .call(
             agent(),
             None,
-            "INSERT INTO gloss.question (subjects, question, alternatives) \
-             VALUES (['s.t.n'], 'q1', ['x', 'y'])",
+            "INSERT INTO gloss.question (subjects, question, evidence) \
+             VALUES (['s.t.n'], 'q1', 'e1')",
             Some("r3"),
         )
         .await

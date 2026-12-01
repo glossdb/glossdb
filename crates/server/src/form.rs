@@ -232,6 +232,30 @@ impl Field {
 }
 
 impl Form {
+    /// Whether the agent assumed a value for any field.
+    pub fn assumes(&self) -> bool {
+        self.fields.iter().any(|f| f.default.is_some())
+    }
+
+    /// The one choice a form consists of, where it is nothing else: a
+    /// question a person answers with one click.
+    pub fn pick(&self) -> Option<Value> {
+        let [field] = self.fields.as_slice() else {
+            return None;
+        };
+        let Kind::Choice(options) = &field.kind else {
+            return None;
+        };
+        let assumed = field.default.as_ref().and_then(Value::as_str);
+        let options: Vec<Value> = options
+            .iter()
+            .map(|(value, title)| {
+                json!({ "value": value, "title": title, "chosen": assumed == Some(value) })
+            })
+            .collect();
+        Some(json!({ "name": field.name, "options": options }))
+    }
+
     /// The fields as the card's template takes them.
     pub fn view(&self) -> Value {
         self.fields
@@ -292,24 +316,20 @@ impl Form {
     }
 
     /// What the form sent, as the fields' values, and whether every
-    /// field is as the agent assumed; none of that where nothing was
-    /// assumed.
+    /// field the agent assumed a value for still holds it; none of that
+    /// where nothing was assumed.
     pub fn read(&self, sent: &Map<String, Value>) -> Result<(Value, Option<bool>), String> {
         let mut values = Map::new();
         let mut as_assumed = true;
         for field in &self.fields {
             let value = field.read(sent)?;
-            // a box left unticked says nothing where nothing was assumed
-            let unsaid = matches!(field.kind, Kind::YesNo)
-                && field.default.is_none()
-                && value == Some(Value::Bool(false));
-            as_assumed &= value == field.default || unsaid;
+            // a field the agent assumed nothing for is filled in, not corrected
+            as_assumed &= field.default.is_none() || value == field.default;
             if let Some(value) = value {
                 values.insert(field.name.clone(), value);
             }
         }
-        let assumed_any = self.fields.iter().any(|f| f.default.is_some());
-        Ok((Value::Object(values), assumed_any.then_some(as_assumed)))
+        Ok((Value::Object(values), self.assumes().then_some(as_assumed)))
     }
 
     /// A stored answer as a person reads it: each field with its value.

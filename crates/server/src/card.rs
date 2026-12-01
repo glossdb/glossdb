@@ -192,20 +192,14 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.alternatives, q.evidence, q.assumed, \
-     q.form, d.answer, d.note, d.value \
+const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.evidence, q.form, d.answer, d.note, d.value \
      FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
 
 /// One question as its template takes it.
 fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
     let id = text(row, "id").unwrap_or_default();
     let subjects = list(row, "subjects");
-    let assumed = text(row, "assumed");
-    let alternatives: Vec<String> = list(row, "alternatives")
-        .into_iter()
-        .filter(|a| Some(a.as_str()) != assumed)
-        .collect();
-    // a form that does not read is shown as a plain question
+    // a form that does not read is shown as a question without one
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
     let given = form.as_ref().and_then(|form| {
         let value = serde_json::from_str::<Value>(text(row, "value")?).ok()?;
@@ -213,6 +207,7 @@ fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
     });
     json!({
         "fields": form.as_ref().map(form::Form::view),
+        "pick": form.as_ref().and_then(form::Form::pick),
         "given": given,
         "problem": problem,
         "id": id,
@@ -222,10 +217,6 @@ fn view(row: &Value, refs: &Refs, problem: Option<&str>) -> Value {
         "evidence_html": text(row, "evidence").map(|e| prose(e, refs)),
         "answer": text(row, "answer"),
         "note": text(row, "note"),
-        "assumed": assumed,
-        // nothing to pick: the answer is the person's own words
-        "own_words": assumed.is_none() && alternatives.is_empty(),
-        "alternatives": alternatives,
         "token": token(id),
     })
 }
@@ -292,28 +283,24 @@ pub async fn answer(
     };
     let refs = refs(lake, log, person).await?;
     let note = Some(field("note").trim()).filter(|n| !n.is_empty());
-    let assumed = text(row, "assumed").is_some();
-    let otherwise = if assumed { "corrected" } else { "answered" };
-    let (answer, note, value) = match field("choice") {
-        "" => ("confirmed", None, None),
-        "?" => ("unknown", note, None),
-        "*" => match note {
-            Some(_) => (otherwise, note, None),
-            None => return Err("write what is right instead, then save".to_string()),
-        },
-        "form" => {
-            let Some(form) = text(row, "form").and_then(|w| form::parse(w).ok()) else {
-                return Err("this question has no form".to_string());
-            };
-            match form.read(arguments) {
-                Ok((value, Some(true))) => ("confirmed", note, Some(value)),
-                Ok((value, Some(false))) => ("corrected", note, Some(value)),
-                Ok((value, None)) => ("answered", note, Some(value)),
-                // the form again, saying what to change
-                Err(problem) => return articles(&before, false, &refs, Some(&problem)),
+    let form = text(row, "form").and_then(|written| form::parse(written).ok());
+    let assumed = form.as_ref().is_some_and(form::Form::assumes);
+    let (answer, value) = match (field("do"), &form) {
+        ("?", _) => ("unknown", None),
+        // in the person's own words, where no field fits or none is there
+        ("*", _) | (_, None) => {
+            if note.is_none() {
+                return articles(&before, false, &refs, Some("Write your answer, then save."));
             }
+            (if assumed { "corrected" } else { "answered" }, None)
         }
-        chosen => (otherwise, Some(chosen), None),
+        (_, Some(form)) => match form.read(arguments) {
+            Ok((value, Some(true))) => ("confirmed", Some(value)),
+            Ok((value, Some(false))) => ("corrected", Some(value)),
+            Ok((value, None)) => ("answered", Some(value)),
+            // the form again, saying what to change
+            Err(problem) => return articles(&before, false, &refs, Some(&problem)),
+        },
     };
     if text(row, "answer").is_none() {
         crate::call(
@@ -420,8 +407,8 @@ mod tests {
         lake.call(
             agent.clone(),
             None,
-            "INSERT INTO gloss.question (subjects, question, alternatives, assumed) \
-             VALUES (['s.t'], 'q1 <b>', ['x', 'y'], 'x')",
+            r#"INSERT INTO gloss.question (subjects, question, form) VALUES (['s.t'], 'q1 <b>',
+               '{"properties": {"k": {"type": "string", "enum": ["x", "y"], "default": "x"}}}')"#,
             Some("r1"),
         )
         .await
@@ -435,7 +422,7 @@ mod tests {
 
         form.insert("method".into(), "POST".into());
         form.insert("question_id".into(), field(&shown, "question_id").into());
-        form.insert("choice".into(), "y".into());
+        form.insert("f.k".into(), "y".into());
         form.insert("token".into(), "0".into());
         assert!(fragment(&lake, &log, &owner, &form).await.is_err());
         assert_eq!(open_count(&lake, &log, &owner).await.unwrap(), 1);
@@ -443,19 +430,19 @@ mod tests {
         form.insert("token".into(), field(&shown, "token").into());
         fragment(&lake, &log, &owner, &form).await.unwrap();
         // a second answer from an older card changes nothing
-        form.insert("choice".into(), String::new().into());
+        form.insert("f.k".into(), "x".into());
         fragment(&lake, &log, &owner, &form).await.unwrap();
         let decided = rows(
             &lake,
             &log,
             &owner,
-            "SELECT answer, note, actor_kind FROM gloss.decision",
+            "SELECT answer, value, actor_kind FROM gloss.decision",
         )
         .await
         .unwrap();
         assert_eq!(
             decided,
-            vec![json!({ "answer": "corrected", "note": "y", "actor_kind": "person" })]
+            vec![json!({ "answer": "corrected", "value": r#"{"k":"y"}"#, "actor_kind": "person" })]
         );
     }
 
@@ -503,7 +490,6 @@ mod tests {
         for (name, value) in [
             ("path", ASK_PATH),
             ("method", "POST"),
-            ("choice", "form"),
             ("f.n", "3"),
             ("f.k", "y"),
             ("f.m[]", r#"["p","q"]"#),

@@ -50,14 +50,15 @@ go into another schema.
    either a fault in the data, to be reported, or a rule that is wrong,
    to be asked about. Do not change a rule to make it green.
 6. **What the data and the target cannot settle is a person's to
-   decide.** Put it as a question with the columns it concerns, the
-   alternatives and what the data shows. State the assumption you work
-   with as a fact, and go on.
+   decide.** Put it as a question with the columns it concerns, what
+   the data shows, and a form: the fields to settle, each with its
+   choices and, as its `default`, what you assume. State the assumption
+   you work with as a fact, call `ask`, and go on when they answered.
 
 ## When a person has answered
 
 ```sql
-SELECT q.id AS question_id, d.id AS decision_id, q.subjects, q.question, q.assumed, d.answer, d.note
+SELECT q.id AS question_id, d.id AS decision_id, q.subjects, q.question, q.form, d.answer, d.value, d.note
 FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id;
 ```
 

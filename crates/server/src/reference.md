@@ -143,35 +143,32 @@ required.
 
 ## What only a person can settle
 
-It is put as a question, with the columns it concerns, the
-alternatives, the evidence and the assumption worked with meanwhile:
-
-```sql
-INSERT INTO gloss.question (subjects, question, alternatives, evidence, assumed)
-VALUES (['<schema>.<table>.<column>'], '<the question>',
-        ['<alternative>', '<alternative>'], '<what the data shows>', '<the assumption>');
-```
-
-A question that needs several values carries a form in place of the
-alternatives: its fields, described as MCP describes the form of an
-elicitation. A field's `default` is the assumption worked with
-meanwhile.
+It is put as a question, with the columns it concerns, what the data
+shows, and a form: the fields a person settles, described as MCP
+describes the form of an elicitation. A field's `default` is the
+assumption worked with meanwhile.
 
 ```sql
 INSERT INTO gloss.question (subjects, question, evidence, form)
-VALUES (['<schema>.<table>'], '<the question>', '<what the data shows>',
+VALUES (['<schema>.<table>.<column>'], '<the question>', '<what the data shows>',
         '{"properties": {
-            "<field>": {"type": "string", "title": "<what it is called>", "default": "<assumed>"},
-            "<field>": {"type": "string", "enum": ["<choice>", "<choice>"]},
+            "<field>": {"type": "string", "title": "<what it is called>",
+                        "enum": ["<choice>", "<choice>"], "default": "<assumed>"},
+            "<field>": {"type": "string"},
             "<field>": {"type": "integer", "minimum": 1}},
           "required": ["<field>"]}');
 ```
 
+A field is a `string`, `number`, `integer` or `boolean`; a choice is a
+string with `enum`, several choices an `array` whose `items` have
+`enum`. A question with one choice is answered with one click. One
+without a form is answered in the person's own words.
+
 The tool `ask` puts the open questions before the person, as a card
 in the conversation; they answer there. An answer is `confirmed` (as
 assumed), `corrected` (otherwise), `answered` (nothing was assumed) or
-`unknown`; `note` holds what they wrote, `value` the fields of a form
-as JSON.
+`unknown`. `value` holds the fields as JSON, `note` what the person
+wrote beside them, or in place of them where no field fitted.
 
 A person answers and signs. Both are a person's to write:
 

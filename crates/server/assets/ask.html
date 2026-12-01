@@ -121,9 +121,11 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     tell.hidden = true;
     const done = [...main.querySelectorAll("article.done[data-now]")];
     const corrected = done.filter((a) => "differs" in a.dataset).length;
+    const unknown = done.filter((a) => "unknown" in a.dataset).length;
     const open = main.querySelectorAll("article[data-open]").length;
-    const text = `I answered ${done.length} of your questions in the card` +
+    const text = `I answered ${done.length - unknown} of your questions in the card` +
       (corrected ? `, ${corrected} not as you assumed` : "") +
+      (unknown ? `; ${unknown} I don't know` : "") +
       (open ? `; ${open} stay open` : "") +
       ". Read my decisions in gloss.decision and go on.";
     app.sendMessage({ role: "user", content: [{ type: "text", text }] });

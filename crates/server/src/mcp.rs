@@ -103,17 +103,17 @@ fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
         "Put the open questions before the person, as a card in the conversation. Write the \
-         questions into `gloss.question` first, then call this. A question is one of two kinds. \
-         One that is settled by a pick or a sentence has `alternatives` (each an answer the person \
-         can pick with one click) and `assumed` (what you would go on with). One that needs \
-         several values has `form`: the fields, as MCP describes the form of an elicitation, \
-         `{\"properties\": {\"<field>\": {\"type\": \"string\", \"title\": \"…\", \"default\": \"…\"}}, \
-         \"required\": [\"<field>\"]}`, with `string`, `number`, `integer`, `boolean`, a choice \
-         (`enum`) or several (`array` of `enum`); a field's `default` is what you would assume. \
-         Give every question its `subjects` and its `evidence`, and write for a person: no ids. \
-         The person answers in the card; each answer is their decision in `gloss.decision`, with \
-         the fields' values as JSON in `value`. After the call, end your turn: the person's next \
-         message says that they answered. Then read `gloss.decision` and go on.",
+         questions into `gloss.question` first, then call this. A question has its `subjects`, \
+         its `evidence` and a `form`: the fields the person settles, as MCP describes the form \
+         of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \"string\", \"title\": \"…\", \
+         \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": [\"<field>\"]}`, with `string`, \
+         `number`, `integer`, `boolean`, a choice (`enum`) or several (`array` of `enum`). A \
+         field's `default` is what you would assume. One choice field makes a question the \
+         person answers with one click; no form, one they answer in their own words. Write for \
+         a person: no ids. Each answer is their decision in `gloss.decision`: the fields' values \
+         as JSON in `value`, what they wrote beside or in place of them in `note`. After the \
+         call, end your turn: the person's next message says that they answered. Then read \
+         `gloss.decision` and go on.",
         none(),
     );
     ask.meta = Some(MetaObject(object(serde_json::json!({

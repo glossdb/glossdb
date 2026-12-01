@@ -72,7 +72,7 @@ WHERE l.source_kind = 'query'
 
 -- a question no person has answered
 CREATE VIEW quality.question_open AS
-SELECT q.id, q.subjects, q.question, q.assumed, q.actor, q.stated_at
+SELECT q.id, q.subjects, q.question, q.form, q.actor, q.stated_at
 FROM gloss.question q
 WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 
