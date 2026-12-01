@@ -16,7 +16,10 @@ write.
 ## What a contract is here
 
 - **A schema of the lake.** Its name is the contract's name. Every
-  table in it is an output; loads and steps live in other schemas.
+  table directly in it is an output. Its steps live in its part
+  `_build`, its checks in `_checks`; a source is a schema of its own.
+  Create the three together: `<contract>`, `<contract>._build`,
+  `<contract>._checks`.
 - **Its tables are declared first**, empty, with the agreed columns and
   types: `CREATE TABLE <contract>.<table> (<column> <type>, …)`. The
   build fills them later.
@@ -93,11 +96,10 @@ agreed column.
 ## Then build
 
 The skill `build` takes it from here. Each table of the contract gets a
-view that returns its columns with their types and names the table
+view in `<contract>._build` that returns its columns with their types and names the table
 (`table` in the view's comment): the server fills the declared table.
 `gloss._checks.table_not_built` lists the tables nothing fills yet. Each
-rule under `quality` becomes a check, in a schema of your own beside
-the loads; `contract` and `quality` hold what the server shipped.
+rule under `quality` becomes a check in `<contract>._checks`.
 
 Where the build shows that something cannot be had as agreed, ask the
 owner and change the term; do not leave the gap. This holds for a check

@@ -14,7 +14,7 @@ Read before you load. Another session may have done the work.
 
 ```sql
 SELECT name, location, description FROM gloss.source;
-SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND schema_name NOT IN ('gloss', 'quality');
+SELECT schema_name, table_name FROM gloss.catalog_tables WHERE schema_name NOT LIKE 'gloss%' AND schema_name <> 'main';
 SELECT subject, key, value, reason, actor_kind, decision_id FROM gloss.statement ORDER BY stated_at;
 SELECT * FROM gloss.check_state;
 SELECT * FROM gloss.output;
@@ -27,7 +27,10 @@ SELECT * FROM gloss.column_without_check;
 A file is read by a load, never by a query (`doc://glossdb/reference.md`,
 "Loading a file").
 
-1. Declare the source once (`gloss.source`).
+1. Declare the source once (`gloss.source`) and create its schema
+   with its parts: `<source>`, `<source>._build`, `<source>._checks`.
+   A source's loads are views in `<source>._build`, and each fills a
+   table directly in `<source>`.
 2. Load the list of its files: a load over `glob('<location>/**')`.
 3. Load the texts that describe the data (`read_text`), and read them
    before the data.
@@ -49,5 +52,6 @@ A file is read by a load, never by a query (`doc://glossdb/reference.md`,
 Say what you found in your answer: the sources, what each could give,
 and what only a person can settle. A question that a person must
 decide goes into the lake (`gloss.question`), with the columns it
-concerns and what the data shows. Build nothing yet: building follows
-the skill `build`.
+concerns and what the data shows. Whatever you make while looking
+stays in the source's `_build`. Build nothing yet: building follows the
+skill `build`.

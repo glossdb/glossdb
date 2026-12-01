@@ -9,6 +9,45 @@ People sign what this lake holds, and other agents answer from it. What
 stays in a query literal or in a chat is not in the lake: nobody can
 approve it, and nobody finds it next time.
 
+## How the lake is laid out
+
+A top-level schema is a source or a contract. Each is laid out the
+same way:
+
+```
+erp_east                       a source: what is delivered
+erp_east.store_sales             a table as delivered
+erp_east._build.store_sales      the load that fills it; looking around
+erp_east._checks.month_missing   a check on the delivery
+
+retail                         a contract: what is handed on
+retail.sales                     an output
+retail._build.sales_all          a step towards the outputs
+retail._checks.sales_key_unique  a check on an output
+
+gloss                          the server's own: the ledger and its reads
+gloss._checks                    the checks every lake starts with
+```
+
+- **A schema holds its tables, and two parts beside them:** `_build`
+  for its steps, `_checks` for its checks. Create the parts with the
+  schema: `CREATE SCHEMA retail; CREATE SCHEMA retail._build; CREATE
+  SCHEMA retail._checks;`.
+- **A step lives in `_build`:** every view that fills a table or loads
+  a file. The table it fills lies in the same schema: `retail.sales`
+  where the schema's readers get it, `retail._build.<table>` where only
+  later steps read it.
+- **A check lives in `_checks`.**
+- **A source's schema bears the source's name**, and its loaded tables
+  lie directly in it, as delivered.
+- **A name is written whole.** After `USE retail`, `sales` is found;
+  a part is not: write `retail._build.sales_all`.
+- **Build a contract from the sources.** A contract that reads another
+  depends on its owner too.
+- Nothing lies deeper than a part, no table is named `_build` or
+  `_checks`, and `gloss` is the server's. The lake refuses what breaks
+  the layout and says where the thing belongs.
+
 ## The rules
 
 1. **A call is one transaction and one snapshot.** Every statement of a
@@ -37,7 +76,8 @@ approve it, and nobody finds it next time.
    of three, and the server keeps it up to date in every call that
    changes something the view reads: a table, a column or a stated
    fact.
-   - **A table**: `{"table": "<schema>.<table>", "key": ["<column>"], "reason": "<why>"}`.
+   - **A table**, on a view in `<schema>._build`:
+     `{"table": "<schema>.<table>", "key": ["<column>"], "reason": "<why>"}`.
      The server creates the table with the view's rows and keeps it
      equal to them: rows deleted, values updated, rows inserted,
      matched on `key`. Without `key` the table is written whole when
@@ -71,7 +111,7 @@ approve it, and nobody finds it next time.
      furthest; `moved_count` says how many moved, and `moved_all` is
      the read that returns them all.
    - **A target is a check that reads a measure:**
-     `CREATE VIEW <schema>.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
+     `CREATE VIEW <schema>._checks.<check> AS SELECT 1 WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
 7. **A person outranks an agent.** An agent does not replace a fact a
    person stated; it asks.
 
@@ -89,14 +129,20 @@ what was loaded, and a load run again shows what the source changed.
 ```sql
 INSERT INTO gloss.source (name, location, description)
 VALUES ('<source>', '<directory or URL prefix>', '<what it is>');
+CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._checks;
 
-CREATE VIEW <schema>.<load> AS SELECT … FROM read_csv('<file under the location>');
-COMMENT ON VIEW <schema>.<load> IS
-  '{"load": "<source>", "table": "<schema>.<table>", "key": ["<column>"], "reason": "<why>"}';
+CREATE VIEW <source>._build.<table> AS SELECT … FROM read_csv('<file under the location>');
+COMMENT ON VIEW <source>._build.<table> IS
+  '{"load": "<source>", "table": "<source>.<table>", "key": ["<column>"], "reason": "<why>"}';
 ```
 
+A source is a schema of its name. The load is a view in the source's
+`_build`, and its table lies directly in the source, under the name
+the source gives it.
+
 The view and its comment go in one call. The view selects and names
-the columns; cleaning and joining come after, in views over the table.
+the columns; cleaning and joining come after, in the steps of the
+contract that reads the table.
 State the `key` where the file has one: a later load then updates the
 rows that changed, deletes the rows the source no longer has, and the
 call's result counts both.
@@ -110,7 +156,7 @@ the data.
 The file is read again when a call asks for it:
 
 ```sql
-INSERT INTO gloss.load (query, note) VALUES ('<schema>.<load>', '<why now>');
+INSERT INTO gloss.load (query, note) VALUES ('<source>._build.<table>', '<why now>');
 ```
 
 Every row of `gloss.load` is a load that was run, with who and when.
@@ -323,13 +369,13 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 
 ## What the lake says about its own state
 
-The schema `quality` holds reads on the lake's own records: lineage,
-stated facts, questions. They are views like any other, so they are up
-to date after every call, and the result of a call names them: the
-check under `checks_not_green`, the others under `moved` with their
-`row_count`. A team changes or drops them and adds its own; a limit on
-one is a check that reads its measure
-(`gloss.measured('gloss.column_without_check', 'row_count')`).
+The schema `gloss` holds reads on the lake's own records: lineage,
+stated facts, questions. They are up to date after every call, and the
+result of a call names them: a check of `gloss._checks` under
+`checks_not_green`, the others under `moved` with their `row_count`.
+They are the server's. A team's own checks live in the `_checks` of its
+schemas; a limit on one of these reads is such a check, reading its
+measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 
 | Read | Gives |
 |---|---|
@@ -350,8 +396,13 @@ one is a check that reads its measure
   load.
 - A statement that writes outside the lake: a temporary table, another
   database.
-- A write to the schema `gloss` other than the inserts shown on this
-  page. `gloss.decision` and `gloss.approval` are a person's.
+- A write to the schema `gloss` or `gloss._checks` other than the
+  inserts shown on this page. `gloss.decision` and `gloss.approval` are
+  a person's.
+- What breaks the layout: a table or view named `_build` or `_checks`,
+  a schema deeper than a part, a check outside `_checks`, a step
+  outside `_build`, a table filled from another schema's step, a load
+  outside the schema of its source.
 - A write to a table the server keeps for a view.
 
 The engine is DuckDB 2.0. A lambda is written `lambda x: x + 1`; the

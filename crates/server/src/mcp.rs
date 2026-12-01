@@ -29,7 +29,8 @@ know it. Four things differ from a plain database: a call is one transaction, an
 anything carries a `reason`; a comment is a JSON object of stated facts, each key a declared \
 property; a file is read by a load, not by a query; a view whose comment carries `table`, `check` \
 or `measure` has its result kept by the server and brought up to date when something it reads \
-changes. Read `doc://glossdb/reference.md` before the first write: it is short, and the lake \
+changes. A top-level schema is a source or a data contract; its steps live in its part \
+`_build` and its checks in `_checks`. Read `doc://glossdb/reference.md` before the first write: it is short, and the lake \
 refuses what breaks its rules. The server's skills say how to do one job here: `explore` (look before building), `agree` (a data contract with the owner, before the build), `build` (an output table a person can sign), `reload` (the next delivery: what changed, can it be trusted), `audit` (how a value came about, from the lake alone). Use the one that fits \
 the task; where your client does not list them as skills, read `skill://<name>/SKILL.md` as a \
 resource.";

@@ -24,15 +24,25 @@ kept table outside a contract is an output nobody agreed, and
 `gloss._checks.output_without_contract` says so.
 
 Each table of the contract is filled by one view that returns its
-columns with their types and names it under `table`. Loads and steps
-go into another schema.
+columns with their types and names it under `table`. Everything has
+its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
+
+- a source is a schema of its name; its loads are views in
+  `<source>._build` and its tables lie in `<source>`, as delivered;
+- the contract's steps are views in `<contract>._build`, and a step
+  kept as a table for later steps lies there too;
+- the contract's checks are views in `<contract>._checks`; a check on
+  a delivery, such as a missing month or a new code, lives in
+  `<source>._checks`;
+- build the contract from the sources.
 
 ## The order of work
 
 1. **Load what the target needs, and no more.** One load per file,
    with its `key` where the file has one. The load selects and names
    columns; cleaning comes after.
-2. **Shape in views over the loaded tables.** Keep every output, and
+2. **Shape in views of the contract's `_build`, over the sources'
+   tables.** Keep every output, and
    every step worth looking at, as a table (`table` in the view's
    comment). Read the tables, not the views.
 3. **Whatever shapes a value is a stated fact, and the query reads
@@ -41,8 +51,9 @@ go into another schema.
    fact on the column or table it belongs to, and read it in the view
    with `gloss.fact`. One property per kind of fact; look at
    `gloss.property` first.
-4. **Write the checks.** One for every rule the target requires, and
-   one for whatever a later load could break: a key that must stay
+4. **Write the checks.** One for every rule the target requires, in
+   the contract's `_checks`, and one for whatever a later load could
+   break, in the `_checks` of the source it would arrive in: a key that must stay
    unique, a code outside its list, a reference without its row, a
    total that must agree between two tables.
 5. **Read each call's result.** It says what changed, which checks are
@@ -70,8 +81,8 @@ the call moved: it is what the decision changed.
 ## Done
 
 Go through this list before you close. Each line is a read, not a
-feeling. The first four are views the lake keeps in the schema
-`quality`; the result of a call names them when they move.
+feeling. The first four are reads the lake keeps in `gloss`; the
+result of a call names them when they move.
 
 - **Every column of the output is covered.**
   `SELECT * FROM gloss.column_without_check` lists the columns of an

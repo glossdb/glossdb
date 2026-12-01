@@ -50,12 +50,54 @@ column reference is checked against the type of the column it lands on.
 
 ## 2. The data model
 
-A **dataset** is a schema of the lake. The ledger is the schema `gloss`
-and covers the whole lake.
+A **dataset** is a top-level schema of the lake: a source, which is
+delivered, or a contract, which is handed on. The ledger is the schema
+`gloss` and covers the whole lake.
+
+**The layout.** Every top-level schema is laid out the same way, with
+the engine's schemas inside schemas:
+
+```
+erp_east                       a source
+erp_east.store_sales             a table as delivered
+erp_east._build.store_sales      the load that fills it
+erp_east._checks.month_missing   a check on the delivery
+retail                         a contract
+retail.sales                     an output
+retail._build.sales_all          a step towards the outputs
+retail._checks.sales_key_unique  a check on an output
+gloss, gloss._checks           the ledger, the server's reads and its checks
+```
+
+- A schema holds its tables and two parts: `_build` for its steps,
+  `_checks` for its checks. Nothing lies deeper. The two names are
+  reserved, so a written name reads back by rule: `retail._build.x` is
+  the object `x` in the part `_build` of `retail`.
+- A view that fills a table or loads a file is a step and lives in a
+  `_build`; the table lies in the same schema. A check lives in a
+  `_checks`. A load lives in the schema that bears its source's name.
+  The stage "admit" and the reading of kept queries refuse what breaks
+  this, each with a code (`reserved_name`, `schema_layout`,
+  `check_outside_checks`, `step_outside_build`, `table_outside_schema`,
+  `load_outside_source`).
+- A contract may read another contract's tables; lineage carries it. By
+  convention a contract is built from the sources, so that it depends
+  on no other owner. A dataset that several contracts share becomes a
+  top-level schema of its own.
+- The engine reports a schema by its last name alone. The views
+  `gloss.catalog_schemas`, `_tables`, `_views` and `_columns` name it
+  whole, and every catalog read of the server goes through them. A
+  plan names an object with all its parts, so lineage needs no lookup.
+  The parser reads `retail._build.x` as catalog `retail` before it
+  looks anything up: nothing of the server reads a name before binding.
+
+Later, without a change to the layout: terms on a source, which make it
+a contract someone else owes.
 
 A **subject** is what a fact, a measurement or a lineage edge is about:
-a dataset, an object in it, or a column of an object. In the code it
-is one type with three parts. The ledger's own tables store the parts
+a schema (a dataset or one of its parts), an object in it, or a column
+of an object. In the code it is one type with three parts; the schema
+part is `retail` or `retail._build`. The ledger's own tables store the parts
 (`schema_name`, `object_name`, `column_name`) and beside them the
 written form (`subject`, as in `'s.t.c'`), which is the name a query
 reads a fact or a measure by. A part that holds a dot is written in
@@ -167,20 +209,21 @@ declared table while it is empty. Its terms are stated facts on the
 schema, its tables and their columns, so each has its shape, its reason
 and the decision it rests on; the engine takes no comment on a schema,
 so a schema's comment is the newest row of `gloss.schema_comment`. A
-new lake gets the properties of those terms and the schema `contract`:
-the terms as they stand, what is open, what no view fills, and each
+new lake gets the properties of those terms and, in `gloss`, the reads
+on them: the terms as they stand, what is open, what no view fills, and each
 contract as an ODCS document. A column whose facts are a person's is
 not dropped or retyped through an agent's view. Nothing else in the
 server knows a contract.
 
-**The lake's own state.** A new lake gets the schema `quality`: views
-over lineage, stated facts and questions that list what is open (the
+**The lake's own state.** A new lake gets, in `gloss` and
+`gloss._checks`, views over lineage, stated facts and questions that list what is open (the
 outputs, the columns of an output no check covers, the facts an agent
 stated and asked nobody about, the questions that wait, the loads
 nothing reads). The server makes them in a call of its own, so they are
 kept up to date like every view; nothing else in the server knows them.
-A plain view of that schema is measured by its row count alone, so a
-call that moves one names it. A team changes them and adds its own.
+Such a view is measured by its row count alone, so a call that moves
+one names it. They are the server's, as all of `gloss` is; a team's own
+checks live in the `_checks` of its schemas.
 
 ## 4. A call
 
@@ -234,7 +277,7 @@ connection and adds one snapshot. Its stages:
 |---|---|---|
 | `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
-| `core` | the data model as types, the ledger's schema, the reads of the schemas `contract` and `quality`, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
+| `core` | the data model as types, the ledger's schema, the server's reads on contracts and on the lake's own state, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
 | `server` | the interfaces, the caller's identity, the record of calls, the skills (`skills/`, compiled in; a folder named at start adds more) | `core` |
 
 **Writes** go through one queue to one task that owns the writing
