@@ -94,7 +94,11 @@ on the table, then change the load:
   common code. The reader's list holds for the whole file, so give the
   source a list without it:
   `CREATE MACRO <source>._build.empty_texts() AS list_filter(gloss.empty_texts(), lambda t: t <> '-');`
-- A key with leading zeros (`000100234`) is text: type it `VARCHAR`.
+- Digits with a leading zero (`000100234`, `0010`) are not counted as
+  numbers; they come back as a shape (`999999999`). Such a column is a
+  key or a code: type it `VARCHAR`. Once the load no longer says
+  `all_varchar`, the reader guesses every column `types` does not
+  name, so name every key and code there.
 - `numbers_with_comma`: a decimal comma (`decimal_separator = ','`) or
   a thousands separator. Look at a few values to tell which.
 
@@ -133,7 +137,10 @@ on the table, then change the load:
   month first. One such value per month is enough. Ask the owner, with
   the counts, only where the data leaves it open: both families read
   every value, or each reads values the other cannot, which means the
-  column mixes formats.
+  column mixes formats. Before asking, try what else the delivery
+  says: the month in the file's name, or another date of the same row.
+  A format that changes from one file to the next is a finding: count
+  the shapes per file or per month and report where it changes.
 
 ## A check of your own
 

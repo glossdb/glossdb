@@ -83,14 +83,15 @@ fn functions() -> Vec<String> {
         // other value is reduced to its shape, a digit to 9 and a run of
         // letters to A, and the commonest shapes come back with their
         // count and an example. So a format nobody listed is shown, not
-        // hidden.
+        // hidden. Digits with a leading zero are no number: as one they
+        // would lose the zero, so they are shown as a shape.
         "CREATE MACRO gloss.text_shape(t) AS TABLE \
          WITH k AS (UNPIVOT (SELECT min(typeof(COLUMNS(*))) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE kind), \
          u AS (UNPIVOT (SELECT COLUMNS(*)::VARCHAR FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE v), \
          d AS (SELECT column_name, v, count(*) AS n FROM u JOIN k USING (column_name) WHERE k.kind = 'VARCHAR' GROUP BY ALL), \
          r AS (SELECT column_name, v, n, \
            list_contains(gloss.empty_texts(), v) OR trim(v) IN ('', 'NA') AS empty_text, \
-           TRY_CAST(v AS DOUBLE) IS NOT NULL AS number, \
+           TRY_CAST(v AS DOUBLE) IS NOT NULL AND NOT regexp_matches(v, '^-?0[0-9]') AS number, \
            regexp_full_match(v, '-?[0-9][0-9., ]*,[0-9., ]*') AS number_with_comma, \
            TRY_CAST(v AS TIMESTAMPTZ) IS NOT NULL AS date_iso, \
            length(v) = 8 AND try_strptime(v, '%Y%m%d') IS NOT NULL AS date_compact, \

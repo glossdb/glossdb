@@ -2336,7 +2336,7 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
              CREATE TABLE s.p AS SELECT * FROM (VALUES (1, 1), (1, 2), (1, 2)) v(a, b); \
              CREATE TABLE s.c AS SELECT * FROM (VALUES (1, 2), (1, 3)) v(a, b); \
              CREATE TABLE s.x AS SELECT * FROM (VALUES \
-               ('1,5', '03/04/2025', 1), ('N/A', '13/04/2025', 2), ('2', '05-Mar-25', 3), ('TBD', NULL, 4), ('N/A', 'soon', 5)) v(amount, day, n);",
+               ('1,5', '03/04/2025', 1), ('N/A', '13/04/2025', 2), ('2', '05-Mar-25', 3), ('0010', NULL, 4), ('N/A', 'soon', 5)) v(amount, day, n);",
             Some("r1"),
         )
         .await
@@ -2374,7 +2374,7 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
         )
         .await,
         vec![
-            text(&["amount", "5", "2", "2", "0", "0", "0", "0", "1", "A"]),
+            text(&["amount", "5", "2", "2", "0", "0", "0", "0", "1", "9999"]),
             text(&["day", "4", "0", "0", "2", "1", "1", "1", "1", "A"]),
         ]
     );
