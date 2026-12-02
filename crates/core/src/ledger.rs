@@ -115,7 +115,7 @@ fn functions() -> Vec<String> {
            coalesce(sum(n) FILTER (day_first <> month_first), 0)::BIGINT AS dates_two_readings, \
            coalesce(sum(n) FILTER (other), 0)::BIGINT AS other, \
            (SELECT count(*) FROM s WHERE s.column_name = o.column_name) AS other_shapes, \
-           (SELECT list({'shape': shape, 'values': n, 'example': example} ORDER BY n DESC, shape)[:5] \
+           (SELECT coalesce(list({'shape': shape, 'values': n, 'example': example} ORDER BY n DESC, shape)[:5], []) \
             FROM s WHERE s.column_name = o.column_name \
               AND s.n * 20 >= (SELECT sum(n) FROM s x WHERE x.column_name = o.column_name)) AS other_commonest \
          FROM o GROUP BY o.column_name, o.position ORDER BY o.position"
