@@ -462,6 +462,168 @@ fn measure_object(
     })
 }
 
+/// The measures that follow from what is stated. For a relationship:
+/// the rows whose columns are all filled and find no row on the other
+/// side (`orphan_rows` on the table, one part per relationship). For a
+/// column with `allowed_values`: the rows that hold another value
+/// (`values_not_allowed`). Each is taken when a table it reads changed,
+/// or when it was stated in this call.
+fn measure_stated(
+    session: &Session,
+    changed: &mut Changed,
+    now: &BTreeMap<Subject, Object>,
+) -> Result<Vec<Measurement>, Refusal> {
+    let mut measured = Vec::new();
+    let restated = changed
+        .objects
+        .contains(&Subject::object(LEDGER, "relationship"));
+    let columns = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
+    for row in session.texts(
+        &format!(
+            "SELECT id, from_table, to_json(from_columns)::VARCHAR, to_table, \
+                    to_json(to_columns)::VARCHAR \
+             FROM (SELECT * FROM {LAKE}.{LEDGER}.relationship \
+                   QUALIFY row_number() OVER (PARTITION BY from_table, from_columns \
+                                              ORDER BY stated_at DESC) = 1) \
+             WHERE to_table IS NOT NULL"
+        ),
+        &[],
+    )? {
+        let [
+            Some(id),
+            Some(from),
+            Some(from_columns),
+            Some(to),
+            Some(to_columns),
+        ] = row.as_slice()
+        else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (Subject::parse(from), Subject::parse(to)) else {
+            continue;
+        };
+        if !(restated || changed.objects.contains(&from) || changed.objects.contains(&to)) {
+            continue;
+        }
+        let (ours, theirs) = (columns(from_columns), columns(to_columns));
+        let one = |value: Option<String>, error: Option<String>| Measurement {
+            subject: from.clone(),
+            measure: "orphan_rows".to_string(),
+            part: id.clone(),
+            value,
+            error,
+        };
+        let (Some(child), Some(parent)) = (from.from(), to.from()) else {
+            continue;
+        };
+        if !now.contains_key(&from) || !now.contains_key(&to) {
+            measured.push(one(
+                None,
+                Some(format!("{from} or {to} is no table or view of the lake")),
+            ));
+            continue;
+        }
+        if ours.is_empty() || ours.len() != theirs.len() {
+            measured.push(one(
+                None,
+                Some("the relationship names no columns, or not as many on each side".to_string()),
+            ));
+            continue;
+        }
+        let filled: Vec<String> = ours
+            .iter()
+            .map(|c| format!("f.{} IS NOT NULL", quote_name(c)))
+            .collect();
+        let matched: Vec<String> = ours
+            .iter()
+            .zip(&theirs)
+            .map(|(a, b)| format!("p.{} = f.{}", quote_name(b), quote_name(a)))
+            .collect();
+        let sql = format!(
+            "SELECT count(*)::DOUBLE FROM {child} f WHERE {} \
+             AND NOT EXISTS (SELECT 1 FROM {parent} p WHERE {})",
+            filled.join(" AND "),
+            matched.join(" AND ")
+        );
+        // a column that is not there is the finding; the read is not run
+        let there = |object: &Subject, named: &[String]| -> Result<bool, Refusal> {
+            let has = catalog::columns(session, object)?;
+            Ok(named.iter().all(|c| has.iter().any(|(h, _)| h == c)))
+        };
+        if !there(&from, &ours)? || !there(&to, &theirs)? {
+            measured.push(one(
+                None,
+                Some(format!(
+                    "{from} or {to} has no column of a name the relationship gives"
+                )),
+            ));
+            continue;
+        }
+        // the same relationship in a call that is run again, whatever id it gets
+        let at = from.with_column(&format!("relationship {from_columns}"));
+        measured.push(
+            match guarded(session, &mut changed.failing, &at, || {
+                session.text(&sql, &[])
+            })? {
+                Ok(value) => one(value, None),
+                Err(e) => one(None, Some(e)),
+            },
+        );
+    }
+    for row in session.texts(
+        &format!(
+            "SELECT subject, value FROM {LAKE}.{LEDGER}.statement \
+             WHERE key = 'allowed_values' AND column_name IS NOT NULL \
+             QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1"
+        ),
+        &[],
+    )? {
+        let [Some(written), Some(allowed)] = row.as_slice() else {
+            continue;
+        };
+        let Some(subject) = Subject::parse(written) else {
+            continue;
+        };
+        let (object, Some(column)) = (subject.whole(), subject.column.as_deref()) else {
+            continue;
+        };
+        let stated = changed
+            .facts
+            .contains(&(written.clone(), "allowed_values".to_string()));
+        if tree_and_part(&object.schema).0 == LEDGER
+            || !now.contains_key(&object)
+            || !(stated || changed.objects.contains(&object))
+        {
+            continue;
+        }
+        let Some(from) = object.from() else {
+            continue;
+        };
+        let quoted = quote_name(column);
+        let sql = format!(
+            "SELECT count(*)::DOUBLE FROM {from} WHERE {quoted} IS NOT NULL \
+             AND {quoted}::VARCHAR NOT IN (SELECT unnest(from_json({}::JSON, '[\"VARCHAR\"]')))",
+            quote_text(allowed)
+        );
+        let one = |value: Option<String>, error: Option<String>| Measurement {
+            subject: subject.clone(),
+            measure: "values_not_allowed".to_string(),
+            part: String::new(),
+            value,
+            error,
+        };
+        measured.push(
+            match guarded(session, &mut changed.failing, &subject, || {
+                session.text(&sql, &[])
+            })? {
+                Ok(value) => one(value, None),
+                Err(e) => one(None, Some(e)),
+            },
+        );
+    }
+    Ok(measured)
+}
+
 /// The numbers a view that carries `measure` returns.
 fn measure_view(
     session: &Session,
@@ -649,6 +811,7 @@ pub fn bring_up_to_date(
             measured.extend(measure_object(session, &mut changed.failing, object)?);
         }
     }
+    measured.extend(measure_stated(session, changed, &now)?);
     let measurements = Subject::object(LEDGER, "measurement");
     if !measured.is_empty() {
         store_measurements(session, &measured)?;

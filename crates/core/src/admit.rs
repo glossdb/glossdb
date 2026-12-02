@@ -23,6 +23,10 @@ pub struct Analysed {
 /// The table functions a query may call: they read the catalog, the
 /// lake's own history, or nothing at all.
 pub const READS: &[&str] = &[
+    // the lake's own table macros, made with the ledger
+    "key_repeats",
+    "orphans",
+    "text_shape",
     "ducklake_current_snapshot",
     "ducklake_last_committed_snapshot",
     "ducklake_list_files",

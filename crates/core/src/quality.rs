@@ -98,4 +98,71 @@ WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL
                      OR starts_with(s.subject, about || '.'));
 COMMENT ON VIEW gloss._checks.assumption_not_asked IS
   '{"check": {"rule": "a fact an agent stated rests on a decision, or a question in gloss.question names its subject"}, "reason": "what an agent assumed and put to nobody is in the figures without a person knowing of it"}';
+
+-- a column that tells the rows of its table apart: every value there,
+-- none twice, as the newest measures have it
+CREATE VIEW gloss.key_candidate AS
+WITH m AS (
+  SELECT * FROM gloss.measurement WHERE error IS NULL AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject, measure ORDER BY snapshot_id DESC NULLS FIRST) = 1),
+t AS (SELECT subject AS table_name, value AS row_count FROM m
+      WHERE measure = 'row_count' AND column_name IS NULL),
+c AS (SELECT schema_name || '.' || object_name AS table_name, column_name,
+             max(value) FILTER (measure = 'distinct_values') AS distinct_values,
+             max(value) FILTER (measure = 'null_values') AS null_values
+      FROM m WHERE column_name IS NOT NULL GROUP BY ALL)
+SELECT c.table_name, c.column_name, t.row_count::BIGINT AS row_count
+FROM c JOIN t USING (table_name)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name || '.' || k.table_name = c.table_name AND k.column_name = c.column_name
+WHERE t.row_count > 1 AND c.distinct_values = t.row_count AND c.null_values = 0;
+
+-- a relationship as it stands: the newest row for the same columns of
+-- the same table; one that names no other table withdraws it
+CREATE VIEW gloss.relationship_now AS
+SELECT * FROM gloss.relationship
+QUALIFY row_number() OVER (PARTITION BY from_table, from_columns ORDER BY stated_at DESC) = 1;
+
+-- a stated relationship with rows that find no row on the other side
+CREATE VIEW gloss._checks.relationship_orphans AS
+WITH m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'orphan_rows'
+  QUALIFY row_number() OVER (PARTITION BY subject, part ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT r.from_table, r.from_columns, r.to_table, r.to_columns, m.value::BIGINT AS orphan_rows, m.error
+FROM gloss.relationship_now r JOIN m ON m.subject = r.from_table AND m.part = r.id
+WHERE r.to_table IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.relationship_orphans IS
+  '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
+
+-- a column stated as required that has empty values
+CREATE VIEW gloss._checks.required_empty AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key = 'required' AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'null_values' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT s.subject, m.value::BIGINT AS empty_rows
+FROM s JOIN m USING (subject)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value = 'true' AND m.value > 0;
+COMMENT ON VIEW gloss._checks.required_empty IS
+  '{"check": {"rule": "a column stated as required has a value in every row"}, "reason": "what was agreed as always there is relied on without a guard"}';
+
+-- a column with stated allowed values that holds another
+CREATE VIEW gloss._checks.value_not_allowed AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key = 'allowed_values' AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'values_not_allowed' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT s.subject, s.value AS allowed_values, m.value::BIGINT AS rows_outside, m.error
+FROM s JOIN m USING (subject)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.value_not_allowed IS
+  '{"check": {"rule": "a column with stated allowed values holds no other value"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
 "#;

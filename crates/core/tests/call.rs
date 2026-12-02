@@ -745,7 +745,7 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
             r#"CREATE VIEW s._checks.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
                  WHERE gloss.measured('s.t.n', 'null_values') > 0;
                COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
-               CREATE VIEW s._checks.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count';
+               CREATE VIEW s._checks.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count' AND subject LIKE 's.%';
                COMMENT ON VIEW s._checks.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
             Some("r2"),
         )
@@ -2171,4 +2171,226 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
         .await
         .unwrap();
     assert_eq!(cells(&inside), vec![text(&["1"])]);
+}
+
+/// The rows of one of the lake's own checks, as it stands.
+async fn broken(lake_: &Lake, check: &str) -> Option<String> {
+    read(
+        lake_,
+        &format!(
+            "SELECT broken_rows FROM gloss.check_state WHERE check_view = 'gloss._checks.{check}'"
+        ),
+    )
+    .await
+    .first()
+    .and_then(|row| row[0].clone())
+}
+
+#[tokio::test]
+async fn a_stated_relationship_a_required_column_and_allowed_values_are_checked_without_a_view_of_ones_own()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; \
+             CREATE TABLE s.p AS SELECT * FROM (VALUES (1), (2)) v(k); \
+             CREATE TABLE s.c AS SELECT * FROM (VALUES (1, 'x'), (3, 'y'), (3, NULL), (NULL, 'x')) v(k, t);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // nothing is stated yet: nothing is red
+    for check in [
+        "relationship_orphans",
+        "required_empty",
+        "value_not_allowed",
+    ] {
+        assert_eq!(broken(&lake_, check).await.as_deref(), Some("0"), "{check}");
+    }
+    // the unique, filled column is a candidate for a key; the others are not
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT table_name, column_name FROM gloss.key_candidate ORDER BY ALL"
+        )
+        .await,
+        vec![text(&["s.p", "k"])]
+    );
+
+    let stated = lake_
+        .call(
+            agent(),
+            None,
+            r#"INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, note)
+               VALUES ('s.c', ['k'], 's.p', ['k'], 'n');
+               COMMENT ON COLUMN s.c.t IS '{"required": true, "allowed_values": ["x"], "reason": "w"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // two rows point to a key that is not there; the row without a key is no orphan
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT orphan_rows FROM gloss._checks.relationship_orphans"
+        )
+        .await,
+        vec![text(&["2"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, empty_rows FROM gloss._checks.required_empty"
+        )
+        .await,
+        vec![text(&["s.c.t", "1"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, rows_outside FROM gloss._checks.value_not_allowed"
+        )
+        .await,
+        vec![text(&["s.c.t", "1"])]
+    );
+    // the call that stated them names the three as not green
+    for check in [
+        "relationship_orphans",
+        "required_empty",
+        "value_not_allowed",
+    ] {
+        assert_eq!(
+            found(&stated, &format!("gloss._checks.{check}")),
+            Some(1),
+            "{check}"
+        );
+    }
+
+    // the data is put right: each check follows without being asked
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO s.p VALUES (3); UPDATE s.c SET t = 'x' WHERE t IS DISTINCT FROM 'x'",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    for check in [
+        "relationship_orphans",
+        "required_empty",
+        "value_not_allowed",
+    ] {
+        assert_eq!(broken(&lake_, check).await.as_deref(), Some("0"), "{check}");
+    }
+
+    // a relationship to a column that is not there is a finding, not a failed call
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, note) \
+             VALUES ('s.c', ['t'], 's.p', ['nowhere'], 'n')",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&lake_, "SELECT from_columns::VARCHAR, error IS NOT NULL FROM gloss._checks.relationship_orphans").await,
+        vec![text(&["[t]", "true"])]
+    );
+    // a newer row for the same columns that names no table withdraws it
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.relationship (from_table, from_columns, note) VALUES ('s.c', ['t'], 'not one')",
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        broken(&lake_, "relationship_orphans").await.as_deref(),
+        Some("0")
+    );
+}
+
+#[tokio::test]
+async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_knows_its_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA s; CREATE SCHEMA s._checks; \
+             CREATE TABLE s.p AS SELECT * FROM (VALUES (1, 1), (1, 2), (1, 2)) v(a, b); \
+             CREATE TABLE s.c AS SELECT * FROM (VALUES (1, 2), (1, 3)) v(a, b); \
+             CREATE TABLE s.x AS SELECT * FROM (VALUES \
+               ('1.5', '03/04/2025', 1), ('N/A', '13/04/2025', 2), ('2', '05-Mar-25', 3), ('TBD', NULL, 4), ('N/A', 'soon', 5)) v(amount, day, n);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // a key of two columns that repeats; a pair the other table does not hold
+    assert_eq!(
+        read(&lake_, "SELECT rows FROM gloss.key_repeats('s.p', (a, b))").await,
+        vec![text(&["2"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT key::VARCHAR, rows FROM gloss.orphans('s.c', (a, b), 's.p', (a, b))"
+        )
+        .await,
+        vec![text(&["(1, 3)", "1"])]
+    );
+    // the text columns only, each with what its values read as
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT column_name, filled, numbers, dates_day_first, dates_month_first, dates_month_named, \
+                    dates_two_readings, other, other_commonest[1] \
+             FROM gloss.text_shape('s.x') ORDER BY 1"
+        )
+        .await,
+        vec![
+            text(&["amount", "5", "2", "0", "0", "0", "0", "3", "N/A"]),
+            text(&["day", "4", "0", "2", "1", "1", "1", "1", "soon"]),
+        ]
+    );
+    // a check that calls a function of the lake has the columns it reads in its lineage
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE VIEW s._checks.pairs AS SELECT * FROM gloss.orphans('s.c', (a, b), 's.p', (a, b));
+               COMMENT ON VIEW s._checks.pairs IS '{"check": {"rule": "x"}, "reason": "w"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let reads = read(
+        &lake_,
+        "SELECT DISTINCT source FROM gloss.lineage \
+         WHERE subject = 's._checks.pairs' AND source_kind = 'column' ORDER BY 1",
+    )
+    .await;
+    assert_eq!(
+        reads,
+        vec![
+            text(&["s.c.a"]),
+            text(&["s.c.b"]),
+            text(&["s.p.a"]),
+            text(&["s.p.b"])
+        ]
+    );
+    let fixed = lake_
+        .call(agent(), None, "INSERT INTO s.p VALUES (1, 3)", Some("r3"))
+        .await
+        .unwrap();
+    assert_eq!(found(&fixed, "s._checks.pairs"), Some(0));
 }
