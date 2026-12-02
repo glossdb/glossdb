@@ -134,6 +134,18 @@ WHERE r.to_table IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
 COMMENT ON VIEW gloss._checks.relationship_orphans IS
   '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
 
+-- a load whose reader left lines of the file out
+CREATE VIEW gloss._checks.load_rejected_rows AS
+WITH m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'rejected_rows'
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT m.subject AS table_name, m.value::BIGINT AS rejected_rows
+FROM m JOIN gloss.catalog_tables k ON k.database_name = current_database()
+ AND k.schema_name || '.' || k.table_name = m.subject
+WHERE m.value > 0;
+COMMENT ON VIEW gloss._checks.load_rejected_rows IS
+  '{"check": {"rule": "a load holds every line of its file"}, "reason": "a line the reader could not type is in no table, and every total over the table is short by it"}';
+
 -- a column stated as required that has empty values
 CREATE VIEW gloss._checks.required_empty AS
 WITH s AS (

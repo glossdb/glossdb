@@ -59,7 +59,10 @@ fn open_checks(checks: &[Check]) -> Vec<Value> {
         .filter(|c| c.broken_rows != Some(0))
         .map(|c| match (&c.error, c.broken_rows) {
             (Some(error), _) => json!({ "check": c.view, "error": error }),
-            (None, rows) => json!({ "check": c.view, "broken_rows": rows }),
+            (None, rows) => json!({
+                "check": c.view, "broken_rows": rows,
+                "rows": c.sample.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
+            }),
         })
         .collect()
 }
@@ -104,10 +107,23 @@ pub fn closing(called: &Called) -> Value {
         "comments_carried_over": called.carried_over,
         "kept_tables": touched
             .iter()
-            .map(|b| json!({
-                "table": b.table, "of": b.view, "created": b.created, "written_whole": b.whole,
-                "deleted": b.deleted, "updated": b.updated, "inserted": b.inserted,
-            }))
+            .map(|b| {
+                let mut kept = json!({
+                    "table": b.table, "of": b.view, "created": b.created, "written_whole": b.whole,
+                    "deleted": b.deleted, "updated": b.updated, "inserted": b.inserted,
+                });
+                if let Some(lines) = b.rejected {
+                    kept["rejected_rows"] = json!(lines);
+                    kept["rejected"] = json!(b.rejected_sample.as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok()));
+                }
+                if !b.retyped.is_empty() {
+                    kept["retyped"] = b.retyped.iter().map(|(column, was, now, differ)| json!({
+                        "column": column, "was": was, "now": now, "values_that_differ": differ,
+                    })).collect();
+                }
+                kept
+            })
             .collect::<Vec<_>>(),
         "kept_tables_unchanged": same.len(),
         "changed": called
@@ -116,7 +132,21 @@ pub fn closing(called: &Called) -> Value {
             .map(|c| json!({
                 "table": c.table, "rows_inserted": c.inserted, "rows_deleted": c.deleted,
                 "rows_updated": c.updated,
-                "values_changed": c.values.iter().map(|(column, n)| (column.clone(), json!(n))).collect::<serde_json::Map<String, Value>>(),
+                // a retyped column is written anew, so the feed counts every
+                // value: its count is that of the values that differ
+                "values_changed": c.values.iter()
+                    .filter_map(|(column, n)| {
+                        let retyped = called.brought.iter()
+                            .filter(|b| b.table == c.table)
+                            .flat_map(|b| &b.retyped)
+                            .find(|(name, ..)| name == column);
+                        match retyped {
+                            Some((_, _, _, differ)) => differ.map(|d| (column.clone(), json!(d))),
+                            None => Some((column.clone(), json!(n))),
+                        }
+                    })
+                    .filter(|(_, n)| n != &json!(0))
+                    .collect::<serde_json::Map<String, Value>>(),
             }))
             .collect::<Vec<_>>(),
         "checks_run": called.checks.len(),

@@ -41,10 +41,10 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
 1. **Load what the target needs, and no more.** One load per file,
    with its `key` where the file has one, and with the texts that
    stand for no value (`nullstr = gloss.empty_texts()`). The load
-   selects and names columns; cleaning comes after. Then read
-   `gloss.text_shape('<source>.<table>')`: a column of numbers or
-   dates that stayed text is cleaned in a step, as the skill
-   `quality` says.
+   selects, names and types columns; joining and the rules of the
+   business come after. Read `gloss.text_shape('<source>.<table>')`
+   after the first load: a column of numbers or dates that stayed
+   text is typed in the load, as the skill `quality` says.
 2. **Shape in views of the contract's `_build`, over the sources'
    tables.** Keep every output, and
    every step worth looking at, as a table (`table` in the view's

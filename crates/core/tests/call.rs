@@ -2409,3 +2409,111 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
         .unwrap();
     assert_eq!(found(&fixed, "s._checks.pairs"), Some(0));
 }
+
+#[tokio::test]
+async fn a_load_types_its_columns_and_the_lines_it_cannot_type_are_counted_shown_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let data = dir.path().join("src");
+    std::fs::create_dir_all(&data).unwrap();
+    let file = data.join("f.csv");
+    std::fs::write(
+        &file,
+        "a,n,d\n1,2.5,03/04/2025\n2,N/A,13/04/2025\n3,x,05-Mar-25\n",
+    )
+    .unwrap();
+    let location = data.display();
+    let load = |options: &str| {
+        format!(
+            r#"CREATE OR REPLACE VIEW src._build.f AS
+                 SELECT a, n, src._build.read_day(d) AS d FROM read_csv('{location}/f.csv'{options});
+               COMMENT ON VIEW src._build.f IS '{{"load": "src", "table": "src.f", "key": ["a"], "reason": "w"}}'"#
+        )
+    };
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                "INSERT INTO gloss.source (name, location, description) VALUES ('src', '{location}', 'd'); \
+                 CREATE SCHEMA src; CREATE SCHEMA src._build; \
+                 CREATE MACRO src._build.read_day(x) AS \
+                   coalesce(try_strptime(x, '%d/%m/%Y'), try_strptime(x, '%d-%b-%y'))::DATE; {}",
+                load("")
+            ),
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // as delivered, one text makes the column of numbers a column of text
+    let kinds = "SELECT data_type FROM gloss.catalog_columns \
+                 WHERE schema_name = 'src' AND table_name = 'f' ORDER BY column_name";
+    assert_eq!(
+        read(&lake_, kinds).await,
+        vec![text(&["BIGINT"]), text(&["DATE"]), text(&["VARCHAR"])]
+    );
+
+    // typed in the load, with the texts that stand for no value: the line
+    // that does not fit is left out, counted, shown and red
+    let typed = lake_
+        .call(
+            agent(),
+            None,
+            &load(", nullstr = gloss.empty_texts(), types = {'n': 'DOUBLE'}, store_rejects = true"),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    let brought = &typed.brought[0];
+    assert_eq!(brought.rejected, Some(1));
+    assert!(
+        brought
+            .rejected_sample
+            .as_deref()
+            .is_some_and(|s| s.contains("\"line\":4"))
+    );
+    // of the two rows that stayed, one value differs once read as a number
+    assert_eq!(
+        brought.retyped,
+        vec![(
+            "n".to_string(),
+            "VARCHAR".to_string(),
+            "DOUBLE".to_string(),
+            Some(1)
+        )]
+    );
+    assert_eq!(
+        read(&lake_, "SELECT a, n, d FROM src.f ORDER BY a").await,
+        vec![
+            text(&["1", "2.5", "2025-04-03"]),
+            vec![Some("2".into()), None, Some("2025-04-13".into())]
+        ]
+    );
+    assert_eq!(found(&typed, "gloss._checks.load_rejected_rows"), Some(1));
+    let shown = typed
+        .checks
+        .iter()
+        .find(|c| c.view == "gloss._checks.load_rejected_rows")
+        .and_then(|c| c.sample.clone())
+        .unwrap();
+    assert!(shown.contains("src.f"));
+
+    // the file put right and loaded again: nothing is rejected, the check is green
+    std::fs::write(
+        &file,
+        "a,n,d\n1,2.5,03/04/2025\n2,N/A,13/04/2025\n3,7,05-Mar-25\n",
+    )
+    .unwrap();
+    let again = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.load (query, note) VALUES ('src._build.f', 'n')",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.brought[0].rejected, Some(0));
+    assert_eq!(again.brought[0].inserted, 1);
+    assert_eq!(found(&again, "gloss._checks.load_rejected_rows"), Some(0));
+}

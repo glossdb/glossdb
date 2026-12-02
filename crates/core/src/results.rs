@@ -31,6 +31,8 @@ pub struct Check {
     /// The rows that break the rule; none where the view could not run.
     pub broken_rows: Option<u64>,
     pub error: Option<String>,
+    /// A few of the rows, as JSON.
+    pub sample: Option<String>,
 }
 
 /// One table the server brought up to date.
@@ -47,6 +49,14 @@ pub struct Brought {
     pub deleted: u64,
     pub updated: u64,
     pub inserted: u64,
+    /// For a load that stores what its reader rejects: the lines of the
+    /// file left out, and a few of them as JSON.
+    pub rejected: Option<u64>,
+    pub rejected_sample: Option<String>,
+    /// Columns that changed their type: the name, the type before and
+    /// now and, where the table has a key, the values that differ once
+    /// read in the new type.
+    pub retyped: Vec<(String, String, String, Option<u64>)>,
 }
 
 /// What a call changed, as far as a kept query can depend on it.
@@ -194,6 +204,35 @@ fn reshape(
     Ok(key_changed)
 }
 
+/// What a reader that stores its rejects left out while the fresh rows
+/// were read: how many lines, and a few of them. None where no reader
+/// stored any. The engine keeps them in temporary tables of the
+/// connection, which are dropped here for the next load.
+fn rejects(session: &Session) -> Result<(Option<u64>, Option<String>), Refusal> {
+    let there = count(
+        session,
+        "SELECT count(*) FROM duckdb_tables() \
+         WHERE database_name = 'temp' AND table_name = 'reject_errors'",
+    )?;
+    if there == 0 {
+        return Ok((None, None));
+    }
+    let lines = count(
+        session,
+        "SELECT count(*) FROM (SELECT DISTINCT file_id, line FROM temp.main.reject_errors)",
+    )?;
+    let sample = session
+        .text(
+            "SELECT to_json(list(t))::VARCHAR FROM (SELECT line, column_name, error_type, csv_line \
+             FROM temp.main.reject_errors ORDER BY line LIMIT 5) t",
+            &[],
+        )?
+        .filter(|_| lines > 0);
+    session.run("DROP TABLE IF EXISTS temp.main.reject_errors")?;
+    session.run("DROP TABLE IF EXISTS temp.main.reject_scans")?;
+    Ok((Some(lines), sample))
+}
+
 /// One kept table made equal to the rows its view returns now.
 pub(crate) fn bring(
     session: &Session,
@@ -210,6 +249,7 @@ pub(crate) fn bring(
             "CREATE OR REPLACE TEMP TABLE glossdb_fresh AS SELECT * FROM {from}"
         ))
         .map_err(|e| failed(view, table, e))?;
+    let (rejected, rejected_sample) = rejects(session)?;
     let fresh = catalog::columns_in(session, "temp", "main", "glossdb_fresh")?;
     if let Some(missing) = key.iter().find(|k| !fresh.iter().any(|(n, _)| n == *k)) {
         return Err(refused(
@@ -245,6 +285,9 @@ pub(crate) fn bring(
         deleted: 0,
         updated: 0,
         inserted: 0,
+        rejected,
+        rejected_sample,
+        retyped: Vec::new(),
     };
     let engine = |e| failed(view, table, e);
     if !exists {
@@ -257,6 +300,32 @@ pub(crate) fn bring(
     let held = catalog::columns(session, table)?;
     let reshaped = fresh.iter().any(|c| !held.contains(c)) || held.len() != fresh.len();
     if reshaped {
+        for (name, kind) in &fresh {
+            let Some((_, was)) = held.iter().find(|(n, k)| n == name && k != kind) else {
+                continue;
+            };
+            let differ = if key.is_empty() || key.contains(name) {
+                None
+            } else {
+                let c = quote_name(name);
+                session
+                    .text(
+                        &format!(
+                            "SELECT count(*) FROM {to} r JOIN {FRESH} f ON {} \
+                             WHERE (r.{c} IS NULL) <> (f.{c} IS NULL) \
+                             OR TRY_CAST(r.{c} AS {kind}) IS DISTINCT FROM f.{c}",
+                            same_key(key, "f", "r")
+                        ),
+                        &[],
+                    )
+                    .ok()
+                    .flatten()
+                    .and_then(|n| n.parse().ok())
+            };
+            brought
+                .retyped
+                .push((name.clone(), was.clone(), kind.clone(), differ));
+        }
         brought.whole |=
             reshape(session, &to, &fresh, &held, key).map_err(|e| failed(view, table, e))?;
     }
@@ -710,6 +779,7 @@ fn check(
         view: view.to_string(),
         broken_rows,
         error,
+        sample,
     })
 }
 
@@ -733,6 +803,7 @@ pub fn bring_up_to_date(
     changed: &mut Changed,
 ) -> Result<UpToDate, Refusal> {
     let mut done = UpToDate::default();
+    let mut rejected = Vec::new();
     for one in ordered(kept, graph)? {
         let Keeps::Table { table, key, source } = &one.keeps else {
             continue;
@@ -792,6 +863,15 @@ pub fn bring_up_to_date(
         if brought.created || brought.deleted + brought.updated + brought.inserted > 0 {
             changed.objects.insert(table.clone());
         }
+        if let Some(lines) = brought.rejected {
+            rejected.push(Measurement {
+                subject: table.clone(),
+                measure: "rejected_rows".to_string(),
+                part: String::new(),
+                value: Some(lines.to_string()),
+                error: None,
+            });
+        }
         done.brought.push(brought);
     }
     session.run("DROP TABLE IF EXISTS temp.main.glossdb_fresh")?;
@@ -799,7 +879,7 @@ pub fn bring_up_to_date(
     // every table the call changed, and every plain view that reads one
     let now = catalog::objects(session)?;
     let kept_views: BTreeSet<&Subject> = kept.iter().map(|k| &k.view).collect();
-    let mut measured = Vec::new();
+    let mut measured = rejected;
     for (object, found) in &now {
         // of the ledger, the reads the server made in a call: its tables
         // and the views it is made with are not measured

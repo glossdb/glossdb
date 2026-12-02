@@ -211,7 +211,10 @@ was stated (`orphan_rows` per relationship, `values_not_allowed` per
 column; a required column reads `null_values`), and three checks of
 `gloss._checks` read those measurements. So a lake with a thousand
 relationships has one check, and stating a thing is all an agent does.
-Functions for looking at a table (`text_shape`, `key_repeats`,
+A load whose reader stores its rejects has the lines it left out
+counted while its rows are read (`rejected_rows`, a fourth check reads
+it), and a column that changes its type is reported with the values
+that differ once read in the new type. Functions for looking at a table (`text_shape`, `key_repeats`,
 `value_overlap`, `orphans`) and the list of texts that stand for no
 value are macros of `gloss`, made with the ledger.
 

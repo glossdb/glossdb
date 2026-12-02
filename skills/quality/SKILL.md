@@ -30,7 +30,7 @@ looking for.
 | a reference to another table | values the other table does not hold | a row in `gloss.relationship` |
 | a code | the list of values, new and missing ones | `allowed_values` on the column |
 | a date | its formats, its range, gaps between periods | the period it runs up to; the formats it is read with |
-| an amount | its unit, its sign, its smallest and largest value, its sum | `unit`; a tolerance where two figures must agree |
+| an amount or a quantity | its unit, its sign, its smallest and largest value, its sum | `unit`; `tolerance` where two figures must agree |
 
 A date is not a code. It groups and joins rows by time; do not list its
 values as allowed values and do not compare its value sets.
@@ -84,22 +84,26 @@ missing or a code that is new. State the mapping as a fact; ask which.
 
 ## A column that should be a number or a date
 
-Run `gloss.text_shape` on a loaded table before you build on it.
+A database or a Parquet file brings its types. A CSV file does not, so
+its load types it (`doc://glossdb/reference.md`, "Loading a file").
+Load the file once as it is, run `gloss.text_shape` on the table, then
+change the load:
 
 - `numbers` is nearly `filled` and `other_commonest` shows `N/A`,
-  `TBD`, `-`: these texts stand for no value. The load passes them to
-  its reader, and the column gets its type:
-  `read_csv('<file>', nullstr = gloss.empty_texts())`.
-  Where a source has texts of its own, give it its list, one place for
-  all its loads:
+  `TBD`, `-`: these texts stand for no value. Pass the reader the
+  lake's list, `nullstr = gloss.empty_texts()`. Where a source has
+  texts of its own, give it its list, one place for all its loads:
   `CREATE MACRO <source>._build.empty_texts() AS list_concat(gloss.empty_texts(), ['TBD', 'unknown']);`
-- Dates in more than one format: read them with a function of the
-  source, one format after the other. The engine takes formats as
-  written text only, so the function is where they are stated; a view
-  that calls it has the function in its lineage.
+- Then say what the column is: `types = {'<column>': 'DOUBLE'}` with
+  `store_rejects = true`. A line that still does not fit is left out
+  and counted, the call shows it, and `gloss._checks.load_rejected_rows`
+  is red. Report such lines; do not widen the list of empty texts until
+  it is green.
+- Dates in more than one format: read them in the load with a function
+  of the source, one format after the other.
   `CREATE MACRO <source>._build.read_day(x) AS coalesce(try_strptime(x, '%Y-%m-%d'), try_strptime(x, '%d/%m/%Y'), try_strptime(x, '%d-%b-%y'))::DATE;`
-  Then check what no format read:
-  `SELECT … WHERE <column> IS NOT NULL AND <source>._build.read_day(<column>) IS NULL`.
+  Keep the delivered text beside the date while any value reads as
+  none, and check it: `… WHERE <day> IS NULL AND <day>_text IS NOT NULL`.
 - `dates_two_readings` above zero: these values are a valid date day
   first and another date month first. The column as a whole usually
   settles it. Where `dates_day_first` equals `filled` and
@@ -117,10 +121,16 @@ view returns the rows that break the rule; it may call a function.
 
 - **A key that is not the kept key**:
   `CREATE VIEW <schema>._checks.<name> AS SELECT * FROM gloss.key_repeats('<schema>.<table>', (<a>, <b>));`
-- **Two figures that must agree**: a total in one table against the
-  sum of its lines in another, a balance against its movements. Join
-  them and return the rows that differ by more than a tolerance; the
-  tolerance is a stated fact the view reads.
+- **Two figures that must agree**: a header's total against the sum
+  of its lines, a stock level against the movements since the last
+  one, a count per day in one system against the same count in
+  another. Join them and return the rows that differ by more than the
+  column's `tolerance`, a stated fact the view reads
+  (`gloss.fact('<schema>.<table>.<column>', 'tolerance')::DOUBLE`).
+- **A reference the lake cannot state**: a column that points to one
+  of two tables by a type beside it, or a row that must exist only in
+  some state (a shipped order has a shipment). Write the join and
+  return the rows without their other side.
 - **A column against its own history**: a target on a measure,
   `… WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
 - **A delivery that stopped early**: a measure view that returns the

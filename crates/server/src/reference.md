@@ -89,7 +89,7 @@ gloss._checks                    the checks every lake starts with
    - **A check**: `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
      The view returns the rows that break the rule. The count and a few
      of the rows are stored; a call's result lists the checks it ran
-     that are not green. A check may read what the lake holds
+     that are not green, each with a few of its rows. A check may read what the lake holds
      (`duckdb_columns()`, `duckdb_tables()`): it then runs in every
      call that creates, changes or drops a table or a view.
    - **A measure**: `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
@@ -142,19 +142,46 @@ A source is a schema of its name. The load is a view in the source's
 `_build`, and its table lies directly in the source, under the name
 the source gives it.
 
-The view and its comment go in one call. The view selects and names
-the columns; cleaning and joining come after, in the steps of the
-contract that reads the table.
+The view and its comment go in one call. The view selects, names and
+types the columns, so that the table holds numbers as numbers and dates
+as dates. Joining and every rule of the business come after, in the
+steps of the contract that reads the table.
 State the `key` where the file has one: a later load then updates the
 rows that changed, deletes the rows the source no longer has, and the
 call's result counts both.
 
-A file writes "no value" in many ways (`N/A`, `-`, `#N/A`), and one
-such text makes a column of numbers a column of text. Pass the reader
-the lake's list: `read_csv('<file>', nullstr = gloss.empty_texts())`.
-`SELECT * FROM gloss.text_shape('<source>.<table>')` then says, per
-text column that is left, how many values read as a number or as a
-date, and which do not. The skill `quality` says what to do with each.
+**Typing a CSV file in the load.** A database or a Parquet file brings
+its types; a CSV file does not, and is best delivered clean. Where it is
+not, the load does three things:
+
+```sql
+CREATE MACRO <source>._build.read_day(x) AS
+  coalesce(try_strptime(x, '%Y-%m-%d'), try_strptime(x, '%d/%m/%Y'))::DATE;
+CREATE VIEW <source>._build.<table> AS
+  SELECT <key>, <amount>, <source>._build.read_day(<day>) AS <day>
+  FROM read_csv('<file>', nullstr = gloss.empty_texts(),
+                types = {'<amount>': 'DOUBLE'}, store_rejects = true);
+```
+
+- `nullstr = gloss.empty_texts()`: a file writes "no value" in many ways
+  (`N/A`, `-`, `#N/A`), and one such text makes a column of numbers a
+  column of text. The lake's list reads them as empty.
+- `types` says what a column is. With `store_rejects = true` a line
+  whose value does not fit is left out of the table. The call's result
+  counts such lines for the table (`rejected_rows`) and shows a few
+  (`rejected`), the count is a measure, and
+  `gloss._checks.load_rejected_rows` is red while there are any.
+  Without `store_rejects` such a line refuses the load.
+- A date in more than one format is read by a function of the source,
+  one format after the other. A value no format reads becomes empty;
+  keep the delivered text beside it (`<day> AS <day>_text`) while that
+  happens, and check it.
+
+`SELECT * FROM gloss.text_shape('<source>.<table>')` says, per text
+column of a loaded table, how many values read as a number or as a
+date, and which do not: read it after a first plain load to see what to
+type. A column that changes its type is listed under `retyped` in the
+call's result, with the values that differ once read in the new type.
 
 A file is named by its whole path: the source's location and what
 follows it. To see which files a source holds, load their names the
@@ -407,6 +434,7 @@ measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 | `SELECT * FROM gloss.key_candidate` | the columns filled in every row with no value twice, as last measured |
 | `SELECT * FROM gloss.relationship_now` | the relationships as they stand |
 | `SELECT * FROM gloss._checks.relationship_orphans` | a check: the stated relationships with rows that find no row on the other side |
+| `SELECT * FROM gloss._checks.load_rejected_rows` | a check: the loads whose reader left lines of the file out |
 | `SELECT * FROM gloss._checks.required_empty` | a check: the columns stated as required that have empty values |
 | `SELECT * FROM gloss._checks.value_not_allowed` | a check: the columns with stated allowed values that hold another |
 

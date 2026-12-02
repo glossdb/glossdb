@@ -286,6 +286,12 @@ fn statements() -> Vec<String> {
              asks for it.",
         ),
         seed(
+            "tolerance",
+            r#""DOUBLE""#,
+            "On a column: how far its value may differ from the figure it must agree with and \
+             still count as equal, in the column's unit. A check reads it.",
+        ),
+        seed(
             KEY,
             r#"["VARCHAR"]"#,
             "On a view that carries `table`: the columns that tell its rows apart. The table is \
