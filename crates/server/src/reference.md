@@ -165,12 +165,16 @@ CREATE VIEW <source>._build.<table> AS
 
 - `nullstr = gloss.empty_texts()`: a file writes "no value" in many ways
   (`N/A`, `-`, `#N/A`), and one such text makes a column of numbers a
-  column of text. The lake's list reads them as empty.
+  column of text. The lake's list reads them as empty, in every column
+  of the file. So look first: `text_shape` counts per column the values
+  that are on the list (`empty_texts`, with `NA` and blanks). Where one
+  of them is a real code or part of a key, the source has its own list.
 - `types` says what a column is. With `store_rejects = true` a line
   whose value does not fit is left out of the table. The call's result
   counts such lines for the table (`rejected_rows`) and shows a few
   (`rejected`), the count is a measure, and
-  `gloss._checks.load_rejected_rows` is red while there are any.
+  `gloss._checks.load_rejected_rows` is red while there are any (the
+  measure is `rejected_rows` on the table).
   Without `store_rejects` such a line refuses the load.
 - A date in more than one format is read by a function of the source,
   one format after the other. A value no format reads becomes empty;
@@ -179,8 +183,16 @@ CREATE VIEW <source>._build.<table> AS
 
 `SELECT * FROM gloss.text_shape('<source>.<table>')` says, per text
 column of a loaded table, how many values read as a number or as a
-date, and which do not: read it after a first plain load to see what to
-type. A column that changes its type is listed under `retyped` in the
+date, and which do not. Read it after a first load with
+`all_varchar = true`, which keeps every value as delivered: a key such
+as `000100234` or `0001` keeps its zeros only as text, so type it
+`VARCHAR`. Other options of the reader a file may need: `skip = <n>`
+for title lines above the header, `decimal_separator = ','`, and
+`filename = true` where one load reads many files (`'<dir>/orders_*.csv'`)
+and the month is in the file's name.
+
+A load is retired by dropping its view and its table in one call; the
+table does not go with the view. A column that changes its type is listed under `retyped` in the
 call's result, with the values that differ once read in the new type.
 
 A file is named by its whole path: the source's location and what

@@ -72,8 +72,9 @@ fn functions() -> Vec<String> {
     vec![
         // the texts that stand for no value in a delivered file, for a
         // load to pass to its reader. A source's own list is a macro of
-        // its `_build` that adds to this one.
-        "CREATE MACRO gloss.empty_texts() AS ['', 'NULL', 'null', 'None', 'NaN', 'nan', 'NA', 'N/A', \
+        // its `_build` that adds to this one or takes from it. `NA` is
+        // not on it: it is a code in real files, of a country among others.
+        "CREATE MACRO gloss.empty_texts() AS ['', 'NULL', 'null', 'None', 'NaN', 'nan', 'N/A', \
          'n/a', '#N/A', '#NULL!', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#ERR', \
          '-', '--', '---', '?', '??']"
             .to_string(),
@@ -85,6 +86,7 @@ fn functions() -> Vec<String> {
          WITH w AS (SELECT { \
            'kind': min(typeof(COLUMNS(*))), \
            'filled': count(COLUMNS(*)), \
+           'empty_texts': count(CASE WHEN list_contains(gloss.empty_texts(), COLUMNS(*)::VARCHAR) OR trim(COLUMNS(*)::VARCHAR) IN ('', 'NA') THEN 1 END), \
            'numbers': count(TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE)), \
            'numbers_with_comma': count(CASE WHEN regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') THEN 1 END), \
            'dates_iso': count(TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ)), \
@@ -96,10 +98,10 @@ fn functions() -> Vec<String> {
            'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
            'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
            FROM query_table(t)) \
-         SELECT name AS column_name, s.filled, s.numbers, s.numbers_with_comma, s.dates_iso, s.dates_compact, \
+         SELECT name AS column_name, s.filled, s.empty_texts, s.numbers, s.numbers_with_comma, s.dates_iso, s.dates_compact, \
                 s.dates_day_first, s.dates_month_first, s.dates_month_named, s.dates_two_readings, \
                 s.other, s.other_commonest \
-         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR' AND s.other < s.filled"
+         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR' AND (s.other < s.filled OR s.empty_texts > 0)"
             .to_string(),
         // how far the values of two columns are the same set: a candidate
         // for a relationship, or two sources that share their codes

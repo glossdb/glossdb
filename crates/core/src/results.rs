@@ -223,7 +223,7 @@ fn rejects(session: &Session) -> Result<(Option<u64>, Option<String>), Refusal> 
     )?;
     let sample = session
         .text(
-            "SELECT to_json(list(t))::VARCHAR FROM (SELECT line, column_name, error_type, csv_line \
+            "SELECT to_json(list(t))::VARCHAR FROM (SELECT line, column_name, error_type, csv_line[:200] AS csv_line \
              FROM temp.main.reject_errors ORDER BY line LIMIT 5) t",
             &[],
         )?

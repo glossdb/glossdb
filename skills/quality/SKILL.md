@@ -65,7 +65,7 @@ Several columns go in brackets: `(a, b)`.
 
 | Read | Gives |
 |---|---|
-| `SELECT * FROM gloss.key_candidate` | the columns that are filled in every row and hold no value twice, from the measures the lake has |
+| `SELECT * FROM gloss.key_candidate` | the single columns that are filled in every row and hold no value twice, from the measures the lake has; a small table has some by chance, and a key of several columns is not listed: try it with `key_repeats` |
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once |
 | `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how many values each side has, how many they share, how many rows of the first lie outside, and a few values of each side alone |
 | `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, and in how many rows it occurs |
@@ -86,8 +86,17 @@ missing or a code that is new. State the mapping as a fact; ask which.
 
 A database or a Parquet file brings its types. A CSV file does not, so
 its load types it (`doc://glossdb/reference.md`, "Loading a file").
-Load the file once as it is, run `gloss.text_shape` on the table, then
-change the load:
+Load the file once with `all_varchar = true`, run `gloss.text_shape`
+on the table, then change the load:
+
+- `empty_texts` above zero in a key or a code column: a text of the
+  lake's list (or `NA`) is a real value there. `NA` is a country and a
+  common code. The reader's list holds for the whole file, so give the
+  source a list without it:
+  `CREATE MACRO <source>._build.empty_texts() AS list_filter(gloss.empty_texts(), lambda t: t <> '-');`
+- A key with leading zeros (`000100234`) is text: type it `VARCHAR`.
+- `numbers_with_comma`: a decimal comma (`decimal_separator = ','`) or
+  a thousands separator. Look at a few values to tell which.
 
 - `numbers` is nearly `filled` and `other_commonest` shows `N/A`,
   `TBD`, `-`: these texts stand for no value. Pass the reader the
@@ -98,7 +107,12 @@ change the load:
   `store_rejects = true`. A line that still does not fit is left out
   and counted, the call shows it, and `gloss._checks.load_rejected_rows`
   is red. Report such lines; do not widen the list of empty texts until
-  it is green.
+  it is green. Where a file always ends in a line that is no data (a
+  note under the table), say so in your report and write a check of
+  your own on the measure `rejected_rows` with the count you expect.
+- A date split over a year and a month column: build the date in the
+  load and state it `required`. Months such as 0, 88 or 99 then show
+  as empty dates: they are codes for "unknown", to be asked about.
 - Dates in more than one format: read them in the load with a function
   of the source, one format after the other.
   `CREATE MACRO <source>._build.read_day(x) AS coalesce(try_strptime(x, '%Y-%m-%d'), try_strptime(x, '%d/%m/%Y'), try_strptime(x, '%d-%b-%y'))::DATE;`

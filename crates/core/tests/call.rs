@@ -2367,14 +2367,14 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
     assert_eq!(
         read(
             &lake_,
-            "SELECT column_name, filled, numbers + numbers_with_comma, dates_day_first, dates_month_first, \
+            "SELECT column_name, filled, empty_texts, numbers + numbers_with_comma, dates_day_first, dates_month_first, \
                     dates_month_named, dates_two_readings, other, other_commonest[1] \
              FROM gloss.text_shape('s.x') ORDER BY 1"
         )
         .await,
         vec![
-            text(&["amount", "5", "2", "0", "0", "0", "0", "3", "N/A"]),
-            text(&["day", "4", "0", "2", "1", "1", "1", "1", "soon"]),
+            text(&["amount", "5", "2", "2", "0", "0", "0", "0", "3", "N/A"]),
+            text(&["day", "4", "0", "0", "2", "1", "1", "1", "1", "soon"]),
         ]
     );
     // a check that calls a function of the lake has the columns it reads in its lineage
