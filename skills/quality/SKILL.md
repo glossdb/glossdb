@@ -47,6 +47,14 @@ measures and checks it after every write that changes the table.
 | `"allowed_values": […]` on a column | `gloss._checks.value_not_allowed` | the rows that hold another value |
 | `"key": […]` on a load or a kept table | the call is refused | two rows with one key |
 
+A source table's key is stated in the comment of its load, beside
+`load` and `table`. Load first without it, read `gloss.key_candidate`,
+then state it: a key that repeats refuses the load.
+
+The lake's three checks return one row per relationship or column, so
+their count is how many of those are broken; the rows behind each are
+in the check's columns (`orphan_rows`, `empty_rows`, `rows_outside`).
+
 A relationship that turned out wrong is withdrawn by a newer row for
 the same columns that names no other table.
 
@@ -60,8 +68,8 @@ Several columns go in brackets: `(a, b)`.
 | `SELECT * FROM gloss.key_candidate` | the columns that are filled in every row and hold no value twice, from the measures the lake has |
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once |
 | `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how many values each side has, how many they share, how many rows of the first lie outside, and a few values of each side alone |
-| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, with its rows |
-| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values read as a number, as a date in each family of formats, as two different dates, and the commonest values that are neither |
+| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, and in how many rows it occurs |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column with at least one value that reads as a number or a date: how many read as a number, as a date in each family of formats (a value may read in more than one), as two different dates, and the commonest values that are neither |
 | `SELECT * FROM gloss.measurement WHERE subject LIKE '<schema>.<table>%'` | per column the empty and distinct values, for numbers `sum`, `min` and `max`, each time the table changed |
 
 **A relationship.** Take a column that looks like a reference and a

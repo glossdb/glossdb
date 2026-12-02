@@ -95,7 +95,7 @@ fn functions() -> Vec<String> {
            FROM query_table(t)) \
          SELECT name AS column_name, s.filled, s.numbers, s.dates_iso, s.dates_day_first, \
                 s.dates_month_first, s.dates_month_named, s.dates_two_readings, s.other, s.other_commonest \
-         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR'"
+         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR' AND s.other < s.filled"
             .to_string(),
         // how far the values of two columns are the same set: a candidate
         // for a relationship, or two sources that share their codes

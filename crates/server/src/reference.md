@@ -416,10 +416,10 @@ its name in quotes and a column by its name, several in brackets.
 | Read | Gives |
 |---|---|
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
-| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: the values that read as a number, as a date by family of formats, as two different dates, and the commonest that are neither |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column with a value that reads as a number or a date: how many read as a number, as a date by family of formats, as two different dates, and the commonest that are neither |
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', (<column>, <column>))` | the keys that occur more than once |
-| `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values |
-| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the keys of the first table the second does not hold |
+| `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, and a few values of each side alone (`a_only`, `b_only`) |
+| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the keys of the first table the second does not hold, and in how many rows each occurs |
 
 ## Not run here
 
