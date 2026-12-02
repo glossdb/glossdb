@@ -2256,10 +2256,11 @@ async fn a_stated_relationship_a_required_column_and_allowed_values_are_checked_
     assert_eq!(
         read(
             &lake_,
-            "SELECT subject, rows_outside FROM gloss._checks.value_not_allowed"
+            "SELECT subject, rows_outside, values_outside[1].value, values_outside[1].rows \
+             FROM gloss._checks.value_not_allowed"
         )
         .await,
-        vec![text(&["s.c.t", "1"])]
+        vec![text(&["s.c.t", "1", "y", "1"])]
     );
     // the call that stated them names the three as not green
     for check in [
@@ -2368,13 +2369,13 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
         read(
             &lake_,
             "SELECT column_name, filled, empty_texts, numbers + numbers_with_comma, dates_day_first, dates_month_first, \
-                    dates_month_named, dates_two_readings, other, other_commonest[1] \
+                    dates_month_named, dates_two_readings, other, other_commonest[1].shape \
              FROM gloss.text_shape('s.x') ORDER BY 1"
         )
         .await,
         vec![
-            text(&["amount", "5", "2", "2", "0", "0", "0", "0", "3", "N/A"]),
-            text(&["day", "4", "0", "0", "2", "1", "1", "1", "1", "soon"]),
+            text(&["amount", "5", "2", "2", "0", "0", "0", "0", "1", "A"]),
+            text(&["day", "4", "0", "0", "2", "1", "1", "1", "1", "A"]),
         ]
     );
     // a check that calls a function of the lake has the columns it reads in its lineage

@@ -26,7 +26,9 @@ that reads them up to date and runs the checks.
 
 ## Read what the call answers
 
-- `changed`: per table the rows inserted, deleted and updated. Ask of
+- `changed`: per table the rows inserted, deleted and updated. A row
+  the source no longer delivers is deleted from a table with a key: a
+  hard delete, and the count is the only place it shows. Ask of
   each: is this what a delivery of this kind should change? A table of
   history that lost rows, or master data that was rewritten whole, is
   a finding.

@@ -650,6 +650,18 @@ fn measure_stated(
             },
         );
     }
+    measure_allowed(session, changed, now, &mut measured)?;
+    Ok(measured)
+}
+
+/// The rows of each column with `allowed_values` that hold another
+/// value, taken when its table changed or the list was stated.
+fn measure_allowed(
+    session: &Session,
+    changed: &mut Changed,
+    now: &BTreeMap<Subject, Object>,
+    measured: &mut Vec<Measurement>,
+) -> Result<(), Refusal> {
     for row in session.texts(
         &format!(
             "SELECT subject, value FROM {LAKE}.{LEDGER}.statement \
@@ -679,29 +691,45 @@ fn measure_stated(
         let Some(from) = object.from() else {
             continue;
         };
+        // the values outside the list, the commonest twenty each as a
+        // part, and their rows in all
         let quoted = quote_name(column);
         let sql = format!(
-            "SELECT count(*)::DOUBLE FROM {from} WHERE {quoted} IS NOT NULL \
-             AND {quoted}::VARCHAR NOT IN (SELECT unnest(from_json({}::JSON, '[\"VARCHAR\"]')))",
+            "WITH o AS (SELECT {quoted}::VARCHAR AS v, count(*)::DOUBLE AS n FROM {from} \
+               WHERE {quoted} IS NOT NULL AND {quoted}::VARCHAR NOT IN \
+                 (SELECT unnest(from_json({}::JSON, '[\"VARCHAR\"]'))) GROUP BY 1) \
+             (SELECT v, n FROM o ORDER BY n DESC, v LIMIT 20) \
+             UNION ALL SELECT '', coalesce(sum(n), 0) FROM o",
             quote_text(allowed)
         );
-        let one = |value: Option<String>, error: Option<String>| Measurement {
+        let one = |part: String, value: Option<String>, error: Option<String>| Measurement {
             subject: subject.clone(),
             measure: "values_not_allowed".to_string(),
-            part: String::new(),
+            part,
             value,
             error,
         };
-        measured.push(
-            match guarded(session, &mut changed.failing, &subject, || {
-                session.text(&sql, &[])
-            })? {
-                Ok(value) => one(value, None),
-                Err(e) => one(None, Some(e)),
-            },
-        );
+        match guarded(session, &mut changed.failing, &subject, || {
+            session.texts(&sql, &[])
+        })? {
+            Ok(rows) => {
+                let last = rows.len().saturating_sub(1);
+                for (i, row) in rows.into_iter().enumerate() {
+                    if let [Some(part), value] = row.as_slice() {
+                        // a value that is the empty text is told from the total
+                        let part = if i < last && part.is_empty() {
+                            "''"
+                        } else {
+                            part
+                        };
+                        measured.push(one(part.to_string(), value.clone(), None));
+                    }
+                }
+            }
+            Err(e) => measured.push(one(String::new(), None, Some(e))),
+        }
     }
-    Ok(measured)
+    Ok(())
 }
 
 /// The numbers a view that carries `measure` returns.

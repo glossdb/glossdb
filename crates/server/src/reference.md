@@ -448,7 +448,7 @@ measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 | `SELECT * FROM gloss._checks.relationship_orphans` | a check: the stated relationships with rows that find no row on the other side |
 | `SELECT * FROM gloss._checks.load_rejected_rows` | a check: the loads whose reader left lines of the file out |
 | `SELECT * FROM gloss._checks.required_empty` | a check: the columns stated as required that have empty values |
-| `SELECT * FROM gloss._checks.value_not_allowed` | a check: the columns with stated allowed values that hold another |
+| `SELECT * FROM gloss._checks.value_not_allowed` | a check: the columns with stated allowed values that hold another, with the commonest of those values and their rows |
 
 The lake has functions for looking at a table. Each takes a table by
 its name in quotes and a column by its name, several in brackets.
@@ -456,7 +456,7 @@ its name in quotes and a column by its name, several in brackets.
 | Read | Gives |
 |---|---|
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
-| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column with a value that reads as a number or a date: how many read as a number, as a date by family of formats, as two different dates, and the commonest that are neither |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values are on the list of empty texts, read as a number, as a number with a comma, or as a date by family of formats (a value may read in more than one), and as two different dates. Every other value is reduced to its shape, a digit to `9` and a run of letters to `A`: `other_commonest` holds the five commonest shapes with their count and an example, `other_shapes` how many shapes there are |
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', (<column>, <column>))` | the keys that occur more than once |
 | `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, and a few values of each side alone (`a_only`, `b_only`) |
 | `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the keys of the first table the second does not hold, and in how many rows each occurs |

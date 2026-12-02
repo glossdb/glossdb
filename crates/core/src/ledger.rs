@@ -78,30 +78,43 @@ fn functions() -> Vec<String> {
          'n/a', '#N/A', '#NULL!', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#ERR', \
          '-', '--', '---', '?', '??']"
             .to_string(),
-        // what a table's text columns hold: how many values read as a
-        // number, as a number written with a comma, as a date in each
-        // family of formats, as two different dates, and the commonest
-        // values that are neither
+        // what a table's text columns hold. The values the engine's own
+        // casts and a few common date formats read are counted; every
+        // other value is reduced to its shape, a digit to 9 and a run of
+        // letters to A, and the commonest shapes come back with their
+        // count and an example. So a format nobody listed is shown, not
+        // hidden.
         "CREATE MACRO gloss.text_shape(t) AS TABLE \
-         WITH w AS (SELECT { \
-           'kind': min(typeof(COLUMNS(*))), \
-           'filled': count(COLUMNS(*)), \
-           'empty_texts': count(CASE WHEN list_contains(gloss.empty_texts(), COLUMNS(*)::VARCHAR) OR trim(COLUMNS(*)::VARCHAR) IN ('', 'NA') THEN 1 END), \
-           'numbers': count(TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE)), \
-           'numbers_with_comma': count(CASE WHEN regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') THEN 1 END), \
-           'dates_iso': count(TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ)), \
-           'dates_compact': count((CASE WHEN length(COLUMNS(*)::VARCHAR) = 8 THEN try_strptime(COLUMNS(*)::VARCHAR, '%Y%m%d') END)), \
-           'dates_day_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y'])), \
-           'dates_month_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y'])), \
-           'dates_month_named': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y'])), \
-           'dates_two_readings': count(CASE WHEN try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y']) <> try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y']) THEN 1 END), \
-           'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
-           'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
-           FROM query_table(t)) \
-         SELECT name AS column_name, s.filled, s.empty_texts, s.numbers, s.numbers_with_comma, s.dates_iso, s.dates_compact, \
-                s.dates_day_first, s.dates_month_first, s.dates_month_named, s.dates_two_readings, \
-                s.other, s.other_commonest \
-         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR' AND (s.other < s.filled OR s.empty_texts > 0)"
+         WITH k AS (UNPIVOT (SELECT min(typeof(COLUMNS(*))) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE kind), \
+         u AS (UNPIVOT (SELECT COLUMNS(*)::VARCHAR FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE v), \
+         d AS (SELECT column_name, v, count(*) AS n FROM u JOIN k USING (column_name) WHERE k.kind = 'VARCHAR' GROUP BY ALL), \
+         r AS (SELECT column_name, v, n, \
+           list_contains(gloss.empty_texts(), v) OR trim(v) IN ('', 'NA') AS empty_text, \
+           TRY_CAST(v AS DOUBLE) IS NOT NULL AS number, \
+           regexp_full_match(v, '-?[0-9][0-9., ]*,[0-9., ]*') AS number_with_comma, \
+           TRY_CAST(v AS TIMESTAMPTZ) IS NOT NULL AS date_iso, \
+           length(v) = 8 AND try_strptime(v, '%Y%m%d') IS NOT NULL AS date_compact, \
+           try_strptime(v, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y']) AS day_first, try_strptime(v, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y']) AS month_first, \
+           try_strptime(v, ['%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NOT NULL AS month_named FROM d), \
+         o AS (SELECT *, NOT (empty_text OR number OR number_with_comma OR date_iso OR date_compact OR month_named \
+           OR day_first IS NOT NULL OR month_first IS NOT NULL) AS other, \
+           regexp_replace(regexp_replace(v, '[0-9]', '9', 'g'), '\\p{L}+', 'A', 'g')[:40] AS shape FROM r), \
+         s AS (SELECT column_name, shape, sum(n)::BIGINT AS n, min(v) AS example FROM o WHERE other GROUP BY ALL) \
+         SELECT o.column_name, sum(n)::BIGINT AS filled, \
+           coalesce(sum(n) FILTER (empty_text), 0)::BIGINT AS empty_texts, \
+           coalesce(sum(n) FILTER (number), 0)::BIGINT AS numbers, \
+           coalesce(sum(n) FILTER (number_with_comma), 0)::BIGINT AS numbers_with_comma, \
+           coalesce(sum(n) FILTER (date_iso), 0)::BIGINT AS dates_iso, \
+           coalesce(sum(n) FILTER (date_compact), 0)::BIGINT AS dates_compact, \
+           coalesce(sum(n) FILTER (day_first IS NOT NULL), 0)::BIGINT AS dates_day_first, \
+           coalesce(sum(n) FILTER (month_first IS NOT NULL), 0)::BIGINT AS dates_month_first, \
+           coalesce(sum(n) FILTER (month_named), 0)::BIGINT AS dates_month_named, \
+           coalesce(sum(n) FILTER (day_first <> month_first), 0)::BIGINT AS dates_two_readings, \
+           coalesce(sum(n) FILTER (other), 0)::BIGINT AS other, \
+           (SELECT count(*) FROM s WHERE s.column_name = o.column_name) AS other_shapes, \
+           (SELECT list({'shape': shape, 'values': n, 'example': example} ORDER BY n DESC, shape)[:5] \
+            FROM s WHERE s.column_name = o.column_name) AS other_commonest \
+         FROM o GROUP BY o.column_name"
             .to_string(),
         // how far the values of two columns are the same set: a candidate
         // for a relationship, or two sources that share their codes

@@ -44,7 +44,7 @@ measures and checks it after every write that changes the table.
 |---|---|---|
 | `INSERT INTO gloss.relationship …` | `gloss._checks.relationship_orphans` | the rows whose columns are filled and find no row on the other side |
 | `"required": true` on a column | `gloss._checks.required_empty` | the empty values |
-| `"allowed_values": […]` on a column | `gloss._checks.value_not_allowed` | the rows that hold another value |
+| `"allowed_values": […]` on a column | `gloss._checks.value_not_allowed` | the values outside the list, with their rows |
 | `"key": […]` on a load or a kept table | the call is refused | two rows with one key |
 
 A source table's key is stated in the comment of its load, beside
@@ -69,7 +69,7 @@ Several columns go in brackets: `(a, b)`.
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once |
 | `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how many values each side has, how many they share, how many rows of the first lie outside, and a few values of each side alone |
 | `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, and in how many rows it occurs |
-| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column with at least one value that reads as a number or a date: how many read as a number, as a date in each family of formats (a value may read in more than one), as two different dates, and the commonest values that are neither |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values are on the list of empty texts, read as a number, as a number with a comma, or as a date by family of formats (a value may read in more than one), and as two different dates. Every other value is reduced to its shape, a digit to `9` and a run of letters to `A`: `other_commonest` holds the five commonest shapes with their count and an example, `other_shapes` how many shapes there are |
 | `SELECT * FROM gloss.measurement WHERE subject LIKE '<schema>.<table>%'` | per column the empty and distinct values, for numbers `sum`, `min` and `max`, each time the table changed |
 
 **A relationship.** Take a column that looks like a reference and a
@@ -98,8 +98,15 @@ on the table, then change the load:
 - `numbers_with_comma`: a decimal comma (`decimal_separator = ','`) or
   a thousands separator. Look at a few values to tell which.
 
-- `numbers` is nearly `filled` and `other_commonest` shows `N/A`,
-  `TBD`, `-`: these texts stand for no value. Pass the reader the
+- **Read the shapes.** `text_shape` knows a number, a timestamp and a
+  few common date formats. What it does not know it does not guess: it
+  shows the shape. `99.99.99` in 4,000 values, `A9 9999` in 300: form
+  your own reading and test it on the column with the engine's casts
+  (`count(try_strptime(<column>, '<format>'))`, `count(TRY_CAST(… AS …))`).
+  A column that is `other` throughout with one shape is a code or an
+  id; with many shapes it is free text.
+- `numbers` is nearly `filled` and `other_commonest` shows shapes
+  such as `A` with the example `TBD`: these texts stand for no value. Pass the reader the
   lake's list, `nullstr = gloss.empty_texts()`. Where a source has
   texts of its own, give it its list, one place for all its loads:
   `CREATE MACRO <source>._build.empty_texts() AS list_concat(gloss.empty_texts(), ['TBD', 'unknown']);`

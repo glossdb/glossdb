@@ -164,16 +164,22 @@ WHERE s.value = 'true' AND m.value > 0;
 COMMENT ON VIEW gloss._checks.required_empty IS
   '{"check": {"rule": "a column stated as required has a value in every row"}, "reason": "what was agreed as always there is relied on without a guard"}';
 
--- a column with stated allowed values that holds another
+-- a column with stated allowed values that holds another: the rows
+-- outside, and the commonest of the values with their rows
 CREATE VIEW gloss._checks.value_not_allowed AS
 WITH s AS (
   SELECT * FROM gloss.statement WHERE key = 'allowed_values' AND column_name IS NOT NULL
   QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
 m AS (
-  SELECT * FROM gloss.measurement WHERE measure = 'values_not_allowed' AND part = ''
-  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
-SELECT s.subject, s.value AS allowed_values, m.value::BIGINT AS rows_outside, m.error
-FROM s JOIN m USING (subject)
+  SELECT *, snapshot_id AS taken FROM gloss.measurement WHERE measure = 'values_not_allowed' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1),
+v AS (
+  SELECT p.subject, list({'value': p.part, 'rows': p.value::BIGINT} ORDER BY p.value DESC, p.part) AS found
+  FROM gloss.measurement p JOIN m ON m.subject = p.subject
+   AND p.snapshot_id IS NOT DISTINCT FROM m.taken
+  WHERE p.measure = 'values_not_allowed' AND p.part <> '' GROUP BY 1)
+SELECT s.subject, m.value::BIGINT AS rows_outside, v.found AS values_outside, s.value AS allowed_values, m.error
+FROM s JOIN m USING (subject) LEFT JOIN v USING (subject)
 JOIN gloss.catalog_columns k ON k.database_name = current_database()
  AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
 WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
