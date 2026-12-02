@@ -83,13 +83,15 @@ fn functions() -> Vec<String> {
         // other value is reduced to its shape, a digit to 9 and a run of
         // letters to A, and the commonest shapes come back with their
         // count and an example. So a format nobody listed is shown, not
-        // hidden. Digits with a leading zero are no number: as one they
+        // hidden. A shape is listed when it covers a twentieth of those
+        // values, so free text lists none and says how many shapes it
+        // has. Digits with a leading zero are no number: as one they
         // would lose the zero, so they are shown as a shape.
         "CREATE MACRO gloss.text_shape(t) AS TABLE \
-         WITH k AS (UNPIVOT (SELECT min(typeof(COLUMNS(*))) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE kind), \
+         WITH k AS (SELECT *, row_number() OVER () AS position FROM (UNPIVOT (SELECT min(typeof(COLUMNS(*))) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE kind)), \
          u AS (UNPIVOT (SELECT COLUMNS(*)::VARCHAR FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE v), \
-         d AS (SELECT column_name, v, count(*) AS n FROM u JOIN k USING (column_name) WHERE k.kind = 'VARCHAR' GROUP BY ALL), \
-         r AS (SELECT column_name, v, n, \
+         d AS (SELECT column_name, k.position, v, count(*) AS n FROM u JOIN k USING (column_name) WHERE k.kind = 'VARCHAR' GROUP BY ALL), \
+         r AS (SELECT column_name, position, v, n, \
            list_contains(gloss.empty_texts(), v) OR trim(v) IN ('', 'NA') AS empty_text, \
            TRY_CAST(v AS DOUBLE) IS NOT NULL AND NOT regexp_matches(v, '^-?0[0-9]') AS number, \
            regexp_full_match(v, '-?[0-9][0-9., ]*,[0-9., ]*') AS number_with_comma, \
@@ -101,7 +103,7 @@ fn functions() -> Vec<String> {
            OR day_first IS NOT NULL OR month_first IS NOT NULL) AS other, \
            regexp_replace(regexp_replace(v, '[0-9]', '9', 'g'), '\\p{L}+', 'A', 'g')[:40] AS shape FROM r), \
          s AS (SELECT column_name, shape, sum(n)::BIGINT AS n, min(v) AS example FROM o WHERE other GROUP BY ALL) \
-         SELECT o.column_name, sum(n)::BIGINT AS filled, \
+         SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS commonest_value, \
            coalesce(sum(n) FILTER (empty_text), 0)::BIGINT AS empty_texts, \
            coalesce(sum(n) FILTER (number), 0)::BIGINT AS numbers, \
            coalesce(sum(n) FILTER (number_with_comma), 0)::BIGINT AS numbers_with_comma, \
@@ -114,8 +116,9 @@ fn functions() -> Vec<String> {
            coalesce(sum(n) FILTER (other), 0)::BIGINT AS other, \
            (SELECT count(*) FROM s WHERE s.column_name = o.column_name) AS other_shapes, \
            (SELECT list({'shape': shape, 'values': n, 'example': example} ORDER BY n DESC, shape)[:5] \
-            FROM s WHERE s.column_name = o.column_name) AS other_commonest \
-         FROM o GROUP BY o.column_name"
+            FROM s WHERE s.column_name = o.column_name \
+              AND s.n * 20 >= (SELECT sum(n) FROM s x WHERE x.column_name = o.column_name)) AS other_commonest \
+         FROM o GROUP BY o.column_name, o.position ORDER BY o.position"
             .to_string(),
         // how far the values of two columns are the same set: a candidate
         // for a relationship, or two sources that share their codes

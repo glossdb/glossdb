@@ -2378,6 +2378,25 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
             text(&["day", "4", "0", "0", "2", "1", "1", "1", "1", "A"]),
         ]
     );
+    // free text has many shapes and lists none; the columns come in the table's order
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE TABLE s.w AS SELECT 'k' || i AS z_code, repeat('ab ', i % 7 + 1) || repeat('9', i % 9 + 1) AS a_note \
+             FROM range(1, 61) r(i)",
+            Some("r1b"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT column_name, other, other_shapes, len(other_commonest) FROM gloss.text_shape('s.w')"
+        )
+        .await,
+        vec![text(&["z_code", "60", "2", "2"]), text(&["a_note", "60", "60", "0"])]
+    );
     // a check that calls a function of the lake has the columns it reads in its lineage
     lake_
         .call(

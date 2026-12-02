@@ -69,7 +69,7 @@ Several columns go in brackets: `(a, b)`.
 | `SELECT * FROM gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once |
 | `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how many values each side has, how many they share, how many rows of the first lie outside, and a few values of each side alone |
 | `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, and in how many rows it occurs |
-| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values are on the list of empty texts, read as a number, as a number with a comma, or as a date by family of formats (a value may read in more than one), and as two different dates. Every other value is reduced to its shape, a digit to `9` and a run of letters to `A`: `other_commonest` holds the five commonest shapes with their count and an example, `other_shapes` how many shapes there are |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values are on the list of empty texts, read as a number, as a number with a comma, or as a date by family of formats (a value may read in more than one), and as two different dates. Every other value is reduced to its shape, a digit to `9` and a run of letters to `A`: `other_commonest` holds up to five shapes with their count and an example, each covering at least a twentieth of those values, and `other_shapes` says how many shapes there are: free text has many and lists none. `commonest_value` is the column's most frequent value. The rows come in the table's column order |
 | `SELECT * FROM gloss.measurement WHERE subject LIKE '<schema>.<table>%'` | per column the empty and distinct values, for numbers `sum`, `min` and `max`, each time the table changed |
 
 **A relationship.** Take a column that looks like a reference and a
@@ -108,7 +108,9 @@ on the table, then change the load:
   your own reading and test it on the column with the engine's casts
   (`count(try_strptime(<column>, '<format>'))`, `count(TRY_CAST(… AS …))`).
   A column that is `other` throughout with one shape is a code or an
-  id; with many shapes it is free text.
+  id; with many shapes and none listed it is free text.
+  `commonest_value` shows how a date or a number is written, its
+  separators included.
 - `numbers` is nearly `filled` and `other_commonest` shows shapes
   such as `A` with the example `TBD`: these texts stand for no value. Pass the reader the
   lake's list, `nullstr = gloss.empty_texts()`. Where a source has
