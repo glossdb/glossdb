@@ -304,7 +304,14 @@ pub(crate) fn bring(
             let Some((_, was)) = held.iter().find(|(n, k)| n == name && k != kind) else {
                 continue;
             };
-            let differ = if key.is_empty() || key.contains(name) {
+            // the rows are matched on the key as the table holds it: a key
+            // column that is new or of another type matches none, and a
+            // statement that fails ends the transaction
+            let matched = !key.is_empty()
+                && key.iter().all(|k| {
+                    fresh.iter().find(|(n, _)| n == k) == held.iter().find(|(n, _)| n == k)
+                });
+            let differ = if !matched {
                 None
             } else {
                 let c = quote_name(name);

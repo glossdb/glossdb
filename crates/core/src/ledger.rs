@@ -78,23 +78,27 @@ fn functions() -> Vec<String> {
          '-', '--', '---', '?', '??']"
             .to_string(),
         // what a table's text columns hold: how many values read as a
-        // number, as a date in each family of formats, as two different
-        // dates, and the commonest values that are neither
+        // number, as a number written with a comma, as a date in each
+        // family of formats, as two different dates, and the commonest
+        // values that are neither
         "CREATE MACRO gloss.text_shape(t) AS TABLE \
          WITH w AS (SELECT { \
            'kind': min(typeof(COLUMNS(*))), \
            'filled': count(COLUMNS(*)), \
            'numbers': count(TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE)), \
-           'dates_iso': count(try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d'])), \
+           'numbers_with_comma': count(CASE WHEN regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') THEN 1 END), \
+           'dates_iso': count(TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ)), \
+           'dates_compact': count((CASE WHEN length(COLUMNS(*)::VARCHAR) = 8 THEN try_strptime(COLUMNS(*)::VARCHAR, '%Y%m%d') END)), \
            'dates_day_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y'])), \
            'dates_month_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y'])), \
            'dates_month_named': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y'])), \
            'dates_two_readings': count(CASE WHEN try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y']) <> try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y']) THEN 1 END), \
-           'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
-           'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
+           'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
+           'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND NOT regexp_full_match(COLUMNS(*)::VARCHAR, '-?[0-9][0-9., ]*,[0-9., ]*') AND TRY_CAST(COLUMNS(*)::VARCHAR AS TIMESTAMPTZ) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
            FROM query_table(t)) \
-         SELECT name AS column_name, s.filled, s.numbers, s.dates_iso, s.dates_day_first, \
-                s.dates_month_first, s.dates_month_named, s.dates_two_readings, s.other, s.other_commonest \
+         SELECT name AS column_name, s.filled, s.numbers, s.numbers_with_comma, s.dates_iso, s.dates_compact, \
+                s.dates_day_first, s.dates_month_first, s.dates_month_named, s.dates_two_readings, \
+                s.other, s.other_commonest \
          FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR' AND s.other < s.filled"
             .to_string(),
         // how far the values of two columns are the same set: a candidate

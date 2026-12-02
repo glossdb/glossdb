@@ -59,14 +59,16 @@ WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role =
                   JOIN checks k ON k.view_name = e.query
                   WHERE r.col = o.table_name || '.' || c.column_name);
 
--- a loaded table that no query reads
+-- a loaded table that no query reads and no relationship names
 CREATE VIEW gloss.load_not_read AS
 SELECT DISTINCT l.subject AS table_name, l.source AS view_name
 FROM gloss.lineage l
 WHERE l.source_kind = 'query'
   AND EXISTS (SELECT 1 FROM gloss.lineage f WHERE f.query = l.source AND f.source_kind = 'file')
   AND NOT EXISTS (SELECT 1 FROM gloss.lineage e WHERE e.source_kind = 'column'
-                    AND e.source_schema || '.' || e.source_object = l.subject);
+                    AND e.source_schema || '.' || e.source_object = l.subject)
+  AND NOT EXISTS (SELECT 1 FROM gloss.relationship r
+                  WHERE r.to_table = l.subject OR r.from_table = l.subject);
 
 -- a question no person has answered
 CREATE VIEW gloss.question_open AS

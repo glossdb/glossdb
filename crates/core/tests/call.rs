@@ -2335,7 +2335,7 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
              CREATE TABLE s.p AS SELECT * FROM (VALUES (1, 1), (1, 2), (1, 2)) v(a, b); \
              CREATE TABLE s.c AS SELECT * FROM (VALUES (1, 2), (1, 3)) v(a, b); \
              CREATE TABLE s.x AS SELECT * FROM (VALUES \
-               ('1.5', '03/04/2025', 1), ('N/A', '13/04/2025', 2), ('2', '05-Mar-25', 3), ('TBD', NULL, 4), ('N/A', 'soon', 5)) v(amount, day, n);",
+               ('1,5', '03/04/2025', 1), ('N/A', '13/04/2025', 2), ('2', '05-Mar-25', 3), ('TBD', NULL, 4), ('N/A', 'soon', 5)) v(amount, day, n);",
             Some("r1"),
         )
         .await
@@ -2367,8 +2367,8 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
     assert_eq!(
         read(
             &lake_,
-            "SELECT column_name, filled, numbers, dates_day_first, dates_month_first, dates_month_named, \
-                    dates_two_readings, other, other_commonest[1] \
+            "SELECT column_name, filled, numbers + numbers_with_comma, dates_day_first, dates_month_first, \
+                    dates_month_named, dates_two_readings, other, other_commonest[1] \
              FROM gloss.text_shape('s.x') ORDER BY 1"
         )
         .await,
@@ -2516,4 +2516,45 @@ async fn a_load_types_its_columns_and_the_lines_it_cannot_type_are_counted_shown
     assert_eq!(again.brought[0].rejected, Some(0));
     assert_eq!(again.brought[0].inserted, 1);
     assert_eq!(found(&again, "gloss._checks.load_rejected_rows"), Some(0));
+}
+
+#[tokio::test]
+async fn a_kept_table_whose_key_column_is_retyped_or_new_is_written_whole_and_the_call_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    let keep = |select: &str, key: &str| {
+        format!(
+            r#"CREATE OR REPLACE VIEW s._build.v AS SELECT {select} FROM s.t;
+               COMMENT ON VIEW s._build.v IS '{{"table": "s.k", "key": {key}, "reason": "w"}}'"#
+        )
+    };
+    lake_
+        .call(
+            agent(),
+            None,
+            &keep("a::VARCHAR AS a, n::VARCHAR AS n", r#"["a"]"#),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the key column and a value column change their type in one call
+    let retyped = lake_
+        .call(agent(), None, &keep("a, n", r#"["a"]"#), Some("r3"))
+        .await
+        .unwrap();
+    assert!(retyped.brought[0].whole);
+    assert_eq!(retyped.brought[0].retyped.len(), 2);
+    // a key that names a column the table did not have yet
+    let wider = lake_
+        .call(
+            agent(),
+            None,
+            &keep("a, n, a + 1 AS b", r#"["a", "b"]"#),
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wider.brought[0].inserted, 2);
+    assert_eq!(rows_of(&lake_, "s.k").await.len(), 2);
 }
