@@ -101,8 +101,14 @@ Run `gloss.text_shape` on a loaded table before you build on it.
   Then check what no format read:
   `SELECT … WHERE <column> IS NOT NULL AND <source>._build.read_day(<column>) IS NULL`.
 - `dates_two_readings` above zero: these values are a valid date day
-  first and another date month first. The order of the formats decides
-  which, and the data cannot. Ask the owner, with the count.
+  first and another date month first. The column as a whole usually
+  settles it. Where `dates_day_first` equals `filled` and
+  `dates_month_first` is lower, some value has a day above 12 in the
+  first place and the column is day first; the other way round it is
+  month first. One such value per month is enough. Ask the owner, with
+  the counts, only where the data leaves it open: both families read
+  every value, or each reads values the other cannot, which means the
+  column mixes formats.
 
 ## A check of your own
 
