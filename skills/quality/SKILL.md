@@ -1,0 +1,143 @@
+---
+name: quality
+description: Find out what a table must hold and turn it into checks that run at every load - keys, relationships, codes, dates and amounts; what the lake checks by itself once it is stated, which functions it has, and how to write a function, a measure or a check of your own. Use while building, after a load that looks wrong, or when asked how far the data can be trusted.
+---
+
+# Quality
+
+A check that nobody stated a rule for finds little. What carries from
+one delivery to the next is a statement about the data that its owner
+agreed, and the check that follows from it. So the work has three
+steps, in this order:
+
+1. **Find**: measure what the data holds.
+2. **State**: write down what it must hold, as a fact, and put it to
+   the owner where the data cannot settle it.
+3. **Check**: the rule runs after every write, and a call's result
+   names it when it is not green.
+
+A measurement alone proves nothing. A column that is 60 % empty may be
+correct. Say what you measured, state what you assume, and ask.
+
+## What each column is
+
+Decide this first, column by column. It says which findings are worth
+looking for.
+
+| A column is | Look for | State |
+|---|---|---|
+| a key | every row filled, no value twice | `key` on the table |
+| a reference to another table | values the other table does not hold | a row in `gloss.relationship` |
+| a code | the list of values, new and missing ones | `allowed_values` on the column |
+| a date | its formats, its range, gaps between periods | the period it runs up to; the formats it is read with |
+| an amount | its unit, its sign, its smallest and largest value, its sum | `unit`; a tolerance where two figures must agree |
+
+A date is not a code. It groups and joins rows by time; do not list its
+values as allowed values and do not compare its value sets.
+
+## What the lake does once a thing is stated
+
+No view of your own is needed for these. State the fact; the lake
+measures and checks it after every write that changes the table.
+
+| Stated | Check of the lake | Shows |
+|---|---|---|
+| `INSERT INTO gloss.relationship …` | `gloss._checks.relationship_orphans` | the rows whose columns are filled and find no row on the other side |
+| `"required": true` on a column | `gloss._checks.required_empty` | the empty values |
+| `"allowed_values": […]` on a column | `gloss._checks.value_not_allowed` | the rows that hold another value |
+| `"key": […]` on a load or a kept table | the call is refused | two rows with one key |
+
+A relationship that turned out wrong is withdrawn by a newer row for
+the same columns that names no other table.
+
+## Functions for finding
+
+Each takes a table by its name in quotes and columns by their name.
+Several columns go in brackets: `(a, b)`.
+
+| Read | Gives |
+|---|---|
+| `SELECT * FROM gloss.key_candidate` | the columns that are filled in every row and hold no value twice, from the measures the lake has |
+| `SELECT * FROM gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once |
+| `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how many values each side has, how many they share, how many rows of the first lie outside, and a few values of each side alone |
+| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | each key of the first table the second does not hold, with its rows |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: how many values read as a number, as a date in each family of formats, as two different dates, and the commonest values that are neither |
+| `SELECT * FROM gloss.measurement WHERE subject LIKE '<schema>.<table>%'` | per column the empty and distinct values, for numbers `sum`, `min` and `max`, each time the table changed |
+
+**A relationship.** Take a column that looks like a reference and a
+key candidate of the same type. `value_overlap` says whether nearly all
+its rows find their key. State the relationship when the two tables
+mean it, not when the numbers happen to fit: two columns of small
+integers overlap by chance.
+
+**Codes two sources share.** The same function, on a code column of
+each source. Values on one side only are either a mapping that is
+missing or a code that is new. State the mapping as a fact; ask which.
+
+## A column that should be a number or a date
+
+Run `gloss.text_shape` on a loaded table before you build on it.
+
+- `numbers` is nearly `filled` and `other_commonest` shows `N/A`,
+  `TBD`, `-`: these texts stand for no value. The load passes them to
+  its reader, and the column gets its type:
+  `read_csv('<file>', nullstr = gloss.empty_texts())`.
+  Where a source has texts of its own, give it its list, one place for
+  all its loads:
+  `CREATE MACRO <source>._build.empty_texts() AS list_concat(gloss.empty_texts(), ['TBD', 'unknown']);`
+- Dates in more than one format: read them with a function of the
+  source, one format after the other. The engine takes formats as
+  written text only, so the function is where they are stated; a view
+  that calls it has the function in its lineage.
+  `CREATE MACRO <source>._build.read_day(x) AS coalesce(try_strptime(x, '%Y-%m-%d'), try_strptime(x, '%d/%m/%Y'), try_strptime(x, '%d-%b-%y'))::DATE;`
+  Then check what no format read:
+  `SELECT … WHERE <column> IS NOT NULL AND <source>._build.read_day(<column>) IS NULL`.
+- `dates_two_readings` above zero: these values are a valid date day
+  first and another date month first. The order of the formats decides
+  which, and the data cannot. Ask the owner, with the count.
+
+## A check of your own
+
+Write one where the rule needs judgement the lake does not have. The
+view returns the rows that break the rule; it may call a function.
+
+- **A key that is not the kept key**:
+  `CREATE VIEW <schema>._checks.<name> AS SELECT * FROM gloss.key_repeats('<schema>.<table>', (<a>, <b>));`
+- **Two figures that must agree**: a total in one table against the
+  sum of its lines in another, a balance against its movements. Join
+  them and return the rows that differ by more than a tolerance; the
+  tolerance is a stated fact the view reads.
+- **A column against its own history**: a target on a measure,
+  `… WHERE gloss.measured('<schema>.<table>.<column>', 'null_values') > <limit>`.
+- **A delivery that stopped early**: a measure view that returns the
+  newest date as a number, and a check that it moved since the load
+  before (`gloss.drift`).
+
+## Slices
+
+A fault often sits in one store, one channel or one month and is
+invisible in the total. Which columns slice a table is a statement,
+not a default: pick them with the owner. Period and source are nearly
+always two of them.
+
+- Write a measure with `part`: `SELECT <dimension> AS part, <rate> AS value … GROUP BY 1`.
+  Each part then has its own history and its own drift.
+- Compare rates and ratios between slices: a share of empty values, an
+  average price. Compare volumes only with the same slice's own past: a
+  large store sells more than a small one, and that is no finding.
+
+## A function of your own
+
+When you write the same read a third time, make it a function in the
+`_build` of the schema it serves: `CREATE MACRO <schema>._build.<name>(t, k) AS TABLE SELECT … FROM query_table(t) …`.
+`query_table` reads the table a text names; a column is passed by its
+name. The functions of `gloss` are written this way and can be read:
+`SELECT macro_definition FROM duckdb_functions() WHERE schema_name = 'gloss'`.
+A function finds; it becomes a rule only when a check calls it.
+
+## What to say at the end
+
+Per table: what is stated and checked, what you measured and stated as
+an assumption, and what you could not tell. A table with no stated
+relationship, no code list and no check on its amounts is not known to
+be good. Say so.

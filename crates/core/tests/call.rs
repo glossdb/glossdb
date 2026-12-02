@@ -644,9 +644,13 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
         vec![
             text(&["s.t", "row_count", "2"]),
             text(&["s.t.a", "distinct_values", "2"]),
+            text(&["s.t.a", "max", "2"]),
+            text(&["s.t.a", "min", "1"]),
             text(&["s.t.a", "null_values", "0"]),
             text(&["s.t.a", "sum", "3"]),
             text(&["s.t.n", "distinct_values", "2"]),
+            text(&["s.t.n", "max", "96"]),
+            text(&["s.t.n", "min", "2"]),
             text(&["s.t.n", "null_values", "0"]),
             text(&["s.t.n", "sum", "98"]),
         ]
@@ -669,6 +673,7 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
         moved,
         vec![
             ("s.t.n", "distinct_values", Some(2.0), Some(1.0)),
+            ("s.t.n", "max", Some(96.0), Some(2.0)),
             ("s.t.n", "null_values", Some(0.0), Some(1.0)),
             ("s.t.n", "sum", Some(98.0), Some(2.0)),
         ]
@@ -717,7 +722,7 @@ async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_m
         &format!(
             "SELECT s.subject, s.reason, d.subject, d.measure, d.before::BIGINT, d.value::BIGINT \
              FROM gloss.statement s JOIN gloss.drift d ON d.snapshot_id = s.snapshot_id \
-             WHERE s.snapshot_id = {snapshot}"
+             WHERE s.snapshot_id = {snapshot} AND d.measure = 'sum'"
         ),
     )
     .await;
@@ -908,7 +913,7 @@ async fn what_a_decision_moved_is_read_by_the_decision() {
         &lake_,
         &format!(
             "SELECT subject, measure, before::BIGINT, value::BIGINT FROM gloss.decision_effect \
-             WHERE decision_id = '{decision}' ORDER BY ALL"
+             WHERE decision_id = '{decision}' AND measure = 'sum' ORDER BY ALL"
         ),
     )
     .await;
@@ -2347,6 +2352,16 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
         )
         .await,
         vec![text(&["(1, 3)", "1"])]
+    );
+    // two of three values of one column are values of the other
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT a_values, b_values, shared_values, a_rows_outside, a_only::VARCHAR \
+             FROM gloss.value_overlap('s.x', n, 's.c', b)"
+        )
+        .await,
+        vec![text(&["5", "2", "2", "3", "[1, 4, 5]"])]
     );
     // the text columns only, each with what its values read as
     assert_eq!(

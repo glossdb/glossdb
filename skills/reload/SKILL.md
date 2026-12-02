@@ -31,7 +31,9 @@ that reads them up to date and runs the checks.
   history that lost rows, or master data that was rewritten whole, is
   a finding.
 - `checks_not_green`: read the rows of each
-  (`SELECT * FROM <check view>`). Compare with the run before
+  (`SELECT * FROM <check view>`). The lake's own are among them: a
+  stated relationship with rows that find no row on the other side, a
+  required column with empty values, a code outside its stated list. Compare with the run before
   (`gloss.check_result`): what is new in this delivery?
 - `moved`: the measures that moved furthest. `gloss.drift` has all of
   them. A sum that jumped, a column that became empty, a count of
@@ -53,7 +55,10 @@ Then compare the loaded table with itself before the load:
 
 ## What you may change
 
-- Add a check where the delivery shows something no check covers.
+- Add a check where the delivery shows something no check covers
+  (the skill `quality`).
+- A loaded column that changed its type, or a new text in a column of
+  numbers: `gloss.text_shape('<source>.<table>')` shows what it holds.
 - A value that belongs to the delivery, such as the date it runs up
   to, is a stated fact; state the new value with its reason.
 - Change no rule of the model to make a check green. A rule changes

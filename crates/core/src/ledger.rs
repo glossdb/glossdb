@@ -66,6 +66,62 @@ const WHO: &str = "actor_kind VARCHAR, actor VARCHAR, stated_at TIMESTAMPTZ";
 const SUBJECT: &str =
     "subject VARCHAR, schema_name VARCHAR, object_name VARCHAR, column_name VARCHAR";
 
+/// What the lake offers for looking at a table: the texts that stand
+/// for no value in a file, and table macros that take a table by name.
+fn functions() -> Vec<String> {
+    vec![
+        // the texts that stand for no value in a delivered file, for a
+        // load to pass to its reader. A source's own list is a macro of
+        // its `_build` that adds to this one.
+        "CREATE MACRO gloss.empty_texts() AS ['', 'NULL', 'null', 'None', 'NaN', 'nan', 'NA', 'N/A', \
+         'n/a', '#N/A', '#NULL!', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#ERR', \
+         '-', '--', '---', '?', '??']"
+            .to_string(),
+        // what a table's text columns hold: how many values read as a
+        // number, as a date in each family of formats, as two different
+        // dates, and the commonest values that are neither
+        "CREATE MACRO gloss.text_shape(t) AS TABLE \
+         WITH w AS (SELECT { \
+           'kind': min(typeof(COLUMNS(*))), \
+           'filled': count(COLUMNS(*)), \
+           'numbers': count(TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE)), \
+           'dates_iso': count(try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d'])), \
+           'dates_day_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y'])), \
+           'dates_month_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y'])), \
+           'dates_month_named': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y'])), \
+           'dates_two_readings': count(CASE WHEN try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y']) <> try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y']) THEN 1 END), \
+           'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
+           'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
+           FROM query_table(t)) \
+         SELECT name AS column_name, s.filled, s.numbers, s.dates_iso, s.dates_day_first, \
+                s.dates_month_first, s.dates_month_named, s.dates_two_readings, s.other, s.other_commonest \
+         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR'"
+            .to_string(),
+        // how far the values of two columns are the same set: a candidate
+        // for a relationship, or two sources that share their codes
+        "CREATE MACRO gloss.value_overlap(a, ak, b, bk) AS TABLE \
+         WITH l AS (SELECT ak AS v, count(*) AS n FROM query_table(a) WHERE ak IS NOT NULL GROUP BY ALL), \
+              r AS (SELECT DISTINCT bk AS v FROM query_table(b) WHERE bk IS NOT NULL) \
+         SELECT (SELECT count(*) FROM l) AS a_values, (SELECT count(*) FROM r) AS b_values, \
+                (SELECT count(*) FROM l WHERE v IN (FROM r)) AS shared_values, \
+                (SELECT coalesce(sum(n), 0)::BIGINT FROM l WHERE v NOT IN (FROM r)) AS a_rows_outside, \
+                (SELECT list(v::VARCHAR ORDER BY n DESC)[:5] FROM l WHERE v NOT IN (FROM r)) AS a_only, \
+                (SELECT list(v::VARCHAR ORDER BY v)[:5] FROM r WHERE v NOT IN (SELECT v FROM l)) AS b_only"
+            .to_string(),
+        // the keys that repeat: `k` is a column, or several in brackets
+        "CREATE MACRO gloss.key_repeats(t, k) AS TABLE \
+         SELECT k AS key, count(*) AS rows FROM query_table(t) WHERE k IS NOT NULL \
+         GROUP BY ALL HAVING count(*) > 1"
+            .to_string(),
+        // the keys of one table that another does not hold
+        "CREATE MACRO gloss.orphans(c, ck, p, pk) AS TABLE \
+         SELECT ck AS key, count(*) AS rows FROM query_table(c) \
+         WHERE ck IS NOT NULL AND ck NOT IN (SELECT pk FROM query_table(p) WHERE pk IS NOT NULL) \
+         GROUP BY ALL"
+            .to_string(),
+    ]
+}
+
 fn statements() -> Vec<String> {
     let seed = |name: &str, shape: &str, description: &str| {
         format!(
@@ -203,44 +259,6 @@ fn statements() -> Vec<String> {
         "CREATE MACRO gloss.fact(s, k) AS (SELECT value::JSON FROM lake.gloss.statement \
          WHERE subject = s AND key = k ORDER BY stated_at DESC LIMIT 1)"
             .to_string(),
-        // the texts that stand for no value in a delivered file, for a
-        // load to pass to its reader. A source's own list is a macro of
-        // its `_build` that adds to this one.
-        "CREATE MACRO gloss.empty_texts() AS ['', 'NULL', 'null', 'None', 'NaN', 'nan', 'NA', 'N/A', \
-         'n/a', '#N/A', '#NULL!', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#ERR', \
-         '-', '--', '---', '?', '??']"
-            .to_string(),
-        // what a table's text columns hold: how many values read as a
-        // number, as a date in each family of formats, as two different
-        // dates, and the commonest values that are neither
-        "CREATE MACRO gloss.text_shape(t) AS TABLE \
-         WITH w AS (SELECT { \
-           'kind': min(typeof(COLUMNS(*))), \
-           'filled': count(COLUMNS(*)), \
-           'numbers': count(TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE)), \
-           'dates_iso': count(try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d'])), \
-           'dates_day_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y'])), \
-           'dates_month_first': count(try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y'])), \
-           'dates_month_named': count(try_strptime(COLUMNS(*)::VARCHAR, ['%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y'])), \
-           'dates_two_readings': count(CASE WHEN try_strptime(COLUMNS(*)::VARCHAR, ['%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y']) <> try_strptime(COLUMNS(*)::VARCHAR, ['%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y']) THEN 1 END), \
-           'other': count(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*) END), \
-           'other_commonest': approx_top_k(CASE WHEN TRY_CAST(COLUMNS(*)::VARCHAR AS DOUBLE) IS NULL AND try_strptime(COLUMNS(*)::VARCHAR, ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y%m%d', '%d/%m/%Y', '%d.%m.%Y', '%d-%m-%Y', '%m/%d/%Y', '%m.%d.%Y', '%m-%d-%Y', '%d-%b-%y', '%d-%b-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y']) IS NULL THEN COLUMNS(*)::VARCHAR END, 5)} \
-           FROM query_table(t)) \
-         SELECT name AS column_name, s.filled, s.numbers, s.dates_iso, s.dates_day_first, \
-                s.dates_month_first, s.dates_month_named, s.dates_two_readings, s.other, s.other_commonest \
-         FROM (UNPIVOT w ON COLUMNS(*) INTO NAME name VALUE s) WHERE s.kind = 'VARCHAR'"
-            .to_string(),
-        // the keys that repeat: `k` is a column, or several in brackets
-        "CREATE MACRO gloss.key_repeats(t, k) AS TABLE \
-         SELECT k AS key, count(*) AS rows FROM query_table(t) WHERE k IS NOT NULL \
-         GROUP BY ALL HAVING count(*) > 1"
-            .to_string(),
-        // the keys of one table that another does not hold
-        "CREATE MACRO gloss.orphans(c, ck, p, pk) AS TABLE \
-         SELECT ck AS key, count(*) AS rows FROM query_table(c) \
-         WHERE ck IS NOT NULL AND ck NOT IN (SELECT pk FROM query_table(p) WHERE pk IS NOT NULL) \
-         GROUP BY ALL"
-            .to_string(),
         seed(
             CHECK,
             r#"{"rule":"VARCHAR"}"#,
@@ -290,5 +308,8 @@ pub fn present(session: &Session) -> Result<bool, EngineError> {
 
 /// The ledger, created in the open transaction.
 pub fn create(session: &Session) -> Result<(), EngineError> {
-    statements().iter().try_for_each(|sql| session.run(sql))
+    statements()
+        .iter()
+        .chain(&functions())
+        .try_for_each(|sql| session.run(sql))
 }

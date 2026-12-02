@@ -27,6 +27,7 @@ pub const READS: &[&str] = &[
     "key_repeats",
     "orphans",
     "text_shape",
+    "value_overlap",
     "ducklake_current_snapshot",
     "ducklake_last_committed_snapshot",
     "ducklake_list_files",

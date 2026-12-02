@@ -408,7 +408,7 @@ fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(),
 
 /// The measures every table and view has: its rows, and per column the
 /// empty values, the distinct values and, where the values add up,
-/// their sum. One read of the object. A view of the schemas
+/// their sum, the smallest and the largest. One read of the object. A view of the schemas
 /// `quality` and `contract` is measured by how many rows it has.
 fn measure_object(
     session: &Session,
@@ -434,7 +434,11 @@ fn measure_object(
         named.push((subject.clone(), "distinct_values"));
         if NUMERIC.iter().any(|n| kind.starts_with(n)) {
             select.push(format!("sum({quoted})::DOUBLE"));
-            named.push((subject, "sum"));
+            named.push((subject.clone(), "sum"));
+            select.push(format!("min({quoted})::DOUBLE"));
+            named.push((subject.clone(), "min"));
+            select.push(format!("max({quoted})::DOUBLE"));
+            named.push((subject, "max"));
         }
     }
     let read = guarded(session, failing, object, || {

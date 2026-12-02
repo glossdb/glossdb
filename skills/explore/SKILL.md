@@ -43,9 +43,16 @@ A file is read by a load, never by a query (`doc://glossdb/reference.md`,
 - `DESCRIBE <schema>.<table>`, then counts, not rows:
   `SELECT count(*), count(DISTINCT <column>), count(*) FILTER (WHERE <column> IS NULL)`.
 - `gloss.measurement` already holds `row_count` and, per column,
-  `null_values`, `distinct_values` and `sum`.
+  `null_values`, `distinct_values` and, for numbers, `sum`, `min` and
+  `max`.
+- Text columns that should be numbers or dates:
+  `SELECT * FROM gloss.text_shape('<schema>.<table>')`.
 - For a coded column: `SELECT <column>, count(*) … GROUP BY 1 ORDER BY 2 DESC`.
-- A candidate key: `SELECT <columns>, count(*) … GROUP BY ALL HAVING count(*) > 1`.
+- Candidate keys: `SELECT * FROM gloss.key_candidate`.
+- Whether a column refers to another table:
+  `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)`.
+
+The skill `quality` says how a finding becomes a statement and a check.
 
 ## What you leave
 

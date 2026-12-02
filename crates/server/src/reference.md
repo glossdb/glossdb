@@ -107,7 +107,9 @@ gloss._checks                    the checks every lake starts with
    - `moved`: the measures that differ from the time before. Every
      table that changed, and every plain view that reads one, gets
      `row_count` and per column `null_values`, `distinct_values` and,
-     for numbers, `sum`. The answer lists the forty that moved
+     for numbers, `sum`, `min` and `max`. A stated relationship adds
+     `orphan_rows` and stated allowed values add `values_not_allowed`.
+     The answer lists the forty that moved
      furthest; `moved_count` says how many moved, and `moved_all` is
      the read that returns them all.
    - **A target is a check that reads a measure:**
@@ -146,6 +148,13 @@ contract that reads the table.
 State the `key` where the file has one: a later load then updates the
 rows that changed, deletes the rows the source no longer has, and the
 call's result counts both.
+
+A file writes "no value" in many ways (`N/A`, `-`, `#N/A`), and one
+such text makes a column of numbers a column of text. Pass the reader
+the lake's list: `read_csv('<file>', nullstr = gloss.empty_texts())`.
+`SELECT * FROM gloss.text_shape('<source>.<table>')` then says, per
+text column that is left, how many values read as a number or as a
+date, and which do not. The skill `quality` says what to do with each.
 
 A file is named by its whole path: the source's location and what
 follows it. To see which files a source holds, load their names the
@@ -266,6 +275,13 @@ INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, 
 VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<what it says>');
 ```
 
+A stated relationship is checked. After every write that changes one of
+its tables the lake counts the rows whose columns are filled and find
+no row on the other side (`orphan_rows`), and
+`gloss._checks.relationship_orphans` lists the relationships where
+there are any. The newest row for the same columns of the same table
+holds; one that names no other table withdraws the relationship.
+
 ## Who and when
 
 Every row written to `gloss.property`, `gloss.source`, `gloss.load`,
@@ -356,8 +372,11 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
   with a newer decision, and a view that no longer returns an agreed
   column, in name or type, is refused.
 - `unit`, `allowed_values`, `required` and `quality` are stated where a
-  column or a table has them. A check reads them like any fact
-  (`gloss.fact('<contract>.<table>.<column>', 'allowed_values')`).
+  column or a table has them. `required` and `allowed_values` are
+  checked by the lake on any column that states them
+  (`gloss._checks.required_empty`, `gloss._checks.value_not_allowed`).
+  A check of your own reads a term like any fact
+  (`gloss.fact('<contract>.<table>.<column>', 'unit')`).
 
 | Read | Gives |
 |---|---|
@@ -385,6 +404,22 @@ measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 | `SELECT * FROM gloss._checks.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
 | `SELECT * FROM gloss.question_open` | the questions no person has answered |
 | `SELECT * FROM gloss.load_not_read` | the loaded tables no query reads |
+| `SELECT * FROM gloss.key_candidate` | the columns filled in every row with no value twice, as last measured |
+| `SELECT * FROM gloss.relationship_now` | the relationships as they stand |
+| `SELECT * FROM gloss._checks.relationship_orphans` | a check: the stated relationships with rows that find no row on the other side |
+| `SELECT * FROM gloss._checks.required_empty` | a check: the columns stated as required that have empty values |
+| `SELECT * FROM gloss._checks.value_not_allowed` | a check: the columns with stated allowed values that hold another |
+
+The lake has functions for looking at a table. Each takes a table by
+its name in quotes and a column by its name, several in brackets.
+
+| Read | Gives |
+|---|---|
+| `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
+| `SELECT * FROM gloss.text_shape('<schema>.<table>')` | per text column: the values that read as a number, as a date by family of formats, as two different dates, and the commonest that are neither |
+| `SELECT * FROM gloss.key_repeats('<schema>.<table>', (<column>, <column>))` | the keys that occur more than once |
+| `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values |
+| `SELECT * FROM gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the keys of the first table the second does not hold |
 
 ## Not run here
 

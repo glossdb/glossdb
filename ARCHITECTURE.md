@@ -200,8 +200,20 @@ upstream of the column that moved.
 
 **What is measured.** Every table a call changed, and every plain view
 that reads something it changed: its rows, and per column the empty
-values, the distinct values and the sum of numbers. A view whose
-comment carries `measure` adds numbers of its author's own.
+values, the distinct values and, for numbers, the sum, the smallest
+and the largest. A view whose comment carries `measure` adds numbers of
+its author's own.
+
+**What follows from a statement.** A relationship, a required column
+and a list of allowed values are checked without a view per statement.
+The server measures each one when a table it reads changed or when it
+was stated (`orphan_rows` per relationship, `values_not_allowed` per
+column; a required column reads `null_values`), and three checks of
+`gloss._checks` read those measurements. So a lake with a thousand
+relationships has one check, and stating a thing is all an agent does.
+Functions for looking at a table (`text_shape`, `key_repeats`,
+`value_overlap`, `orphans`) and the list of texts that stand for no
+value are macros of `gloss`, made with the ledger.
 
 **A data contract.** A contract is a schema that states `purpose`. Its
 tables are declared before they are built, and a kept view fills a

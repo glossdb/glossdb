@@ -39,8 +39,12 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
 ## The order of work
 
 1. **Load what the target needs, and no more.** One load per file,
-   with its `key` where the file has one. The load selects and names
-   columns; cleaning comes after.
+   with its `key` where the file has one, and with the texts that
+   stand for no value (`nullstr = gloss.empty_texts()`). The load
+   selects and names columns; cleaning comes after. Then read
+   `gloss.text_shape('<source>.<table>')`: a column of numbers or
+   dates that stayed text is cleaned in a step, as the skill
+   `quality` says.
 2. **Shape in views of the contract's `_build`, over the sources'
    tables.** Keep every output, and
    every step worth looking at, as a table (`table` in the view's
@@ -51,11 +55,16 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    fact on the column or table it belongs to, and read it in the view
    with `gloss.fact`. One property per kind of fact; look at
    `gloss.property` first.
-4. **Write the checks.** One for every rule the target requires, in
-   the contract's `_checks`, and one for whatever a later load could
-   break, in the `_checks` of the source it would arrive in: a key that must stay
-   unique, a code outside its list, a reference without its row, a
-   total that must agree between two tables.
+4. **State what the lake checks, and write the checks it cannot.**
+   A reference between tables is a row in `gloss.relationship`; a
+   list of codes is `allowed_values` and a column that is never empty
+   is `required`, on the source's column as much as on the
+   contract's. The lake checks these after every write. Write a check
+   yourself for every other rule the target requires, in the
+   contract's `_checks`, and for whatever a later load could break, in
+   the `_checks` of the source it would arrive in: a key that must
+   stay unique, a total that must agree between two tables, a month
+   that must not be missing. The skill `quality` has the forms.
 5. **Read each call's result.** It says what changed, which checks are
    not green and which measures moved. A check that is not green is
    either a fault in the data, to be reported, or a rule that is wrong,
@@ -101,8 +110,9 @@ result of a call names them when they move.
   you loaded to read yourself may stay; say so in the report.
 - **What waits for a person is in the report.**
   `SELECT * FROM gloss.question_open`.
-- **Every rule of the target has its check**: the key, the required
-  columns, the allowed values, the references between tables.
+- **Every rule of the target has its check**: the key; the required
+  columns and the allowed values, stated; the references between
+  tables, each a row in `gloss.relationship`.
 - **No rule lives in a query alone.** Read your views once more: a
   number, a list of codes, a date pattern or a filter written into one
   is a stated fact that the view should read.
