@@ -50,8 +50,10 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    every step worth looking at, as a table (`table` in the view's
    comment). Read the tables, not the views.
 3. **Whatever shapes a value is a stated fact, and the query reads
-   it.** A unit conversion, a code mapping, a date format, a tolerance,
-   which rows are in and which are out. Declare the property, state the
+   it.** A unit conversion, a code mapping, a tolerance, which rows are
+   in and which are out: what the data does not show and its owner
+   could decide otherwise. What a read of the data shows, such as the
+   formats a date column comes in, is not repeated as a fact. Declare the property, state the
    fact on the column or table it belongs to, and read it in the view
    with `gloss.fact`. One property per kind of fact; look at
    `gloss.property` first.
@@ -114,8 +116,8 @@ result of a call names them when they move.
   columns and the allowed values, stated; the references between
   tables, each a row in `gloss.relationship`.
 - **No rule lives in a query alone.** Read your views once more: a
-  number, a list of codes, a date pattern or a filter written into one
-  is a stated fact that the view should read.
+  number, a list of codes or a filter written into one is a stated
+  fact that the view should read.
 - **The last call's result is read**: the checks that are not green
   are either reported as faults in the data or asked about.
 
