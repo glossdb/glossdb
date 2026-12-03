@@ -631,8 +631,10 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
     let dir = tempfile::tempdir().unwrap();
     let lake_ = open(dir.path()).await;
     let first = lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
-    // nothing to compare the first measurement with
-    assert!(first.moved.is_empty());
+    // nothing to compare the first measurement of a table with; a read
+    // of the lake's own that follows the measures moved with them
+    let moved: Vec<&str> = first.moved.iter().map(|m| m.subject.as_str()).collect();
+    assert_eq!(moved, vec!["gloss.key_candidate"]);
     let stored = read(
         &lake_,
         "SELECT subject, measure, value::BIGINT FROM gloss.measurement \
@@ -669,9 +671,12 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
         .iter()
         .map(|m| (m.subject.as_str(), m.measure.as_str(), m.before, m.now))
         .collect();
+    // the column is no longer filled in every row: one candidate for a
+    // key fewer, counted on the measures this call stored
     assert_eq!(
         moved,
         vec![
+            ("gloss.key_candidate", "row_count", Some(2.0), Some(1.0)),
             ("s.t.n", "distinct_values", Some(2.0), Some(1.0)),
             ("s.t.n", "max", Some(96.0), Some(2.0)),
             ("s.t.n", "null_values", Some(0.0), Some(1.0)),
@@ -2181,6 +2186,67 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
 }
 
 /// The rows of one of the lake's own checks, as it stands.
+#[tokio::test]
+async fn a_contract_shows_its_facts_side_by_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    // a person states the purpose; an agent states two terms, builds the
+    // table, writes a check and asks a question
+    lake_
+        .call(
+            person(),
+            None,
+            r#"CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
+               CREATE TABLE c.t (a INTEGER, n DOUBLE);
+               INSERT INTO gloss.schema_comment (schema_name, comment)
+               VALUES ('c', '{"purpose": "p1", "reason": "w1"}')"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s;
+               CREATE TABLE s.raw AS SELECT * FROM (VALUES (1, 2.0::DOUBLE), (NULL, 3.0)) v(a, n);
+               COMMENT ON COLUMN c.t.a IS '{"required": true, "reason": "w2"}';
+               COMMENT ON COLUMN c.t.n IS '{"unit": "x", "reason": "w2"}';
+               CREATE VIEW c._build.v AS SELECT a, n FROM s.raw;
+               COMMENT ON VIEW c._build.v IS '{"table": "c.t", "reason": "w2"}';
+               CREATE VIEW c._checks.k AS SELECT * FROM c.t WHERE n > 2;
+               COMMENT ON VIEW c._checks.k IS '{"check": {"rule": "k1", "severity": "critical"}, "reason": "w2"}';
+               INSERT INTO gloss.question (subjects, question) VALUES (['c.t.n'], 'q1')"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT contract, terms_decided, terms_measured, terms_assumed, \
+                    terms_open = (SELECT count(*) FROM gloss._checks.item_open), terms_not_holding, \
+                    checks, checks_untested, checks_red_critical, checks_red_major, \
+                    checks_red_minor, checks_failed, questions_open, oldest_question_at IS NOT NULL \
+             FROM gloss.contract_state"
+        )
+        .await,
+        vec![text(&[
+            "c", "1", "1", "1", "true", "1", "1", "1", "1", "0", "0", "0", "1", "true"
+        ])]
+    );
+    // a person answers: nothing waits
+    decided(&lake_, "q1").await;
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT questions_open, oldest_question_at IS NULL FROM gloss.contract_state"
+        )
+        .await,
+        vec![text(&["0", "true"])]
+    );
+}
+
 async fn broken(lake_: &Lake, check: &str) -> Option<String> {
     read(
         lake_,
@@ -2462,6 +2528,18 @@ async fn every_stated_fact_says_what_it_rests_on_and_a_watched_one_whether_it_ho
             row("s.c.t", "allowed_values", "measured", Some("false")),
             row("s.c.t", "required", "measured", Some("false")),
         ]
+    );
+
+    // the count the call stored is of the lake as the call left it:
+    // one assumption, not the four facts before their measures were in
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT value FROM gloss.measurement WHERE subject = 'gloss.assumption' \
+             AND measure = 'row_count' ORDER BY snapshot_id DESC LIMIT 1"
+        )
+        .await,
+        vec![text(&["1.0"])]
     );
 
     // the data is put right: the facts hold, and rest on what they did

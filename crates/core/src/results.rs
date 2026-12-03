@@ -922,11 +922,26 @@ pub fn bring_up_to_date(
     // every table the call changed, and every plain view that reads one
     let now = catalog::objects(session)?;
     let kept_views: BTreeSet<&Subject> = kept.iter().map(|k| &k.view).collect();
+    let measurements = Subject::object(LEDGER, "measurement");
     let mut measured = rejected;
+    // a view that reads the measures is measured once this call's are
+    // stored: before that it would count the lake as it was
+    let mut after_measures = Vec::new();
     for (object, found) in &now {
         // of the ledger, the reads the server made in a call: its tables
         // and the views it is made with are not measured
         if object.schema == LEDGER && !(found.view && graph.views.contains_key(object)) {
+            continue;
+        }
+        if found.view
+            && graph
+                .views
+                .get(object)
+                .is_some_and(|reads| reads.objects.contains(&measurements))
+        {
+            if !kept_views.contains(object) {
+                after_measures.push(object);
+            }
             continue;
         }
         let due = if found.view {
@@ -939,7 +954,6 @@ pub fn bring_up_to_date(
         }
     }
     measured.extend(measure_stated(session, changed, &now)?);
-    let measurements = Subject::object(LEDGER, "measurement");
     if !measured.is_empty() {
         store_measurements(session, &measured)?;
         changed.objects.insert(measurements.clone());
@@ -955,6 +969,15 @@ pub fn bring_up_to_date(
     if !own.is_empty() {
         store_measurements(session, &own)?;
         changed.objects.insert(measurements);
+    }
+    let mut late = Vec::new();
+    for object in after_measures {
+        if changed.reaches(object, graph.views.get(object)) {
+            late.extend(measure_object(session, &mut changed.failing, object)?);
+        }
+    }
+    if !late.is_empty() {
+        store_measurements(session, &late)?;
     }
     for one in kept {
         if let Keeps::Check { rule, severity } = &one.keeps

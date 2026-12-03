@@ -335,7 +335,7 @@ are not listed.
 `gloss.assumption` lists the assumed facts with what depends on each:
 `output_columns`, the columns of outputs the fact flows into;
 `checks`, the checks that read one of them; and `asked`, whether a
-question is about it.
+question names its subject, or the table or schema the subject is in.
 
 ## A relationship between tables
 
@@ -458,6 +458,7 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 | `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on, whether it is agreed (its `basis` is `decided`) and, where the lake watches it, whether it holds |
 | `SELECT * FROM gloss._checks.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
 | `SELECT * FROM gloss._checks.table_not_built` | a check: the tables of a contract no view fills |
+| `SELECT * FROM gloss.contract_state` | each contract as it stands, its facts side by side: how many terms are decided, measured, assumed and open; how many watched terms do not hold; its checks, those not green by severity and those nobody tested; the questions that wait and since when. Nothing is rolled into one figure: what the facts add up to is the owner's to say |
 | `SELECT document FROM gloss.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
 
 ## What the lake says about its own state
