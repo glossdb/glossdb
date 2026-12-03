@@ -496,11 +496,10 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 
 The schema `gloss` holds reads on the lake's own records: lineage,
 stated facts, questions. They are up to date after every call, and the
-result of a call names them: a check of `gloss._checks` under
-`checks_not_green`, the others under `moved` with their `row_count`.
-They are the server's. A team's own checks live in the `_checks` of its
-schemas; a limit on one of these reads is such a check, reading its
-measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
+result of a call names a check of `gloss._checks` under
+`checks_not_green`. They are the server's and are not measured: what
+they hold is read from them. A team's own checks live in the `_checks`
+of its schemas.
 
 | Read | Gives |
 |---|---|

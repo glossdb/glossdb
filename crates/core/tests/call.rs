@@ -626,10 +626,9 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
     let dir = tempfile::tempdir().unwrap();
     let lake_ = open(dir.path()).await;
     let first = lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
-    // nothing to compare the first measurement of a table with; a read
-    // of the lake's own that follows the measures moved with them
-    let moved: Vec<&str> = first.moved.iter().map(|m| m.subject.as_str()).collect();
-    assert_eq!(moved, vec!["gloss.key_candidate"]);
+    // nothing to compare the first measurement of a table with, and
+    // the lake's own reads are not measured
+    assert!(first.moved.is_empty());
     let stored = read(
         &lake_,
         "SELECT subject, measure, value::BIGINT FROM gloss.measurement \
@@ -671,7 +670,6 @@ async fn a_write_stores_the_measures_of_each_column_and_names_those_it_moved() {
     assert_eq!(
         moved,
         vec![
-            ("gloss.key_candidate", "row_count", Some(2.0), Some(1.0)),
             ("s.t.n", "distinct_values", Some(2.0), Some(1.0)),
             ("s.t.n", "max", Some(96.0), Some(2.0)),
             ("s.t.n", "null_values", Some(0.0), Some(1.0)),
@@ -1857,13 +1855,13 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .await
         .unwrap();
     assert_eq!(count("column_without_check").await, "0");
-    let moved: Vec<_> = covered
-        .moved
-        .iter()
-        .filter(|m| m.subject == "gloss.column_without_check")
-        .map(|m| (m.measure.as_str(), m.before, m.now))
-        .collect();
-    assert_eq!(moved, vec![("row_count", Some(1.0), Some(0.0))]);
+    // the lake's own reads are read, not measured
+    assert!(
+        covered
+            .moved
+            .iter()
+            .all(|m| !m.subject.starts_with("gloss."))
+    );
     // a question about the column is about the fact, and waits for a person
     lake_
         .call(
@@ -2670,16 +2668,10 @@ async fn every_stated_fact_says_what_it_rests_on_and_a_watched_one_whether_it_ho
         ]
     );
 
-    // the count the call stored is of the lake as the call left it:
-    // one assumption, not the four facts before their measures were in
+    // with the measures in, one fact is left assumed
     assert_eq!(
-        read(
-            &lake_,
-            "SELECT value FROM gloss.measurement WHERE subject = 'gloss.assumption' \
-             AND measure = 'row_count' ORDER BY snapshot_id DESC LIMIT 1"
-        )
-        .await,
-        vec![text(&["1.0"])]
+        read(&lake_, "SELECT count(*) FROM gloss.assumption").await,
+        vec![text(&["1"])]
     );
 
     // the data is put right: the facts hold, and rest on what they did

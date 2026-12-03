@@ -530,8 +530,7 @@ fn store_measurements(
 
 /// The measures every table and view has: its rows, and per column the
 /// empty values, the distinct values and, where the values add up,
-/// their sum, the smallest and the largest. One read of the object. A view of the schemas
-/// `quality` and `contract` is measured by how many rows it has.
+/// their sum, the smallest and the largest. One read of the object.
 fn measure_object(
     session: &Session,
     taken: &mut Taken,
@@ -542,12 +541,7 @@ fn measure_object(
     };
     let mut select = vec!["count(*)::DOUBLE".to_string()];
     let mut named = vec![(object.clone(), "row_count")];
-    let columns = if tree_and_part(&object.schema).0 == LEDGER {
-        Vec::new()
-    } else {
-        catalog::columns(session, object)?
-    };
-    for (column, kind) in columns {
+    for (column, kind) in catalog::columns(session, object)? {
         let quoted = quote_name(&column);
         let subject = object.with_column(&column);
         select.push(format!("(count(*) - count({quoted}))::DOUBLE"));
@@ -1030,9 +1024,9 @@ fn measure(
     // stored: before that it would count the lake as it was
     let mut after_measures = Vec::new();
     for (object, found) in &now {
-        // of the ledger, the reads the server made in a call: its tables
-        // and the views it is made with are not measured
-        if object.schema == LEDGER && !(found.view && graph.views.contains_key(object)) {
+        // the ledger and the server's own reads are not measured: what
+        // they hold is read from them
+        if tree_and_part(&object.schema).0 == LEDGER {
             continue;
         }
         if found.view
