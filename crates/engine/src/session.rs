@@ -10,7 +10,7 @@ use duckdb_neo::{Parameters, QueryParameter};
 
 use std::sync::Arc;
 
-use crate::{EngineError, LAKE, Stop};
+use crate::{Commit, EngineError, LAKE, Stop};
 
 /// A name as SQL writes it.
 pub fn quote_name(name: &str) -> String {
@@ -239,6 +239,34 @@ impl Session {
     pub fn parsed(&self, sql: &str) -> Result<String, EngineError> {
         self.text("SELECT json_serialize_sql($sql)", &[("sql", sql)])?
             .ok_or_else(|| EngineError::Refused("the engine returned no tree".into()))
+    }
+
+    /// Commit the open transaction with who and why.
+    pub fn commit(&self, commit: &Commit) -> Result<(), EngineError> {
+        let extra = commit.results_of.map_or(String::new(), |of| {
+            format!(", extra_info => '{{\"results_of\": {of}}}'")
+        });
+        self.run(&format!(
+            "CALL {LAKE}.set_commit_message({}, {}{extra})",
+            quote_text(&commit.author),
+            quote_text(&commit.message)
+        ))?;
+        self.run("COMMIT")
+    }
+
+    /// The lake's newest snapshot where it is a write whose checks and
+    /// measures were not stored after it.
+    pub fn unmeasured(&self) -> Result<Option<i64>, EngineError> {
+        Ok(self
+            .text(
+                &format!(
+                    "SELECT snapshot_id::VARCHAR FROM {LAKE}.snapshots() \
+                     WHERE author IS NOT NULL AND commit_extra_info IS NULL \
+                       AND snapshot_id = (SELECT max(snapshot_id) FROM {LAKE}.snapshots())"
+                ),
+                &[],
+            )?
+            .and_then(|id| id.parse().ok()))
     }
 
     /// The lake's newest snapshot.

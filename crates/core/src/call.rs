@@ -18,7 +18,7 @@ use crate::kept::{self, Kept};
 use crate::ledger::LEDGER;
 use crate::lineage::{self, Edge, From, Graph, Role};
 use crate::refusal::{Refusal, refused};
-use crate::results::{self, Brought, Changed, Check, UpToDate};
+use crate::results::{self, Brought, Changed, Check};
 use crate::subject::Subject;
 
 /// A call's statements, one by one. The engine takes no comment on a
@@ -95,6 +95,9 @@ pub struct Called {
     pub brought: Vec<Brought>,
     /// The checks the call ran: those that read something it changed.
     pub checks: Vec<Check>,
+    /// Why the checks and measures of this write are not stored, where
+    /// they are not: the write itself is.
+    pub unmeasured: Option<String>,
     /// Of all checks of the lake as the call leaves it: how many are not
     /// green, and how many are green and tested by nobody.
     pub checks_not_green: u64,
@@ -529,7 +532,12 @@ struct Ran {
     outcomes: Vec<Outcome>,
     stated: usize,
     carried_over: usize,
-    up: UpToDate,
+    brought: Vec<results::Brought>,
+    /// What the stage "measure" works from, after the commit.
+    kept: Vec<Kept>,
+    graph: Graph,
+    changed: Changed,
+    rejected: Vec<results::Measurement>,
     /// The tables whose change feed the answer reads.
     touched: BTreeSet<Subject>,
 }
@@ -542,8 +550,6 @@ pub(crate) struct Call {
     pub reason: Option<String>,
     pub cap: usize,
     ran: Option<Ran>,
-    /// Kept queries that failed while they ran in an earlier try.
-    failing: BTreeMap<Subject, String>,
 }
 
 impl Call {
@@ -561,7 +567,6 @@ impl Call {
             reason,
             cap,
             ran: None,
-            failing: BTreeMap::new(),
         }
     }
 
@@ -629,7 +634,6 @@ impl Call {
                 .collect(),
             views: BTreeSet::new(),
             asked,
-            failing: std::mem::take(&mut self.failing),
         };
         if !stated.is_empty() {
             changed.objects.insert(Subject::object(LEDGER, "statement"));
@@ -643,7 +647,7 @@ impl Call {
         results::validate(session, &kept, &graph, &objects)?;
 
         // bring up to date
-        let up = results::bring_up_to_date(
+        let (brought, rejected) = results::bring_up_to_date(
             session,
             &kept,
             &graph,
@@ -651,9 +655,7 @@ impl Call {
             &objects,
             &kept_here,
             &mut changed,
-        );
-        self.failing = std::mem::take(&mut changed.failing);
-        let up = up?;
+        )?;
         // a kept table brought to its view's columns lost those the view
         // no longer returns, and with them their comments: those facts
         // are withdrawn, and a person's are not an agent's to withdraw
@@ -675,12 +677,17 @@ impl Call {
             outcomes,
             stated: stated.len() + lost.len(),
             carried_over,
-            up,
+            brought,
             touched: changed
                 .objects
-                .into_iter()
+                .iter()
                 .filter(|o| o.schema != LEDGER)
+                .cloned()
                 .collect(),
+            kept,
+            graph,
+            changed,
+            rejected,
         })
     }
 }
@@ -795,18 +802,32 @@ impl Write for Call {
         Ok(Some(Commit {
             author: self.actor.author(),
             message: reason,
+            results_of: None,
         }))
     }
 
-    fn again(&mut self, error: &Refusal) -> bool {
-        error.code() == Some(results::AGAIN)
-    }
-
-    /// The stage "answer": after the commit, what the snapshot changed
-    /// and moved.
+    /// The stages "measure" and "answer", after the commit: the checks
+    /// and measures the write made due, stored in a transaction of
+    /// their own, and what the snapshot changed and moved.
     fn finish(self, session: &Session, snapshot: Option<i64>) -> Called {
         let Some(ran) = self.ran else {
             return Called::default();
+        };
+        // the write is stored; where its results cannot be, the answer
+        // says so
+        let (checks, unmeasured) = match snapshot {
+            Some(snapshot) => match results::after_write(
+                session,
+                snapshot,
+                &ran.kept,
+                &ran.graph,
+                &ran.changed,
+                &ran.rejected,
+            ) {
+                Ok(checks) => (checks, None),
+                Err(e) => (Vec::new(), Some(e.to_string())),
+            },
+            None => (Vec::new(), None),
         };
         let (changed, moved) = match snapshot {
             Some(snapshot) => (
@@ -842,8 +863,9 @@ impl Write for Call {
             checks_green_untested: standing(1),
             stated: ran.stated,
             carried_over: ran.carried_over,
-            brought: ran.up.brought,
-            checks: ran.up.checks,
+            brought: ran.brought,
+            checks,
+            unmeasured,
             moved,
             changed,
         }

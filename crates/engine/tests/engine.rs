@@ -21,6 +21,7 @@ where
         Ok((self.0)(session)?.then(|| Commit {
             author: "a1".into(),
             message: "r1".into(),
+            results_of: None,
         }))
     }
 
@@ -41,6 +42,7 @@ impl Write for Sql {
         Ok(Some(Commit {
             author: "a1".into(),
             message: "r1".into(),
+            results_of: None,
         }))
     }
 
@@ -351,6 +353,7 @@ impl Write for Contested {
         Ok(Some(Commit {
             author: "a1".into(),
             message: "r1".into(),
+            results_of: None,
         }))
     }
 

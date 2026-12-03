@@ -72,14 +72,16 @@ impl Config {
 /// does not hold it yet: the ledger, and the server's own checks and
 /// reads as one call of the server's. A lake has all of it or none.
 #[derive(Default)]
-struct Setup;
+struct Setup {
+    call: Option<call::Call>,
+}
 
 /// Why the server writes what a new lake starts with.
 const SETUP_REASON: &str = "what every lake starts with: the ledger, the checks that follow from a \
      stated fact, the terms of a data contract, and the reads on the lake's own records";
 
 impl Write for Setup {
-    type Output = ();
+    type Output = Result<(), Refusal>;
     type Error = Refusal;
 
     fn run(&mut self, session: &Session) -> Result<Option<Commit>, Refusal> {
@@ -87,22 +89,28 @@ impl Write for Setup {
             return Ok(None);
         }
         ledger::create(session)?;
-        let server = Actor {
-            kind: ActorKind::Server,
-            id: "glossdb".to_string(),
-        };
         let reads = [quality::STATED, contract::READS, quality::READS].join("\n");
-        call::Call::new(
-            server,
+        let call = self.call.insert(call::Call::new(
+            Actor::server(),
             None,
             reads,
             Some(SETUP_REASON.to_string()),
             DEFAULT_ROW_CAP,
-        )
-        .run(session)
+        ));
+        call.run(session)
     }
 
-    fn finish(self, _: &Session, _: Option<i64>) {}
+    /// On a new lake, the measures of what it starts with; on any
+    /// other, those of a write the server was stopped after.
+    fn finish(self, session: &Session, snapshot: Option<i64>) -> Result<(), Refusal> {
+        match self.call {
+            Some(call) => {
+                call.finish(session, snapshot);
+                Ok(())
+            }
+            None => results::catch_up(session),
+        }
+    }
 }
 
 /// The lake, open.
@@ -117,7 +125,7 @@ impl Lake {
     /// the reads of [`quality`] with it.
     pub async fn open(config: Config) -> Result<Lake, Refusal> {
         let engine = Engine::open(config.engine).await?;
-        engine.write(Setup).await?;
+        engine.write(Setup::default()).await??;
         Ok(Lake {
             engine,
             row_cap: config.row_cap,

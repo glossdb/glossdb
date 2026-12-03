@@ -130,6 +130,9 @@ impl Config {
 pub struct Commit {
     pub author: String,
     pub message: String,
+    /// On a commit that stores the checks and measures of a write: the
+    /// snapshot of that write. The lake keeps it with the snapshot.
+    pub results_of: Option<i64>,
 }
 
 /// One write. The engine opens a transaction, runs it, and commits.
@@ -143,16 +146,10 @@ pub trait Write: Send + 'static {
     /// before.
     fn run(&mut self, session: &Session) -> Result<Option<Commit>, Self::Error>;
 
-    /// Whether to run again after `run` gave this error: the write has
-    /// learned something from the run that failed and would do
-    /// otherwise. A statement that fails while it runs ends the
-    /// transaction, so what follows it needs a new one.
-    fn again(&mut self, _error: &Self::Error) -> bool {
-        false
-    }
-
-    /// After the transaction, before the next write: `snapshot` is the
-    /// one this write committed, none where it committed nothing.
+    /// After the transaction, on its connection and before the next
+    /// write: `snapshot` is the one this write committed, none where it
+    /// committed nothing. What it stores, it commits itself
+    /// ([`Session::commit`]).
     fn finish(self, session: &Session, snapshot: Option<i64>) -> Self::Output;
 }
 
@@ -324,15 +321,11 @@ fn open(config: &Config) -> Result<Database, EngineError> {
     })
 }
 
-/// How often a write may ask to run again after a run that failed.
-const AGAIN: u32 = 16;
-
 /// One write on its connection: its transaction, the commit, and the
 /// same again after a conflict.
 fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::Output, W::Error> {
     let mut last = EngineError::Stopped;
     let mut tries = 0;
-    let mut learned = 0;
     while tries <= limits.retries {
         session.run("BEGIN")?;
         let commit = match job.run(session) {
@@ -343,21 +336,11 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
             }
             Err(e) => {
                 let _ = session.run("ROLLBACK");
-                if learned < AGAIN && job.again(&e) {
-                    learned += 1;
-                    continue;
-                }
                 return Err(e);
             }
         };
         let before = session.snapshot()?;
-        let committed = session
-            .run(&format!(
-                "CALL {LAKE}.set_commit_message({}, {})",
-                quote_text(&commit.author),
-                quote_text(&commit.message)
-            ))
-            .and_then(|()| session.run("COMMIT"));
+        let committed = session.commit(&commit);
         match committed {
             Ok(()) => {
                 limits.committed();

@@ -273,15 +273,24 @@ and answers. Any other call is one transaction and adds one snapshot. Its stages
    property and a source declared once, a person's word not replaced
    by an agent, a view kept one way, a view that reads a file a load
    under the location of its declared source.
-6. **Bring up to date.** What lineage names downstream of the call's
-   changes: kept tables by comparison, in the order they read each
-   other; then the measures; then the checks. A kept table whose query
-   now fails, or returns two rows with one key, refuses the call and
-   is named in the refusal: a stored table equals its query at its
-   snapshot. A check or a measure whose query fails is recorded as a
-   finding.
+6. **Bring up to date.** The kept tables that lineage names downstream
+   of the call's changes, by comparison, in the order they read each
+   other. A kept table whose query now fails, or returns two rows with
+   one key, refuses the call and is named in the refusal: a stored
+   table equals its query at its snapshot.
 7. **Commit**, with the caller and the reason.
-8. **Answer.** The snapshot, the facts stated, the kept tables brought
+8. **Measure**, after the commit, on the call's connection and before
+   the next write: the measures and the checks that lineage names
+   downstream of the call's changes. Each is read by itself first, so
+   one whose query fails ends nothing and is recorded as a finding.
+   Then one transaction of the server's stores all results, each with
+   the snapshot of the write in `snapshot_id`; the lake's snapshot of
+   that transaction says whose results it holds. A read that depends
+   on results stored here (a check on a measure) runs inside that
+   transaction. A lake whose newest snapshot is a write without
+   results, because the server was stopped between the two, is
+   measured whole when it is opened.
+9. **Answer.** The snapshot, the facts stated, the kept tables brought
    up to date, from the change feed what changed in each table, the
    checks run that are not green, the measures that moved.
 
@@ -339,11 +348,10 @@ Where it does not hold:
   to date in every call that writes. Read down to columns are, beside
   the plain operators, a recursive expression, a `VALUES` list and a table function over the
   rows of a subquery (`unnest` of a list a fact holds).
-- **A check or a measure whose query fails while it runs** ends the
-  transaction (the engine's rule), so the call is run again from the
-  start with that query left out and its error stored as its result:
-  such a call costs twice. A kept table whose view fails refuses the
-  call.
+- **A write and its results are two snapshots.** The lake read as of
+  the write's snapshot shows the results of the write before it.
+- **A write that leaves nothing to measure** has no results snapshot:
+  a lake stopped right after one is measured whole when it opens.
 - **A macro's body is not in the lineage**, only that a view calls
   the macro. Which macro a macro calls is not known, so a call that
   creates, replaces or drops any macro brings up to date every kept

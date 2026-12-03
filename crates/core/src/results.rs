@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glossdb_engine::{LAKE, Session, quote_name, quote_text};
+use glossdb_engine::{Commit, LAKE, Session, quote_name, quote_text};
+
+use crate::actor::Actor;
 
 use crate::catalog::{self, Object};
 use crate::kept::{Keeps, Kept};
@@ -64,7 +66,7 @@ pub struct Brought {
 }
 
 /// What a call changed, as far as a kept query can depend on it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Changed {
     /// Tables and views whose rows or shape changed.
     pub objects: BTreeSet<Subject>,
@@ -74,41 +76,49 @@ pub struct Changed {
     pub views: BTreeSet<Subject>,
     /// Loads a row of `gloss.load` asked for.
     pub asked: BTreeSet<Subject>,
-    /// Checks, measures and plain views whose query failed while it ran
-    /// in an earlier try of this call, each with the engine's error.
-    /// Such a failure ends the transaction, so the call is run again
-    /// and the query is not: its error is its result.
-    pub failing: BTreeMap<Subject, String>,
 }
 
-/// Run the read of a check or a measure on `subject`. Answers its rows,
-/// or the engine's error as text where the read fails. Where the
-/// failure ended the transaction, the call is refused to be run again
-/// with the failure known.
-fn guarded<T>(
-    session: &Session,
-    failing: &mut BTreeMap<Subject, String>,
-    subject: &Subject,
-    read: impl FnOnce() -> Result<T, glossdb_engine::EngineError>,
-) -> Result<Result<T, String>, Refusal> {
-    if let Some(error) = failing.get(subject) {
-        return Ok(Err(error.clone()));
-    }
-    match read() {
-        Ok(rows) => Ok(Ok(rows)),
-        Err(e) if session.run("SELECT 1").is_err() => {
-            failing.insert(subject.clone(), e.to_string());
-            Err(refused(
-                AGAIN,
-                format!("the query of {subject} failed while it ran: {e}"),
-            ))
+/// A read's rows as text.
+type Texts = Vec<Vec<Option<String>>>;
+
+/// The first cell of a read.
+fn first(rows: Texts) -> Option<String> {
+    rows.into_iter().next()?.into_iter().next()?
+}
+
+/// The reads of the checks and measures of one write, each with its rows
+/// or with the engine's error. They are taken twice: first each by
+/// itself, where a failure ends nothing, and nothing is stored; then
+/// inside the transaction that stores them, where a read taken before
+/// is not run again.
+#[derive(Default)]
+pub struct Taken {
+    known: BTreeMap<String, Result<Texts, String>>,
+    storing: bool,
+}
+
+/// The code of the refusal after which the results are stored again: a
+/// read failed inside the transaction and ended it. Its error is known
+/// now and is its result.
+const AGAIN: &str = "store_again";
+
+impl Taken {
+    /// The rows of `sql`, or the engine's error as text.
+    fn read(&mut self, session: &Session, sql: &str) -> Result<Result<Texts, String>, Refusal> {
+        if let Some(known) = self.known.get(sql) {
+            return Ok(known.clone());
         }
-        Err(e) => Ok(Err(e.to_string())),
+        let read = session.texts(sql, &[]).map_err(|e| e.to_string());
+        self.known.insert(sql.to_string(), read.clone());
+        match read {
+            Err(e) if self.storing && session.run("SELECT 1").is_err() => Err(refused(
+                AGAIN,
+                format!("a read failed while the results were stored: {e}"),
+            )),
+            read => Ok(read),
+        }
     }
 }
-
-/// The code of the refusal after which a call is run again.
-pub const AGAIN: &str = "run_again";
 
 impl Changed {
     fn reaches(&self, view: &Subject, reads: Option<&Reads>) -> bool {
@@ -450,7 +460,8 @@ const NUMERIC: &[&str] = &[
 ];
 
 /// One stored number, or why there is none.
-struct Measurement {
+#[derive(Debug, Clone)]
+pub struct Measurement {
     subject: Subject,
     measure: String,
     part: String,
@@ -458,12 +469,20 @@ struct Measurement {
     error: Option<String>,
 }
 
-fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(), Refusal> {
+fn store_measurements(
+    session: &Session,
+    taken: &Taken,
+    snapshot: i64,
+    measured: &[Measurement],
+) -> Result<(), Refusal> {
+    if !taken.storing {
+        return Ok(());
+    }
     let rows: Vec<String> = measured
         .iter()
         .map(|m| {
             format!(
-                "({}, {}, {}, {}, {}, {}, {}, {}, now())",
+                "({}, {}, {}, {}, {}, {}, {}, {}, now(), {snapshot})",
                 quote_text(&m.subject.to_string()),
                 quote_text(&m.subject.schema),
                 text(m.subject.object.as_deref()),
@@ -492,7 +511,7 @@ fn store_measurements(session: &Session, measured: &[Measurement]) -> Result<(),
 /// `quality` and `contract` is measured by how many rows it has.
 fn measure_object(
     session: &Session,
-    failing: &mut BTreeMap<Subject, String>,
+    taken: &mut Taken,
     object: &Subject,
 ) -> Result<Vec<Measurement>, Refusal> {
     let Some(from) = object.from() else {
@@ -521,9 +540,10 @@ fn measure_object(
             named.push((subject, "max"));
         }
     }
-    let read = guarded(session, failing, object, || {
-        session.texts(&format!("SELECT {} FROM {from}", select.join(", ")), &[])
-    })?;
+    let read = taken.read(
+        session,
+        &format!("SELECT {} FROM {from}", select.join(", ")),
+    )?;
     Ok(match read {
         Ok(rows) => named
             .into_iter()
@@ -554,7 +574,8 @@ fn measure_object(
 /// reads changed, or when it was stated in this call.
 fn measure_stated(
     session: &Session,
-    changed: &mut Changed,
+    taken: &mut Taken,
+    changed: &Changed,
     now: &BTreeMap<Subject, Object>,
 ) -> Result<Vec<Measurement>, Refusal> {
     let mut measured = Vec::new();
@@ -643,18 +664,12 @@ fn measure_stated(
             ));
             continue;
         }
-        // the same relationship in a call that is run again, whatever id it gets
-        let at = from.with_column(&format!("relationship {from_columns}"));
-        measured.push(
-            match guarded(session, &mut changed.failing, &at, || {
-                session.text(&sql, &[])
-            })? {
-                Ok(value) => one(value, None),
-                Err(e) => one(None, Some(e)),
-            },
-        );
+        measured.push(match taken.read(session, &sql)? {
+            Ok(rows) => one(first(rows), None),
+            Err(e) => one(None, Some(e)),
+        });
     }
-    measure_values(session, changed, now, &mut measured)?;
+    measure_values(session, taken, changed, now, &mut measured)?;
     Ok(measured)
 }
 
@@ -692,7 +707,8 @@ const VALUE_RULES: [(&str, &str, Breaks); 4] = [
 /// the fact was stated.
 fn measure_values(
     session: &Session,
-    changed: &mut Changed,
+    taken: &mut Taken,
+    changed: &Changed,
     now: &BTreeMap<Subject, Object>,
     measured: &mut Vec<Measurement>,
 ) -> Result<(), Refusal> {
@@ -757,9 +773,7 @@ fn measure_values(
              UNION ALL SELECT '', coalesce(sum(n), 0) FROM o",
             breaks(&quoted, &quote_text(stated), &kind)
         );
-        match guarded(session, &mut changed.failing, &subject, || {
-            session.texts(&sql, &[])
-        })? {
+        match taken.read(session, &sql)? {
             Ok(rows) => {
                 let last = rows.len().saturating_sub(1);
                 for (i, row) in rows.into_iter().enumerate() {
@@ -783,7 +797,7 @@ fn measure_values(
 /// The numbers a view that carries `measure` returns.
 fn measure_view(
     session: &Session,
-    failing: &mut BTreeMap<Subject, String>,
+    taken: &mut Taken,
     view: &Subject,
     of: &Subject,
 ) -> Result<Vec<Measurement>, Refusal> {
@@ -805,12 +819,10 @@ fn measure_view(
         value,
         error,
     };
-    let read = guarded(session, failing, view, || {
-        session.texts(
-            &format!("SELECT {part}, value::DOUBLE FROM {from} ORDER BY 1"),
-            &[],
-        )
-    })?;
+    let read = taken.read(
+        session,
+        &format!("SELECT {part}, value::DOUBLE FROM {from} ORDER BY 1"),
+    )?;
     Ok(match read {
         Ok(rows) => rows
             .into_iter()
@@ -826,40 +838,40 @@ fn measure_view(
 /// One check, run and stored: the rows it returns break its rule.
 fn check(
     session: &Session,
-    failing: &mut BTreeMap<Subject, String>,
+    taken: &mut Taken,
+    snapshot: i64,
     view: &Subject,
     rule: Option<&str>,
     severity: Option<&str>,
 ) -> Result<Check, Refusal> {
     let from = view.from().unwrap_or_default();
-    let counted = guarded(session, failing, view, || {
-        session.text(&format!("SELECT count(*) FROM {from}"), &[])
-    })?;
-    let (broken_rows, error) = match counted {
-        Ok(n) => (n.and_then(|n| n.parse::<u64>().ok()), None),
+    let (broken_rows, error) = match taken.read(session, &format!("SELECT count(*) FROM {from}"))? {
+        Ok(rows) => (first(rows).and_then(|n| n.parse::<u64>().ok()), None),
         Err(e) => (None, Some(e)),
     };
     let sample = match broken_rows {
-        Some(n) if n > 0 => session
-            .text(
+        Some(n) if n > 0 => taken
+            .read(
+                session,
                 &format!("SELECT to_json(list(t))::VARCHAR FROM (SELECT * FROM {from} LIMIT 5) t"),
-                &[],
-            )
+            )?
             .ok()
-            .flatten(),
+            .and_then(first),
         _ => None,
     };
-    session.run(&format!(
-        "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ({}, {}, {}, {}, {}, {}, {}, {}, now())",
-        quote_text(&view.to_string()),
-        quote_text(&view.schema),
-        text(view.object.as_deref()),
-        text(rule),
-        text(severity),
-        broken_rows.map_or("NULL".to_string(), |n| n.to_string()),
-        text(sample.as_deref()),
-        text(error.as_deref()),
-    ))?;
+    if taken.storing {
+        session.run(&format!(
+            "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ({}, {}, {}, {}, {}, {}, {}, {}, now(), {snapshot})",
+            quote_text(&view.to_string()),
+            quote_text(&view.schema),
+            text(view.object.as_deref()),
+            text(rule),
+            text(severity),
+            broken_rows.map_or("NULL".to_string(), |n| n.to_string()),
+            text(sample.as_deref()),
+            text(error.as_deref()),
+        ))?;
+    }
     Ok(Check {
         view: view.to_string(),
         broken_rows,
@@ -870,16 +882,11 @@ fn check(
     })
 }
 
-/// What the stage did.
-#[derive(Debug, Default)]
-pub struct UpToDate {
-    pub brought: Vec<Brought>,
-    pub checks: Vec<Check>,
-}
-
-/// The stage. `before` is the lineage as the call found it, `graph` the
-/// lineage and `objects` the catalog as its statements left them;
-/// `made` are the kept tables the call created while it ran.
+/// The kept tables of a call, brought up to date inside its
+/// transaction, with the lines each load rejected. `before` is the
+/// lineage as the call found it, `graph` the lineage and `objects` the
+/// catalog as its statements left them; `made` are the kept tables the
+/// call created while it ran.
 pub fn bring_up_to_date(
     session: &Session,
     kept: &[Kept],
@@ -888,8 +895,8 @@ pub fn bring_up_to_date(
     objects: &BTreeMap<Subject, Object>,
     made: &BTreeSet<Subject>,
     changed: &mut Changed,
-) -> Result<UpToDate, Refusal> {
-    let mut done = UpToDate::default();
+) -> Result<(Vec<Brought>, Vec<Measurement>), Refusal> {
+    let mut done = Vec::new();
     let mut rejected = Vec::new();
     for one in ordered(kept, graph)? {
         let Keeps::Table { table, key, source } = &one.keeps else {
@@ -959,15 +966,43 @@ pub fn bring_up_to_date(
                 error: None,
             });
         }
-        done.brought.push(brought);
+        done.push(brought);
     }
-    session.run("DROP TABLE IF EXISTS temp.main.glossdb_fresh")?;
 
+    session.run("DROP TABLE IF EXISTS temp.main.glossdb_fresh")?;
+    Ok((done, rejected))
+}
+
+/// The measures and checks that are due after a write, read and, where
+/// `taken` stores, written with the snapshot they describe. A read that
+/// depends on results stored here is taken only while storing.
+fn measure(
+    session: &Session,
+    taken: &mut Taken,
+    snapshot: i64,
+    kept: &[Kept],
+    graph: &Graph,
+    mut changed: Changed,
+    rejected: &[Measurement],
+) -> Result<Vec<Check>, Refusal> {
+    let changed = &mut changed;
+    let results = [
+        Subject::object(LEDGER, "measurement"),
+        Subject::object(LEDGER, "check_result"),
+    ];
+    // a view that reads no stored result gives the same rows before
+    // and while the results are stored
+    let apart = |view: &Subject| {
+        graph.views.get(view).is_some_and(|reads| {
+            !reads.unread && !results.iter().any(|r| reads.objects.contains(r))
+        })
+    };
+    let mut checks = Vec::new();
     // every table the call changed, and every plain view that reads one
     let now = catalog::objects(session)?;
     let kept_views: BTreeSet<&Subject> = kept.iter().map(|k| &k.view).collect();
     let measurements = Subject::object(LEDGER, "measurement");
-    let mut measured = rejected;
+    let mut measured = rejected.to_vec();
     // a view that reads the measures is measured once this call's are
     // stored: before that it would count the lake as it was
     let mut after_measures = Vec::new();
@@ -994,49 +1029,134 @@ pub fn bring_up_to_date(
             changed.objects.contains(object)
         };
         if due {
-            measured.extend(measure_object(session, &mut changed.failing, object)?);
+            measured.extend(measure_object(session, taken, object)?);
         }
     }
-    measured.extend(measure_stated(session, changed, &now)?);
+    measured.extend(measure_stated(session, taken, changed, &now)?);
     if !measured.is_empty() {
-        store_measurements(session, &measured)?;
+        store_measurements(session, taken, snapshot, &measured)?;
         changed.objects.insert(measurements.clone());
     }
     let mut own = Vec::new();
     for one in kept {
         if let Keeps::Measure { of } = &one.keeps
             && changed.reaches(&one.view, graph.views.get(&one.view))
+            && (taken.storing || apart(&one.view))
         {
-            own.extend(measure_view(session, &mut changed.failing, &one.view, of)?);
+            own.extend(measure_view(session, taken, &one.view, of)?);
         }
     }
     if !own.is_empty() {
-        store_measurements(session, &own)?;
+        store_measurements(session, taken, snapshot, &own)?;
         changed.objects.insert(measurements);
     }
     let mut late = Vec::new();
     for object in after_measures {
-        if changed.reaches(object, graph.views.get(object)) {
-            late.extend(measure_object(session, &mut changed.failing, object)?);
+        if taken.storing && changed.reaches(object, graph.views.get(object)) {
+            late.extend(measure_object(session, taken, object)?);
         }
     }
     if !late.is_empty() {
-        store_measurements(session, &late)?;
+        store_measurements(session, taken, snapshot, &late)?;
     }
     for one in kept {
         if let Keeps::Check { rule, severity } = &one.keeps
             && changed.reaches(&one.view, graph.views.get(&one.view))
+            && (taken.storing || apart(&one.view))
         {
-            done.checks.push(check(
+            checks.push(check(
                 session,
-                &mut changed.failing,
+                taken,
+                snapshot,
                 &one.view,
                 rule.as_deref(),
                 severity.as_deref(),
             )?);
         }
     }
-    Ok(done)
+    Ok(checks)
+}
+
+/// The stage "measure", after the commit of a write and on its
+/// connection: the measures and checks the write made due, for the
+/// snapshot it committed. Each read is taken by itself first, so one
+/// that fails ends nothing; then one transaction stores all results,
+/// the failing ones with their error.
+pub fn after_write(
+    session: &Session,
+    snapshot: i64,
+    kept: &[Kept],
+    graph: &Graph,
+    changed: &Changed,
+    rejected: &[Measurement],
+) -> Result<Vec<Check>, Refusal> {
+    let mut taken = Taken::default();
+    measure(
+        session,
+        &mut taken,
+        snapshot,
+        kept,
+        graph,
+        changed.clone(),
+        rejected,
+    )?;
+    taken.storing = true;
+    loop {
+        let known = taken.known.len();
+        session.run("BEGIN")?;
+        let stored = measure(
+            session,
+            &mut taken,
+            snapshot,
+            kept,
+            graph,
+            changed.clone(),
+            rejected,
+        )
+        .and_then(|checks| {
+            session.commit(&Commit {
+                author: Actor::server().author(),
+                message: format!("the checks and measures of snapshot {snapshot}"),
+                results_of: Some(snapshot),
+            })?;
+            Ok(checks)
+        });
+        match stored {
+            Ok(checks) => return Ok(checks),
+            Err(e) => {
+                let _ = session.run("ROLLBACK");
+                // a read that failed inside is known now: the next run
+                // does not take it again
+                if e.code() != Some(AGAIN) || taken.known.len() == known {
+                    return Err(e);
+                }
+            }
+        }
+    }
+}
+
+/// On a lake whose newest snapshot is a write without its results (the
+/// server was stopped between the two): everything is measured and
+/// checked as the lake stands.
+pub fn catch_up(session: &Session) -> Result<(), Refusal> {
+    let Some(snapshot) = session.unmeasured()? else {
+        return Ok(());
+    };
+    let comments = catalog::comments(session)?;
+    let objects = catalog::objects(session)?;
+    let kept = crate::kept::kept(&comments, &objects)?;
+    let graph = Graph::load(session)?;
+    let changed = Changed {
+        views: objects
+            .iter()
+            .filter(|(_, o)| o.view)
+            .map(|(s, _)| s.clone())
+            .collect(),
+        objects: objects.into_keys().collect(),
+        ..Changed::default()
+    };
+    after_write(session, snapshot, &kept, &graph, &changed, &[])?;
+    Ok(())
 }
 
 /// The rules on kept queries, on the state the call leaves: a measure

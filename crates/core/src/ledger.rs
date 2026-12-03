@@ -4,7 +4,10 @@
 //! Every row carries the snapshot that wrote it without a column for it:
 //! the lake adds `snapshot_id` to every row of every table. A row of a
 //! transaction that is still open has none yet, so a read that wants the
-//! newest row orders `snapshot_id DESC NULLS FIRST`.
+//! newest row orders `snapshot_id DESC NULLS FIRST`. A measurement and a
+//! check's result are stored after the write they describe, in a
+//! snapshot of their own: their `snapshot_id` is a column, and it names
+//! the snapshot of the write.
 
 use glossdb_engine::{EngineError, LAKE, Session};
 use glossdb_plan::{FactTable, Name};
@@ -212,13 +215,13 @@ fn statements() -> Vec<String> {
         // why it could not run
         "CREATE TABLE gloss.check_result (check_view VARCHAR, schema_name VARCHAR, \
          object_name VARCHAR, rule VARCHAR, severity VARCHAR, broken_rows BIGINT, sample VARCHAR, error VARCHAR, \
-         checked_at TIMESTAMPTZ)"
+         checked_at TIMESTAMPTZ, snapshot_id BIGINT)"
             .to_string(),
         // a measurement: one number about a subject, or about one part
         // of it; or why the measure could not run
         format!(
             "CREATE TABLE gloss.measurement ({SUBJECT}, measure VARCHAR, part VARCHAR, \
-             value DOUBLE, error VARCHAR, measured_at TIMESTAMPTZ)"
+             value DOUBLE, error VARCHAR, measured_at TIMESTAMPTZ, snapshot_id BIGINT)"
         ),
         // lineage: what is in an object or in one of its columns. `role`
         // says whether the source flows into the value or decides the

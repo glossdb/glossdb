@@ -272,7 +272,7 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
 async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
     let dir = tempfile::tempdir().unwrap();
     let lake_ = open(dir.path()).await;
-    let asked = lake_
+    lake_
         .call(
             agent(),
             None,
@@ -293,6 +293,7 @@ async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
         assert_eq!(row[0], text(&["true", "agent", "a1", "true"]), "{table}");
     }
     // a person answers and approves; the approval names the snapshot they saw
+    let seen = read(&lake_, "SELECT max(snapshot_id) FROM lake.snapshots()").await[0][0].clone();
     lake_
         .call(
             person(),
@@ -310,13 +311,7 @@ async fn a_row_a_caller_writes_is_stamped_with_who_and_when() {
     .await;
     assert_eq!(decided[0], text(&["person", "p1", "q1"]));
     let approved = read(&lake_, "SELECT actor_kind, snapshot_id FROM gloss.approval").await;
-    assert_eq!(
-        approved[0],
-        vec![
-            Some("person".to_string()),
-            asked.snapshot.map(|s| s.to_string())
-        ]
-    );
+    assert_eq!(approved[0], vec![Some("person".to_string()), seen]);
 }
 
 #[tokio::test]
@@ -1651,6 +1646,116 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
     .await;
     assert_eq!(state[0][2], Some("true".to_string()));
     assert_eq!(state[1][..2], text(&["s._checks.d", "1"])[..]);
+    // the write is one snapshot; its results follow in one of their
+    // own, which the lake marks, and each result names the write
+    let write = called.snapshot.unwrap();
+    let after = read(
+        &lake_,
+        &format!(
+            "SELECT snapshot_id - {write}, author, commit_extra_info::JSON->>'results_of' \
+             FROM lake.snapshots() WHERE snapshot_id > {write}"
+        ),
+    )
+    .await;
+    assert_eq!(
+        after,
+        vec![vec![
+            Some("1".to_string()),
+            Some("server:glossdb".to_string()),
+            Some(write.to_string())
+        ]]
+    );
+    let named = read(
+        &lake_,
+        "SELECT DISTINCT snapshot_id FROM gloss.check_result WHERE check_view LIKE 's.%'",
+    )
+    .await;
+    assert_eq!(named, vec![vec![Some(write.to_string())]]);
+    assert_eq!(called.unmeasured, None);
+}
+
+/// A write as the engine commits it, without the stage that measures:
+/// what a server leaves that is stopped right after the commit.
+struct Unmeasured(&'static str);
+
+impl glossdb_engine::Write for Unmeasured {
+    type Output = Option<i64>;
+    type Error = glossdb_engine::EngineError;
+
+    fn run(
+        &mut self,
+        session: &glossdb_engine::Session,
+    ) -> Result<Option<glossdb_engine::Commit>, Self::Error> {
+        session.run(self.0)?;
+        Ok(Some(glossdb_engine::Commit {
+            author: "agent:a1".into(),
+            message: "r2".into(),
+            results_of: None,
+        }))
+    }
+
+    fn finish(self, _: &glossdb_engine::Session, snapshot: Option<i64>) -> Option<i64> {
+        snapshot
+    }
+}
+
+#[tokio::test]
+async fn a_write_the_server_was_stopped_after_is_measured_when_the_lake_opens_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._checks; CREATE TABLE s.t AS SELECT 1 AS n;
+               CREATE VIEW s._checks.c AS SELECT * FROM s.t WHERE n > 1;
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "major"}, "reason": "w1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    lake_.close().await;
+    drop(lake_);
+    let engine = glossdb_engine::Engine::open(Config::directory(dir.path()).engine)
+        .await
+        .unwrap();
+    let write = engine
+        .write(Unmeasured("INSERT INTO s.t VALUES (2), (3)"))
+        .await
+        .unwrap()
+        .unwrap();
+    engine.close().await;
+    drop(engine);
+
+    let lake_ = open(dir.path()).await;
+    let rows = read(
+        &lake_,
+        "SELECT value::BIGINT, snapshot_id FROM gloss.measurement \
+         WHERE subject = 's.t' AND measure = 'row_count' ORDER BY snapshot_id DESC LIMIT 1",
+    )
+    .await;
+    assert_eq!(
+        rows[0],
+        vec![Some("3".to_string()), Some(write.to_string())]
+    );
+    let check = read(
+        &lake_,
+        "SELECT broken_rows, snapshot_id FROM gloss.check_state WHERE check_view = 's._checks.c'",
+    )
+    .await;
+    assert_eq!(
+        check[0],
+        vec![Some("2".to_string()), Some(write.to_string())]
+    );
+    // opened once more, nothing is due
+    let snapshots = read(&lake_, "SELECT count(*) FROM lake.snapshots()").await;
+    lake_.close().await;
+    drop(lake_);
+    let lake_ = open(dir.path()).await;
+    assert_eq!(
+        read(&lake_, "SELECT count(*) FROM lake.snapshots()").await,
+        snapshots
+    );
 }
 
 #[tokio::test]

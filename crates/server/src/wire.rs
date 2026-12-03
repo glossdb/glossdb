@@ -158,6 +158,7 @@ pub fn closing(called: &Called) -> Value {
             }))
             .collect::<Vec<_>>(),
         "checks_run": called.checks.len(),
+        "not_measured": called.unmeasured,
         "checks_not_green": open_checks(&called.checks),
         "checks_in_lake": json!({
             "not_green": called.checks_not_green,

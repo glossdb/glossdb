@@ -26,6 +26,14 @@ pub struct Actor {
 }
 
 impl Actor {
+    /// The server itself.
+    pub fn server() -> Actor {
+        Actor {
+            kind: ActorKind::Server,
+            id: "glossdb".to_string(),
+        }
+    }
+
     /// The author a snapshot records: `agent:<id>`, `person:<id>` or `server:<id>`.
     pub fn author(&self) -> String {
         format!("{}:{}", self.kind.as_str(), self.id)

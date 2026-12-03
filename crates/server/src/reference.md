@@ -54,10 +54,15 @@ gloss._checks                    the checks every lake starts with
    call is stored, or none: one statement that fails takes the call
    with it. `BEGIN` and `COMMIT` are not written. A call holds what
    belongs together. What a call states is recorded when its
-   statements have run: its facts, its measures and the results of its
-   checks are in the call's result and in the reads of `gloss` from
-   the next call on. A read of `gloss` in the same call shows the lake
-   as it was before.
+   statements have run. Its measures and the results of its checks are
+   taken right after the commit and stored in a snapshot of the
+   server's own that follows it; each names the call's snapshot in
+   `snapshot_id`. They are in the call's result and in the reads of
+   `gloss` from the next call on. A check or a measure that fails is
+   stored with its error and costs the call nothing. Where they could
+   not be stored at all, the call's result says so in `not_measured`:
+   the write itself is stored. A read of `gloss` in the same call
+   shows the lake as it was before.
 2. **A call that changes anything carries a `reason`.** One sentence,
    for the person who reads the history later. The lake records the
    caller and the reason with the change.
