@@ -195,6 +195,128 @@ async fn a_write_that_finds_the_queue_full_is_refused_at_once() {
     assert!(waiting.await.unwrap().unwrap().is_some());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_past_the_deadline_is_stopped_and_stores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = lake(dir.path(), |c| c.deadline = Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let long = "SELECT count(*) FROM range(100000000000) r(i) WHERE hash(i) % 7 = 3";
+    let read = engine.read(move |s| s.text(long, &[])).await;
+    assert_eq!(read, Err(EngineError::Deadline));
+    // a write is stopped inside its transaction: nothing of it is kept
+    let write = engine
+        .write(Job(move |s: &Session| {
+            s.run("INSERT INTO s.t VALUES (7, 7)")?;
+            s.run(long).map(|()| true)
+        }))
+        .await;
+    assert_eq!(write, Err(EngineError::Deadline));
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        cell(&engine, "SELECT count(*) FROM s.t WHERE a = 7")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    // the next write has its turn
+    assert!(
+        run(&engine, "INSERT INTO s.t VALUES (8, 8)")
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_whose_caller_has_gone_is_stopped_and_a_write_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(lake(dir.path(), |c| c.readers = 1).await);
+    let reading = tokio::spawn({
+        let engine = Arc::clone(&engine);
+        async move {
+            let long = "SELECT count(*) FROM range(100000000000) r(i) WHERE hash(i) % 7 = 3";
+            engine.read(move |s| s.text(long, &[])).await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    reading.abort();
+    // the one reading slot is free again long before the read would end
+    let next = tokio::time::timeout(Duration::from_secs(20), async {
+        cell(&engine, "SELECT 1").await
+    })
+    .await;
+    assert_eq!(next, Ok(Some("1".to_string())));
+    let writing = tokio::spawn({
+        let engine = Arc::clone(&engine);
+        async move {
+            engine
+                .write(Job(|s: &Session| {
+                    std::thread::sleep(Duration::from_millis(400));
+                    s.run("INSERT INTO s.t VALUES (9, 9)").map(|()| true)
+                }))
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    writing.abort();
+    // closing waits for the write that still runs
+    engine.close().await;
+    assert_eq!(
+        engine.read(|s| s.text("SELECT 1", &[])).await,
+        Err(EngineError::Stopped)
+    );
+    drop(engine);
+    let again = Engine::open(Config::directory(dir.path())).await.unwrap();
+    assert_eq!(
+        cell(&again, "SELECT count(*) FROM s.t WHERE a = 9")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_that_panics_or_leaves_its_transaction_open_does_not_stop_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = lake(dir.path(), |_| {}).await;
+    let panicked = engine
+        .write(Job(|s: &Session| {
+            s.run("INSERT INTO s.t VALUES (3, 3)")?;
+            panic!("a fault in the server's own code")
+        }))
+        .await;
+    assert!(
+        matches!(panicked, Err(EngineError::Refused(_))),
+        "{panicked:?}"
+    );
+    // a transaction the write opened itself and never closed goes
+    // with its connection
+    let _ = engine
+        .write(Job(|s: &Session| {
+            s.run("COMMIT")?;
+            s.run("BEGIN")?;
+            s.run("INSERT INTO s.t VALUES (4, 4)")?;
+            Err(EngineError::Refused("stops here".into()))
+        }))
+        .await;
+    assert!(engine.answers().await);
+    assert!(
+        run(&engine, "INSERT INTO s.t VALUES (5, 5)")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        cell(
+            &engine,
+            "SELECT string_agg(a::VARCHAR, ',' ORDER BY a) FROM s.t"
+        )
+        .await
+        .as_deref(),
+        Some("0,5")
+    );
+}
+
 /// A write that changes row 0, while another writer of the lake changes
 /// the same row first, in each of its first `times` runs.
 struct Contested {

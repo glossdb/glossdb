@@ -242,10 +242,9 @@ checks live in the `_checks` of its schemas.
 
 ## 4. A call
 
-A call whose statements are all queries runs on a reading connection,
-beside the writer, in a read-only transaction; it passes stages 1 to 3
-and answers. Any other call is one transaction on the writing
-connection and adds one snapshot. Its stages:
+A call whose statements are all queries runs beside the writes, in a
+read-only transaction; it passes stages 1 to 3
+and answers. Any other call is one transaction and adds one snapshot. Its stages:
 
 1. **Analyse.** A statement of a kind the parser names as closed is
    refused before it is planned. Otherwise its bound plan is read: its
@@ -290,21 +289,28 @@ connection and adds one snapshot. Its stages:
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `engine` | DuckDB and the lake: the writing connection and its queue, reading connections, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
+| `engine` | DuckDB and the lake: a connection per call, one write at a time, the deadline, the transaction, results, snapshots, the parser's statement type, the raw plan | DuckDB |
 | `plan` | the bound plan and the parsed tree as Rust types: what a statement is, writes and reads; column lineage | nothing of ours |
 | `core` | the data model as types, the ledger's schema, the server's reads on contracts and on the lake's own state, the stages of a call, one module each: `admit`, `facts`, `lineage`, `kept`, `results`, `call` | `engine`, `plan` |
 | `server` | the interfaces, the caller's identity, the record of calls, the skills (`skills/`, compiled in; a folder named at start adds more) | `core` |
 
-**Writes** go through one queue to one task that owns the writing
-connection. The queue is bounded; a call that finds it full is refused
+**Every call has a connection of its own**, made on one of the
+runtime's blocking threads and closed when the call ends: an open
+transaction or a temporary table does not outlive its call, and a fault
+in one call does not stop the next. **Writes** run one at a time; a
+bounded number wait, and a call that finds too many waiting is refused
 at once. The ledger's rules need this: two transactions that insert
 into the same table both commit (measured), so two calls that each
 declare the same property would both pass their own check. **Reads**
-run on
-their own connections beside it. A commit that conflicts with another
-process writing the lake is retried a bounded number of times; repeated
-conflicts open a circuit breaker and writes are refused until it
-closes.
+run beside the writes, many at once. A call that classifies as a write
+first passes through a read. **A call ends**: past the deadline it is
+interrupted and stores nothing; a read whose caller has gone is
+interrupted too, a write runs to its end. A commit that conflicts with
+another process writing the lake is retried a bounded number of times;
+repeated conflicts open a circuit breaker and writes are refused until
+it closes. A new lake gets its ledger and the server's own reads in one
+transaction. On Ctrl-C or SIGTERM the server takes on no further call
+and waits for those that run.
 
 ## 6. What is tested, and where it does not hold
 

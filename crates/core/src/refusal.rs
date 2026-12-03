@@ -37,6 +37,8 @@ impl From<EngineError> for Refusal {
             EngineError::Busy => "busy",
             EngineError::Paused => "paused",
             EngineError::Conflict(_) => "conflict",
+            EngineError::Deadline => "deadline",
+            EngineError::Stored(_) => "stored_unread",
             EngineError::Refused(_) | EngineError::Stopped => {
                 return Refusal::Engine(e.to_string());
             }

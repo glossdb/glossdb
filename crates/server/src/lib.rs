@@ -72,6 +72,21 @@ impl CallLog {
     }
 }
 
+/// Records a call whose caller went before the answer: a read is then
+/// interrupted, a write runs to its end and the lake's history has it.
+struct Left<'a> {
+    log: &'a CallLog,
+    line: Option<serde_json::Value>,
+}
+
+impl Drop for Left<'_> {
+    fn drop(&mut self) {
+        if let Some(line) = self.line.take() {
+            self.log.record(&line);
+        }
+    }
+}
+
 /// One call through an interface, recorded whatever came of it.
 pub(crate) async fn call(
     lake: &Lake,
@@ -83,7 +98,19 @@ pub(crate) async fn call(
     reason: Option<&str>,
 ) -> Result<Called, Refusal> {
     let started = std::time::Instant::now();
+    let mut left = Left {
+        log,
+        line: Some(json!({
+            "interface": interface,
+            "actor": actor.author(),
+            "schema": schema,
+            "reason": reason,
+            "statements": statements,
+            "outcome": { "status": "caller_left" },
+        })),
+    };
     let called = lake.call(actor.clone(), schema, statements, reason).await;
+    left.line = None;
     let mut line = json!({
         "at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -266,6 +293,7 @@ pub fn router(
     skills: Arc<SkillCatalog>,
     allowed_hosts: Option<Vec<String>>,
 ) -> Router {
+    let health = Arc::clone(&lake);
     // Stateless for every revision of the protocol: no session id, no
     // GET stream, a JSON response. A request without the version marker
     // is served at the server's own revision.
@@ -320,5 +348,17 @@ pub fn router(
         .merge(person)
         .merge(agent)
         .layer(tower_http::trace::TraceLayer::new_for_http())
-        .route("/healthz", get(|| async { "ok" }))
+        .route(
+            "/healthz",
+            get(move || async move {
+                if health.answers().await {
+                    (axum::http::StatusCode::OK, "ok")
+                } else {
+                    (
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        "the lake does not answer",
+                    )
+                }
+            }),
+        )
 }

@@ -2,13 +2,17 @@
 //! them. This crate knows connections, transactions and snapshots; it
 //! knows nothing of facts, checks or measures.
 //!
-//! - **One writer.** Every write goes through a bounded queue to one
-//!   thread that owns the writing connection, so writes run one after
-//!   the other. A write that finds the queue full is refused at once
-//!   ([`EngineError::Busy`]).
+//! - **A connection per call**, made on one of the runtime's blocking
+//!   threads and closed when the call ends, so nothing of a call (an
+//!   open transaction, a temporary table) outlives it.
+//! - **One write at a time.** A write waits its turn; one that finds too
+//!   many waiting is refused at once ([`EngineError::Busy`]).
 //! - **A write is one transaction and at most one snapshot**, committed
 //!   with its author and message.
-//! - **Readers beside it.** A read runs on a connection of its own.
+//! - **Reads beside it**, many at once.
+//! - **A call ends.** One that runs past the deadline is interrupted,
+//!   and so is a read whose caller has gone. A write does not depend on
+//!   its caller: it runs to its end.
 //! - **Another process may write the lake too.** A commit that conflicts
 //!   with it is rolled back and the write run again, a bounded number of
 //!   times. Writes that keep conflicting open a circuit breaker, and
@@ -19,13 +23,14 @@
 mod session;
 
 use std::path::Path;
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use duckdb_neo::connection::InterruptHandle;
 use duckdb_neo::environment::{Environment, StorageLocation};
 use duckdb_neo::instance::{AttachBuilder, Instance, InstanceBuilder};
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub use arrow;
 pub use session::{Parsed, Piece, Rows, Session, quote_name, quote_text, rows_as_text};
@@ -50,6 +55,14 @@ pub enum EngineError {
          Send the call again in a moment."
     )]
     Paused,
+    #[error("the call ran longer than the server lets a call run, and was stopped")]
+    Deadline,
+    /// The commit went through and what followed it did not.
+    #[error(
+        "the write is stored, but the server could not read back what it stored ({0}). \
+         Do not send it again: read the lake to see it."
+    )]
+    Stored(String),
     #[error("the engine has stopped")]
     Stopped,
 }
@@ -84,6 +97,8 @@ pub struct Config {
     pub waiting_writes: usize,
     /// Reads that may run at once.
     pub readers: usize,
+    /// How long a call may run before it is interrupted.
+    pub deadline: Duration,
     /// Times a write is run again after a conflict.
     pub retries: u32,
     /// Writes in a row that may give up on conflicts before writes are
@@ -101,7 +116,8 @@ impl Config {
             extension_dir: None,
             memory_limit_mb: None,
             waiting_writes: 64,
-            readers: 8,
+            readers: 64,
+            deadline: Duration::from_secs(600),
             retries: 3,
             pause_after: 3,
             pause: Duration::from_secs(10),
@@ -140,7 +156,55 @@ pub trait Write: Send + 'static {
     fn finish(self, session: &Session, snapshot: Option<i64>) -> Self::Output;
 }
 
-type Job = Box<dyn FnOnce(&Session, &Limits) + Send>;
+/// Why a call was asked to stop.
+const DEADLINE: u8 = 1;
+const GONE: u8 = 2;
+
+/// The stop of one call: asked from outside its thread. A statement
+/// that runs is interrupted; the next one is not started.
+#[derive(Default)]
+pub(crate) struct Stop {
+    why: AtomicU8,
+    running: Mutex<Option<InterruptHandle>>,
+}
+
+impl Stop {
+    fn arm(&self, handle: InterruptHandle) {
+        if let Ok(mut running) = self.running.lock() {
+            *running = Some(handle);
+        }
+    }
+
+    fn ask(&self, why: u8) {
+        self.why.store(why, Ordering::SeqCst);
+        if let Ok(running) = self.running.lock()
+            && let Some(handle) = running.as_ref()
+        {
+            let _ = handle.interrupt();
+        }
+    }
+
+    /// The refusal of a call that was asked to stop; none while it may
+    /// go on.
+    pub(crate) fn asked(&self) -> Option<EngineError> {
+        match self.why.load(Ordering::SeqCst) {
+            0 => None,
+            DEADLINE => Some(EngineError::Deadline),
+            _ => Some(EngineError::Stopped),
+        }
+    }
+}
+
+/// Asks a read to stop when its caller goes before it has answered.
+struct Caller(Option<Arc<Stop>>);
+
+impl Drop for Caller {
+    fn drop(&mut self) {
+        if let Some(stop) = self.0.take() {
+            stop.ask(GONE);
+        }
+    }
+}
 
 /// How often a write is tried, and the breaker that pauses writes.
 struct Limits {
@@ -189,26 +253,18 @@ struct Database {
     _environment: Environment,
 }
 
-/// The engine: the lake, its writer and its readers.
+/// The engine: the lake and the calls that run on it.
 pub struct Engine {
     database: Arc<Database>,
-    /// The queue to the writer; none once the engine is closing.
-    writer: Option<SyncSender<Job>>,
-    writing: Option<std::thread::JoinHandle<()>>,
+    /// The one write that runs.
+    writing: Arc<Semaphore>,
+    /// The write that runs and those that wait behind it.
+    taken_on: Arc<Semaphore>,
     readers: Arc<Semaphore>,
+    reads_at_once: u32,
     limits: Arc<Limits>,
-}
-
-impl Drop for Engine {
-    /// Close the queue and wait for the writer: it finishes the writes
-    /// it has taken on, and gives its connection back before the
-    /// database goes.
-    fn drop(&mut self) {
-        self.writer = None;
-        if let Some(writing) = self.writing.take() {
-            let _ = writing.join();
-        }
-    }
+    deadline: Duration,
+    closing: AtomicBool,
 }
 
 impl std::fmt::Debug for Engine {
@@ -225,7 +281,7 @@ fn open(config: &Config) -> Result<Database, EngineError> {
     }
     let instance = builder.build(&environment)?;
     instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
-    let session = Session::on(&instance)?;
+    let session = Session::on(&instance, Arc::default())?;
     let spill = std::env::temp_dir().join("glossdb");
     session.run(&format!(
         "SET temp_directory = {}",
@@ -268,14 +324,11 @@ fn open(config: &Config) -> Result<Database, EngineError> {
     })
 }
 
-/// The stack of the thread that writes and of each thread that reads.
-const STACK: usize = 512 * 1024 * 1024;
-
 /// How often a write may ask to run again after a run that failed.
 const AGAIN: u32 = 16;
 
-/// One write on the writing connection: its transaction, the commit, and
-/// the same again after a conflict.
+/// One write on its connection: its transaction, the commit, and the
+/// same again after a conflict.
 fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::Output, W::Error> {
     let mut last = EngineError::Stopped;
     let mut tries = 0;
@@ -285,7 +338,7 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
         let commit = match job.run(session) {
             Ok(Some(commit)) => commit,
             Ok(None) => {
-                session.run("ROLLBACK")?;
+                let _ = session.run("ROLLBACK");
                 return Ok(job.finish(session, None));
             }
             Err(e) => {
@@ -308,7 +361,10 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
         match committed {
             Ok(()) => {
                 limits.committed();
-                let after = session.snapshot()?;
+                // from here the write is stored whatever follows
+                let after = session
+                    .snapshot()
+                    .map_err(|e| EngineError::Stored(e.to_string()))?;
                 return Ok(job.finish(session, after.filter(|a| Some(*a) != before)));
             }
             Err(conflict @ EngineError::Conflict(_)) => {
@@ -327,7 +383,7 @@ fn write<W: Write>(mut job: W, session: &Session, limits: &Limits) -> Result<W::
 }
 
 impl Engine {
-    /// Open the lake and start its writer.
+    /// Open the lake.
     pub async fn open(config: Config) -> Result<Engine, EngineError> {
         let database = tokio::task::spawn_blocking({
             let config = config.clone();
@@ -335,108 +391,127 @@ impl Engine {
         })
         .await
         .map_err(|_| EngineError::Stopped)??;
-        let database = Arc::new(database);
-        let limits = Arc::new(Limits {
-            retries: config.retries,
-            pause_after: config.pause_after.max(1),
-            pause: config.pause,
-            state: Mutex::new((0, None)),
-        });
-        let (writer, jobs) = sync_channel::<Job>(config.waiting_writes);
-        let (ready, started) = std::sync::mpsc::channel();
-        let writing = std::thread::Builder::new()
-            .name("glossdb-writer".into())
-            // the engine binds a deep query by recursion, and so is its
-            // plan read; the memory is taken as it is used
-            .stack_size(STACK)
-            .spawn({
-                let database = Arc::clone(&database);
-                let limits = Arc::clone(&limits);
-                move || {
-                    let session = match Session::on(&database.instance)
-                        .and_then(|s| s.run(&format!("USE {LAKE}")).map(|()| s))
-                    {
-                        Ok(session) => {
-                            let _ = ready.send(Ok(()));
-                            session
-                        }
-                        Err(e) => {
-                            let _ = ready.send(Err(e));
-                            return;
-                        }
-                    };
-                    for job in jobs {
-                        job(&session, &limits);
-                    }
-                    // the connection goes before the database it is on
-                    drop(session);
-                    drop(database);
-                }
-            })
-            .map_err(|e| EngineError::Refused(e.to_string()))?;
-        started.recv().map_err(|_| EngineError::Stopped)??;
+        let reads_at_once = u32::try_from(config.readers.max(1)).unwrap_or(u32::MAX);
         Ok(Engine {
-            database,
-            writer: Some(writer),
-            writing: Some(writing),
-            readers: Arc::new(Semaphore::new(config.readers.max(1))),
-            limits,
+            database: Arc::new(database),
+            writing: Arc::new(Semaphore::new(1)),
+            taken_on: Arc::new(Semaphore::new(config.waiting_writes + 1)),
+            readers: Arc::new(Semaphore::new(reads_at_once as usize)),
+            reads_at_once,
+            limits: Arc::new(Limits {
+                retries: config.retries,
+                pause_after: config.pause_after.max(1),
+                pause: config.pause,
+                state: Mutex::new((0, None)),
+            }),
+            deadline: config.deadline,
+            closing: AtomicBool::new(false),
         })
     }
 
-    /// Run one write: queued behind the writes before it, in one
-    /// transaction. Refused at once where the queue is full or writes
-    /// are paused.
+    /// Run `work` on a connection of its own, on a blocking thread, and
+    /// interrupt it at the deadline. `held` is given back when the
+    /// connection is closed. With `caller`, the work is interrupted
+    /// when the caller goes before the answer.
+    async fn on_connection<T, F, H>(&self, held: H, caller: bool, work: F) -> Result<T, EngineError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Session) -> T + Send + 'static,
+        H: Send + 'static,
+    {
+        let stop = Arc::new(Stop::default());
+        let database = Arc::clone(&self.database);
+        let mut running = tokio::task::spawn_blocking({
+            let stop = Arc::clone(&stop);
+            move || {
+                let _held = held;
+                let session = Session::on(&database.instance, stop)?;
+                session.run(&format!("USE {LAKE}"))?;
+                let done = work(&session);
+                // the connection goes before the database it is on
+                drop(session);
+                drop(database);
+                Ok::<T, EngineError>(done)
+            }
+        });
+        let deadline = self.deadline;
+        // watched from a task of its own, so the deadline holds for a
+        // call whose caller has gone
+        let watched = tokio::spawn({
+            let stop = Arc::clone(&stop);
+            async move {
+                match tokio::time::timeout(deadline, &mut running).await {
+                    Ok(done) => done,
+                    Err(_) => {
+                        stop.ask(DEADLINE);
+                        running.await
+                    }
+                }
+            }
+        });
+        let mut gone = Caller(caller.then_some(stop));
+        let done = watched.await;
+        gone.0 = None;
+        match done {
+            Ok(Ok(done)) => done,
+            // the work panicked: its connection is closed, what it held
+            // is given back, and the next call runs
+            Ok(Err(e)) | Err(e) => Err(EngineError::Refused(format!(
+                "the call failed inside the server: {e}"
+            ))),
+        }
+    }
+
+    /// Run one write: behind the writes before it, in one transaction.
+    /// Refused at once where too many wait or writes are paused.
     pub async fn write<W: Write>(&self, job: W) -> Result<W::Output, W::Error> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(EngineError::Stopped.into());
+        }
         if self.limits.paused() {
             return Err(EngineError::Paused.into());
         }
-        let (done, result) = oneshot::channel();
-        let queued: Job = Box::new(move |session, limits| {
-            let _ = done.send(write(job, session, limits));
-        });
-        let Some(writer) = &self.writer else {
-            return Err(EngineError::Stopped.into());
-        };
-        match writer.try_send(queued) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(EngineError::Busy.into()),
-            Err(TrySendError::Disconnected(_)) => return Err(EngineError::Stopped.into()),
-        }
-        result.await.map_err(|_| EngineError::Stopped)?
+        let taken_on = Arc::clone(&self.taken_on)
+            .try_acquire_owned()
+            .map_err(|_| EngineError::Busy)?;
+        let turn: OwnedSemaphorePermit = Arc::clone(&self.writing)
+            .acquire_owned()
+            .await
+            .map_err(|_| EngineError::Stopped)?;
+        let limits = Arc::clone(&self.limits);
+        self.on_connection((turn, taken_on), false, move |session| {
+            write(job, session, &limits)
+        })
+        .await?
     }
 
-    /// Run one read on a connection of its own, beside the writer.
+    /// Run one read on a connection of its own, beside the writes.
     pub async fn read<R, E, F>(&self, read: F) -> Result<R, E>
     where
         R: Send + 'static,
         E: From<EngineError> + Send + 'static,
         F: FnOnce(&Session) -> Result<R, E> + Send + 'static,
     {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(EngineError::Stopped.into());
+        }
         let permit = Arc::clone(&self.readers)
             .acquire_owned()
             .await
             .map_err(|_| EngineError::Stopped)?;
-        let database = Arc::clone(&self.database);
-        // a thread of its own, with the stack the writer has: a read
-        // binds the same deep queries
-        let (done, result) = oneshot::channel();
-        std::thread::Builder::new()
-            .name("glossdb-reader".into())
-            .stack_size(STACK)
-            .spawn(move || {
-                let _permit = permit;
-                let read = Session::on(&database.instance)
-                    .and_then(|session| session.run(&format!("USE {LAKE}")).map(|()| session))
-                    .map_err(E::from)
-                    .and_then(|session| {
-                        let read = read(&session);
-                        drop(session);
-                        read
-                    });
-                let _ = done.send(read);
-            })
-            .map_err(|e| EngineError::Refused(e.to_string()))?;
-        result.await.map_err(|_| EngineError::Stopped)?
+        self.on_connection(permit, true, read).await?
+    }
+
+    /// Whether the engine answers a read.
+    pub async fn answers(&self) -> bool {
+        self.read(|session| session.run("SELECT 1")).await.is_ok()
+    }
+
+    /// Take on no further call and wait for those that run. Each ends
+    /// by itself or at its deadline.
+    pub async fn close(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        let _ = self.readers.acquire_many(self.reads_at_once).await;
+        let _ = self.writing.acquire().await;
     }
 }

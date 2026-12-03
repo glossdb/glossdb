@@ -130,13 +130,35 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         .join("glossdb")
         .join(format!("skills-{}", std::process::id()));
     let skills = Arc::new(glossdb_server::skills::catalog(&laid_out, &flags.skills)?);
-    let app = router(lake, log, skills, allowed_hosts);
+    let app = router(Arc::clone(&lake), log, skills, allowed_hosts);
     let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
     tracing::info!(addr = %flags.addr, "glossdb listening: / (schemas), /mcp, /<schema>/mcp, /query, /<schema>/query");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(asked_to_stop())
         .await?;
+    // the calls that run end before the lake is closed
+    lake.close().await;
     Ok(())
+}
+
+/// Ctrl-C, or the signal a container is stopped with.
+async fn asked_to_stop() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut asked) => {
+                asked.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }

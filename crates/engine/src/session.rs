@@ -8,7 +8,9 @@ use duckdb_neo::instance::Instance;
 use duckdb_neo::query_result::StatementType;
 use duckdb_neo::{Parameters, QueryParameter};
 
-use crate::{EngineError, LAKE};
+use std::sync::Arc;
+
+use crate::{EngineError, LAKE, Stop};
 
 /// A name as SQL writes it.
 pub fn quote_name(name: &str) -> String {
@@ -122,27 +124,50 @@ pub struct Piece {
     pub parsed: Parsed,
 }
 
-/// One connection. It is used on the thread it was made on.
+/// One connection, for one call. It is used on the thread it was made
+/// on.
 pub struct Session {
     conn: Connection,
+    stop: Arc<Stop>,
 }
 
 impl Session {
-    pub(crate) fn on(instance: &Instance) -> Result<Session, EngineError> {
-        Ok(Session {
-            conn: instance.connect()?,
-        })
+    pub(crate) fn on(instance: &Instance, stop: Arc<Stop>) -> Result<Session, EngineError> {
+        let conn = instance.connect()?;
+        stop.arm(conn.interrupt_handle());
+        Ok(Session { conn, stop })
+    }
+
+    /// A call that was asked to stop starts no further statement, and
+    /// the statement the request interrupted says why.
+    fn stopped<T>(&self, done: Result<T, EngineError>) -> Result<T, EngineError> {
+        match (self.stop.asked(), done) {
+            (Some(why), Err(_)) => Err(why),
+            (_, done) => done,
+        }
+    }
+
+    fn may_go_on(&self) -> Result<(), EngineError> {
+        self.stop.asked().map_or(Ok(()), Err)
     }
 
     /// Run one statement for its effect.
     pub fn run(&self, sql: &str) -> Result<(), EngineError> {
-        self.conn.query(sql, Parameters::None)?.drain()?;
-        Ok(())
+        self.may_go_on()?;
+        self.stopped((|| {
+            self.conn.query(sql, Parameters::None)?.drain()?;
+            Ok(())
+        })())
     }
 
     /// A statement's shape and rows, with `$name` parameters bound as
     /// text.
     pub fn rows(&self, sql: &str, params: &[(&str, &str)]) -> Result<Rows, EngineError> {
+        self.may_go_on()?;
+        self.stopped(self.read(sql, params))
+    }
+
+    fn read(&self, sql: &str, params: &[(&str, &str)]) -> Result<Rows, EngineError> {
         let owned: Vec<(&str, String)> =
             params.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
         let named: Vec<(&str, &dyn QueryParameter)> = owned

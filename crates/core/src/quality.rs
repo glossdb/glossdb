@@ -7,10 +7,6 @@
 //! contract's reads, which read it, then [`READS`], which read the
 //! contract's.
 
-/// Why the server made the first of them, as the snapshot records it.
-pub const STATED_REASON: &str =
-    "the checks that follow from a stated fact, and every fact with what it rests on";
-
 /// What follows from a stated fact, as one call: the checks the lake
 /// runs once a relationship, a required column, allowed values, a
 /// smallest or largest value, a pattern or a row count are stated, and
@@ -232,9 +228,6 @@ SELECT subject, key, value, reason,
        decision_id, actor_kind, actor, stated_at
 FROM seen;
 "#;
-
-/// Why the server made them, as the snapshot records it.
-pub const REASON: &str = "the reads on the lake's own records that every lake starts with";
 
 /// The reads, as one call.
 pub const READS: &str = r#"

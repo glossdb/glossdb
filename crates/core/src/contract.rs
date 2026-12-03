@@ -8,10 +8,6 @@
 //! the server knows a contract: these are properties and views, made in
 //! a call of the server's, in `gloss` and `gloss._checks`.
 
-/// Why the server made them, as the snapshot records it.
-pub const REASON: &str =
-    "the terms of a data contract and the reads on them that every lake starts with";
-
 /// The properties and the reads, as one call.
 pub const READS: &str = r#"
 INSERT INTO gloss.property (name, shape, description) VALUES

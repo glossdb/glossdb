@@ -38,7 +38,7 @@ pub mod subject;
 
 use std::path::Path;
 
-use glossdb_engine::{Commit, Engine, EngineError, LAKE, Session, Write};
+use glossdb_engine::{Commit, Engine, LAKE, Session, Write};
 
 pub use actor::{Actor, ActorKind, Caller};
 pub use call::{Called, Moved, Outcome, TableChange};
@@ -68,33 +68,41 @@ impl Config {
     }
 }
 
-/// The ledger, made on a lake that does not hold it yet. Answers
-/// whether it made it.
+/// What a new lake starts with, made in one transaction on a lake that
+/// does not hold it yet: the ledger, and the server's own checks and
+/// reads as one call of the server's. A lake has all of it or none.
 #[derive(Default)]
-struct Setup {
-    made: bool,
-}
+struct Setup;
+
+/// Why the server writes what a new lake starts with.
+const SETUP_REASON: &str = "what every lake starts with: the ledger, the checks that follow from a \
+     stated fact, the terms of a data contract, and the reads on the lake's own records";
 
 impl Write for Setup {
-    type Output = bool;
-    type Error = EngineError;
+    type Output = ();
+    type Error = Refusal;
 
-    fn run(&mut self, session: &Session) -> Result<Option<Commit>, EngineError> {
-        session.run(&format!("USE {LAKE}"))?;
+    fn run(&mut self, session: &Session) -> Result<Option<Commit>, Refusal> {
         if ledger::present(session)? {
             return Ok(None);
         }
         ledger::create(session)?;
-        self.made = true;
-        Ok(Some(Commit {
-            author: "glossdb".to_string(),
-            message: "the ledger".to_string(),
-        }))
+        let server = Actor {
+            kind: ActorKind::Server,
+            id: "glossdb".to_string(),
+        };
+        let reads = [quality::STATED, contract::READS, quality::READS].join("\n");
+        call::Call::new(
+            server,
+            None,
+            reads,
+            Some(SETUP_REASON.to_string()),
+            DEFAULT_ROW_CAP,
+        )
+        .run(session)
     }
 
-    fn finish(self, _: &Session, _: Option<i64>) -> bool {
-        self.made
-    }
+    fn finish(self, _: &Session, _: Option<i64>) {}
 }
 
 /// The lake, open.
@@ -109,34 +117,21 @@ impl Lake {
     /// the reads of [`quality`] with it.
     pub async fn open(config: Config) -> Result<Lake, Refusal> {
         let engine = Engine::open(config.engine).await?;
-        let new = engine.write(Setup::default()).await?;
-        let lake = Lake {
+        engine.write(Setup).await?;
+        Ok(Lake {
             engine,
             row_cap: config.row_cap,
-        };
-        if new {
-            let server = Actor {
-                kind: ActorKind::Server,
-                id: "glossdb".to_string(),
-            };
-            lake.call(
-                server.clone(),
-                None,
-                quality::STATED,
-                Some(quality::STATED_REASON),
-            )
-            .await?;
-            lake.call(
-                server.clone(),
-                None,
-                contract::READS,
-                Some(contract::REASON),
-            )
-            .await?;
-            lake.call(server, None, quality::READS, Some(quality::REASON))
-                .await?;
-        }
-        Ok(lake)
+        })
+    }
+
+    /// Whether the lake answers a read.
+    pub async fn answers(&self) -> bool {
+        self.engine.answers().await
+    }
+
+    /// Take on no further call and wait for those that run.
+    pub async fn close(&self) {
+        self.engine.close().await;
     }
 
     pub fn row_cap(&self) -> usize {
