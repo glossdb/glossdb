@@ -42,9 +42,6 @@ opt-level = 3
 # comment reads back as it was written.
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 serde_stacker = "0.1"
-# `ffi`: the engine hands its rows out as an Arrow C stream. `chrono-tz`:
-# a TIMESTAMPTZ column arrives with a named time zone, and without the
-# zone database it can be neither printed nor written as JSON.
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json, parquet and icu (time zones) extensions. The lake extension
 # (ducklake) is DuckDB's own loadable file. Nothing of ours is loaded
