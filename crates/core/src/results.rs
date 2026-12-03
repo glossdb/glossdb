@@ -118,6 +118,11 @@ impl Taken {
         self.known.insert(sql.to_string(), read.clone());
         // a long measure of a large lake shows that it moves
         let took = started.elapsed();
+        tracing::debug!(
+            ms = took.as_millis() as u64,
+            read = sql,
+            "a check or measure"
+        );
         if took.as_secs() >= SLOW_READ_SECS {
             tracing::info!(
                 seconds = took.as_secs(),

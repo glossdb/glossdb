@@ -527,6 +527,26 @@ fn asked(session: &Session, kept: &[Kept]) -> Result<BTreeSet<Subject>, Refusal>
     Ok(out)
 }
 
+/// How long each stage of a write takes, for the log.
+struct Clock(std::time::Instant);
+
+impl Default for Clock {
+    fn default() -> Clock {
+        Clock(std::time::Instant::now())
+    }
+}
+
+impl Clock {
+    fn lap(&mut self, stage: &str) {
+        tracing::debug!(
+            stage,
+            ms = self.0.elapsed().as_millis() as u64,
+            "a stage of a write"
+        );
+        self.0 = std::time::Instant::now();
+    }
+}
+
 /// What the run of a call hands to its answer.
 struct Ran {
     outcomes: Vec<Outcome>,
@@ -571,6 +591,7 @@ impl Call {
     }
 
     fn stages(&mut self, session: &Session, reason: &str) -> Result<Ran, Refusal> {
+        let mut clock = Clock::default();
         enter(session, self.schema.as_deref())?;
         let pieces = pieces(session, &self.statements)?;
         let seen = session.snapshot()?;
@@ -583,6 +604,7 @@ impl Call {
             .filter_map(|k| k.table().cloned())
             .collect();
         let mut kept_here = BTreeSet::new();
+        clock.lap("read the catalog and the lineage");
 
         // analyse, admit, execute: one statement after the other, since
         // a later one may read what an earlier one made
@@ -604,6 +626,7 @@ impl Call {
             outcomes.push(one);
         }
 
+        clock.lap("analyse, admit, execute");
         // derive
         let carried_over = facts::carry_over(session, &comments, &made)?;
         let after = catalog::comments(session)?;
@@ -638,13 +661,16 @@ impl Call {
         if !stated.is_empty() {
             changed.objects.insert(Subject::object(LEDGER, "statement"));
         }
+        clock.lap("facts");
         changed.views = derive_lineage(session, effects, &before, &objects, &kept, &commented)?;
         let graph = Graph::load(session)?;
+        clock.lap("lineage");
 
         // validate, on the state the call leaves
         facts::declared_once(session)?;
         facts::relationships(session)?;
         results::validate(session, &kept, &graph, &objects)?;
+        clock.lap("validate");
 
         // bring up to date
         let (brought, rejected) = results::bring_up_to_date(
@@ -656,6 +682,7 @@ impl Call {
             &kept_here,
             &mut changed,
         )?;
+        clock.lap("bring up to date");
         // a kept table brought to its view's columns lost those the view
         // no longer returns, and with them their comments: those facts
         // are withdrawn, and a person's are not an agent's to withdraw
@@ -673,6 +700,7 @@ impl Call {
                 _ => e,
             })?;
         facts::record(session, &self.actor, reason, &lost)?;
+        clock.lap("withdrawn facts");
         Ok(Ran {
             outcomes,
             stated: stated.len() + lost.len(),
@@ -813,6 +841,7 @@ impl Write for Call {
         let Some(ran) = self.ran else {
             return Called::default();
         };
+        let mut clock = Clock::default();
         // the write is stored; where its results cannot be, the answer
         // says so
         let (checks, unmeasured) = match snapshot {
@@ -829,6 +858,7 @@ impl Write for Call {
             },
             None => (Vec::new(), None),
         };
+        clock.lap("measure");
         let (changed, moved) = match snapshot {
             Some(snapshot) => (
                 ran.touched
@@ -849,6 +879,7 @@ impl Write for Call {
                 &[],
             )
             .unwrap_or_default();
+        clock.lap("answer");
         let standing = |i: usize| {
             standing
                 .first()
