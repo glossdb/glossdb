@@ -42,7 +42,7 @@ use glossdb_engine::{Commit, Engine, LAKE, Session, Write};
 
 pub use actor::{Actor, ActorKind, Caller};
 pub use call::{Called, Moved, Outcome, TableChange};
-pub use glossdb_engine::{arrow, rows_as_text};
+pub use glossdb_engine::{Cell, Rows};
 pub use ledger::LEDGER;
 pub use refusal::Refusal;
 pub use results::{Brought, Check};

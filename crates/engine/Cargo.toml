@@ -10,7 +10,6 @@ description = "DuckDB and the lake as they ship: a connection per call, one writ
 
 [dependencies]
 duckdb-neo = { workspace = true }
-arrow = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "time"] }
 

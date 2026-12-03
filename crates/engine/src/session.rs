@@ -1,11 +1,9 @@
-//! One connection to the engine, and what is asked of it.
-
-use arrow::array::{RecordBatch, RecordBatchReader};
-use arrow::datatypes::SchemaRef;
-use arrow::ffi_stream::{FFI_ArrowArrayStream, RecordBatchStreamReader};
 use duckdb_neo::connection::Connection;
+use duckdb_neo::enums::LogicalTypeID;
 use duckdb_neo::instance::Instance;
 use duckdb_neo::query_result::StatementType;
+use duckdb_neo::value::Value;
+use duckdb_neo::vector::Unknown;
 use duckdb_neo::{Parameters, QueryParameter};
 
 use std::sync::Arc;
@@ -22,39 +20,147 @@ pub fn quote_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// A read's shape and rows.
-#[derive(Debug, Clone)]
-pub struct Rows {
-    pub schema: SchemaRef,
-    pub batches: Vec<RecordBatch>,
+/// One value of a read, by the engine's type. A number too large or
+/// too exact for the variants, and a value of any other type (a date,
+/// a time, an interval, a UUID), is the text the engine writes for it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cell {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(String),
+    List(Vec<Cell>),
+    /// A struct: its fields by name, in order.
+    Fields(Vec<(String, Cell)>),
+    /// A map: its keys and values, in order.
+    Pairs(Vec<(Cell, Cell)>),
 }
 
-/// Every cell as text, NULL as `None`.
-pub fn rows_as_text(batches: &[RecordBatch]) -> Vec<Vec<Option<String>>> {
-    let options = arrow::util::display::FormatOptions::default();
-    let mut out = Vec::new();
-    for batch in batches {
-        let formatters: Vec<_> = batch
-            .columns()
-            .iter()
-            .filter_map(|c| {
-                arrow::util::display::ArrayFormatter::try_new(c.as_ref(), &options).ok()
-            })
-            .collect();
-        if formatters.len() != batch.num_columns() {
-            continue;
-        }
-        for i in 0..batch.num_rows() {
-            out.push(
-                formatters
-                    .iter()
-                    .enumerate()
-                    .map(|(c, f)| (!batch.column(c).is_null(i)).then(|| f.value(i).to_string()))
-                    .collect(),
-            );
+/// A read's columns, each with its type as the engine writes it, and
+/// its rows. `truncated` says that the read had more rows than were
+/// asked for; the rest was not read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rows {
+    pub columns: Vec<(String, String)>,
+    pub rows: Vec<Vec<Cell>>,
+    pub truncated: bool,
+}
+
+impl Cell {
+    /// The cell as a text, NULL as `None`: a number as Rust writes it, a
+    /// nested value as JSON.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Cell::Null => None,
+            Cell::Bool(is) => Some(is.to_string()),
+            Cell::Int(number) => Some(number.to_string()),
+            Cell::Float(number) => Some(format!("{number:?}")),
+            Cell::Text(text) => Some(text.clone()),
+            nested => Some(nested.json()),
         }
     }
-    out
+
+    fn json(&self) -> String {
+        let quoted = |text: &str| format!("{text:?}");
+        let list = |cells: &[Cell]| cells.iter().map(Cell::json).collect::<Vec<_>>().join(",");
+        match self {
+            Cell::Null => "null".into(),
+            Cell::Text(text) => quoted(text),
+            Cell::List(cells) => format!("[{}]", list(cells)),
+            Cell::Fields(fields) => {
+                let fields: Vec<String> = fields
+                    .iter()
+                    .map(|(name, cell)| format!("{}:{}", quoted(name), cell.json()))
+                    .collect();
+                format!("{{{}}}", fields.join(","))
+            }
+            Cell::Pairs(pairs) => {
+                let pairs: Vec<String> = pairs
+                    .iter()
+                    .map(|(key, value)| format!("[{},{}]", key.json(), value.json()))
+                    .collect();
+                format!("[{}]", pairs.join(","))
+            }
+            scalar => scalar.text().unwrap_or_default(),
+        }
+    }
+}
+
+impl Rows {
+    /// Every cell as a text.
+    pub fn texts(&self) -> Vec<Vec<Option<String>>> {
+        self.rows
+            .iter()
+            .map(|row| row.iter().map(Cell::text).collect())
+            .collect()
+    }
+}
+
+type Texts = Vec<Vec<Option<String>>>;
+
+fn cell(value: &Value) -> Result<Cell, EngineError> {
+    use LogicalTypeID as T;
+    if value.is_null()? {
+        return Ok(Cell::Null);
+    }
+    let kind = value.logical_type()?;
+    let written = || -> Result<String, EngineError> { Ok(value.dbg_string()?) };
+    Ok(match kind.id()? {
+        T::Boolean => Cell::Bool(written()? == "true"),
+        T::TinyInt
+        | T::SmallInt
+        | T::Integer
+        | T::BigInt
+        | T::UTinyInt
+        | T::USmallInt
+        | T::UInteger
+        | T::UBigInt
+        | T::HugeInt
+        | T::UHugeInt => {
+            let text = written()?;
+            text.parse().map_or(Cell::Text(text), Cell::Int)
+        }
+        T::Float | T::Double | T::Decimal => {
+            let text = written()?;
+            match text.parse::<f64>() {
+                Ok(number) if number.is_finite() => Cell::Float(number),
+                _ => Cell::Text(text),
+            }
+        }
+        T::List | T::Array => Cell::List(
+            value
+                .children()?
+                .iter()
+                .map(cell)
+                .collect::<Result<_, _>>()?,
+        ),
+        T::Struct => {
+            let names = kind.get_params()?;
+            let fields = value.children()?;
+            Cell::Fields(
+                names
+                    .into_iter()
+                    .zip(&fields)
+                    .map(|((name, _), field)| Ok((name, cell(field)?)))
+                    .collect::<Result<_, EngineError>>()?,
+            )
+        }
+        // the engine hands a map out as its keys and values in turn
+        T::Map => Cell::Pairs(
+            value
+                .children()?
+                .chunks(2)
+                .map(|pair| match pair {
+                    [key, value] => Ok((cell(key)?, cell(value)?)),
+                    _ => Err(EngineError::Refused(
+                        "the engine returned a map with a key and no value".into(),
+                    )),
+                })
+                .collect::<Result<_, EngineError>>()?,
+        ),
+        _ => Cell::Text(written()?),
+    })
 }
 
 /// What the engine's parser calls a statement.
@@ -160,14 +266,59 @@ impl Session {
         })())
     }
 
-    /// A statement's shape and rows, with `$name` parameters bound as
-    /// text.
-    pub fn rows(&self, sql: &str, params: &[(&str, &str)]) -> Result<Rows, EngineError> {
+    /// A statement's columns and rows, at most `cap` rows of them. The
+    /// rows are read as they come: past the cap the read is ended.
+    pub fn rows(&self, sql: &str, cap: usize) -> Result<Rows, EngineError> {
+        self.may_go_on()?;
+        self.stopped((|| {
+            let mut result = self.conn.query(sql, Parameters::None)?;
+            let mut rows = Vec::new();
+            let mut columns = None;
+            let mut truncated = false;
+            'chunks: while let Some(chunk) = result.next_chunk()? {
+                if columns.is_none() {
+                    columns = Some(result.schema()?.get_all()?);
+                }
+                let width = columns.as_ref().map_or(0, Vec::len);
+                let vectors = (0..width)
+                    .map(|i| chunk.get_vector_at::<Unknown>(i))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for row in 0..chunk.row_count()? {
+                    if rows.len() == cap {
+                        truncated = true;
+                        break 'chunks;
+                    }
+                    rows.push(
+                        vectors
+                            .iter()
+                            .map(|v| cell(&v.get_value_slow(row)?))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    );
+                }
+            }
+            let columns = match columns {
+                Some(columns) => columns,
+                None => result.schema()?.get_all()?,
+            };
+            Ok(Rows {
+                columns: columns
+                    .iter()
+                    .map(|(name, kind)| Ok((name.clone(), kind.to_text()?)))
+                    .collect::<Result<_, EngineError>>()?,
+                rows,
+                truncated,
+            })
+        })())
+    }
+
+    /// A statement's rows, every cell as the text the engine writes for
+    /// it and NULL as `None`, with `$name` parameters bound as text.
+    pub fn texts(&self, sql: &str, params: &[(&str, &str)]) -> Result<Texts, EngineError> {
         self.may_go_on()?;
         self.stopped(self.read(sql, params))
     }
 
-    fn read(&self, sql: &str, params: &[(&str, &str)]) -> Result<Rows, EngineError> {
+    fn read(&self, sql: &str, params: &[(&str, &str)]) -> Result<Texts, EngineError> {
         let owned: Vec<(&str, String)> =
             params.iter().map(|(k, v)| (*k, (*v).to_string())).collect();
         let named: Vec<(&str, &dyn QueryParameter)> = owned
@@ -179,28 +330,26 @@ impl Session {
         } else {
             Parameters::Named(&named)
         };
-        let result = self.conn.arrow_query(sql, parameters, None)?;
-        let stream = result.to_arrow_stream()?;
-        // SAFETY: both structs are the Arrow C stream interface, `repr(C)`
-        // with the same five fields in order. The reader releases the
-        // stream when dropped, before `_collections` and before the
-        // connection is used again.
-        let (raw, _collections) = unsafe { stream.into_raw() };
-        let ffi: FFI_ArrowArrayStream = unsafe { std::mem::transmute(raw) };
-        let reader = RecordBatchStreamReader::try_new(ffi)?;
-        let schema = reader.schema();
-        let batches = reader.collect::<Result<Vec<_>, _>>()?;
-        Ok(Rows { schema, batches })
-    }
-
-    /// A statement's rows as text.
-    pub fn texts(
-        &self,
-        sql: &str,
-        params: &[(&str, &str)],
-    ) -> Result<Vec<Vec<Option<String>>>, EngineError> {
-        self.rows(sql, params)
-            .map(|rows| rows_as_text(&rows.batches))
+        let mut result = self.conn.query(sql, parameters)?;
+        let mut rows = Texts::new();
+        while let Some(chunk) = result.next_chunk()? {
+            let width = result.schema()?.len()?;
+            let height = chunk.row_count()?;
+            let from = rows.len();
+            rows.resize(from + height, Vec::with_capacity(width));
+            for column in 0..width {
+                let vector = chunk.get_vector_at::<Unknown>(column)?;
+                for (row, into) in rows[from..].iter_mut().enumerate() {
+                    let value = vector.get_value_slow(row)?;
+                    into.push(if value.is_null()? {
+                        None
+                    } else {
+                        Some(value.dbg_string()?)
+                    });
+                }
+            }
+        }
+        Ok(rows)
     }
 
     /// The first cell of a statement's first row.

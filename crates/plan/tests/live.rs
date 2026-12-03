@@ -2,7 +2,7 @@
 //! The schema `s`, its tables and columns and the properties `p` and `q`
 //! carry no meaning.
 
-use glossdb_core::{Actor, ActorKind, Config, Lake, Outcome, rows_as_text};
+use glossdb_core::{Actor, ActorKind, Config, Lake, Outcome};
 use glossdb_plan::bound::Operator;
 use glossdb_plan::lineage::lineage;
 use glossdb_plan::parsed::{Relation, relations};
@@ -22,7 +22,7 @@ async fn read(plane: &Lake, sql: &str) -> Vec<Vec<Option<String>>> {
         .await
         .expect("the read runs");
     match called.outcomes.last() {
-        Some(Outcome::Rows { batches, .. }) => rows_as_text(batches),
+        Some(Outcome::Rows(rows)) => rows.texts(),
         other => panic!("no read: {other:?}"),
     }
 }

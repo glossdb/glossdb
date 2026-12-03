@@ -1,38 +1,73 @@
 //! Outcomes as JSON, the one shape both interfaces answer in.
 
-use arrow::datatypes::SchemaRef;
-use arrow::record_batch::RecordBatch;
-use glossdb_core::{Called, Check, Moved, Outcome};
-use serde_json::{Value, json};
+use glossdb_core::{Called, Cell, Check, Moved, Outcome, Rows};
+use serde_json::{Map, Value, json};
 
-/// A read's rows as JSON objects, one per row.
-pub fn rows_json(batches: &[RecordBatch]) -> Result<Value, String> {
-    if batches.iter().all(|b| b.num_rows() == 0) {
-        return Ok(json!([]));
+/// A cell as JSON. A map whose keys are texts is an object; another map
+/// is a list of its keys and values.
+fn cell_json(cell: &Cell) -> Value {
+    match cell {
+        Cell::Null => Value::Null,
+        Cell::Bool(is) => json!(is),
+        Cell::Int(number) => json!(number),
+        Cell::Float(number) => json!(number),
+        Cell::Text(text) => json!(text),
+        Cell::List(cells) => cells.iter().map(cell_json).collect(),
+        Cell::Fields(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, cell)| (name.clone(), cell_json(cell)))
+                .collect(),
+        ),
+        Cell::Pairs(pairs) => {
+            let named: Option<Map<String, Value>> = pairs
+                .iter()
+                .map(|(key, value)| match key {
+                    Cell::Text(key) => Some((key.clone(), cell_json(value))),
+                    _ => None,
+                })
+                .collect();
+            named.map_or_else(
+                || {
+                    pairs
+                        .iter()
+                        .map(|(key, value)| json!({ "key": cell_json(key), "value": cell_json(value) }))
+                        .collect()
+                },
+                Value::Object,
+            )
+        }
     }
-    let mut writer = arrow_json::ArrayWriter::new(Vec::new());
-    let refs: Vec<&RecordBatch> = batches.iter().collect();
-    writer.write_batches(&refs).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
-    serde_json::from_slice(&writer.into_inner()).map_err(|e| e.to_string())
 }
 
-fn read_json(
-    schema: &SchemaRef,
-    batches: &[RecordBatch],
-    truncated: bool,
-) -> Result<Value, String> {
-    let columns: Value = schema
-        .fields()
+/// A read's rows as JSON objects, one per row.
+pub fn rows_json(rows: &Rows) -> Value {
+    rows.rows
         .iter()
-        .map(|f| json!({ "name": f.name(), "type": f.data_type().to_string() }))
+        .map(|row| {
+            Value::Object(
+                rows.columns
+                    .iter()
+                    .zip(row)
+                    .map(|((name, _), cell)| (name.clone(), cell_json(cell)))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn read_json(rows: &Rows) -> Value {
+    let columns: Value = rows
+        .columns
+        .iter()
+        .map(|(name, kind)| json!({ "name": name, "type": kind }))
         .collect();
-    Ok(json!({
+    json!({
         "columns": columns,
-        "rows": rows_json(batches)?,
-        "row_count": batches.iter().map(RecordBatch::num_rows).sum::<usize>(),
-        "truncated": truncated,
-    }))
+        "rows": rows_json(rows),
+        "row_count": rows.rows.len(),
+        "truncated": rows.truncated,
+    })
 }
 
 /// One outcome per statement: a read is `{columns, rows, row_count,
@@ -42,11 +77,7 @@ pub fn outcomes_json(outcomes: &[Outcome]) -> Result<Value, String> {
         .iter()
         .map(|outcome| match outcome {
             Outcome::Done(done) => Ok(json!({ "done": done })),
-            Outcome::Rows {
-                schema,
-                batches,
-                truncated,
-            } => read_json(schema, batches, *truncated),
+            Outcome::Rows(rows) => Ok(read_json(rows)),
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Value::Array)

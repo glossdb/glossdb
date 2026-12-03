@@ -32,8 +32,7 @@ use duckdb_neo::environment::{Environment, StorageLocation};
 use duckdb_neo::instance::{AttachBuilder, Instance, InstanceBuilder};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-pub use arrow;
-pub use session::{Parsed, Piece, Rows, Session, quote_name, quote_text, rows_as_text};
+pub use session::{Cell, Parsed, Piece, Rows, Session, quote_name, quote_text};
 
 /// The lake's name in the engine.
 pub const LAKE: &str = "lake";
@@ -73,12 +72,6 @@ impl From<duckdb_neo::Error> for EngineError {
             duckdb_neo::error::DuckDBError::DatabaseTransaction => EngineError::Conflict(e.message),
             _ => EngineError::Refused(e.message),
         }
-    }
-}
-
-impl From<arrow::error::ArrowError> for EngineError {
-    fn from(e: arrow::error::ArrowError) -> Self {
-        EngineError::Refused(e.to_string())
     }
 }
 

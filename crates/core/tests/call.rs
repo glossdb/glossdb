@@ -1,7 +1,7 @@
 //! The call as an agent and a person make it, on a new lake. The schema
 //! `s`, the table `t`, its columns and the property `p` carry no meaning.
 
-use glossdb_core::{Actor, ActorKind, Called, Check, Config, Lake, Outcome, rows_as_text};
+use glossdb_core::{Actor, ActorKind, Called, Check, Config, Lake, Outcome};
 
 fn agent() -> Actor {
     Actor {
@@ -26,7 +26,7 @@ async fn open(dir: &std::path::Path) -> Lake {
 /// The cells of a call's last read, as text.
 fn cells(called: &Called) -> Vec<Vec<Option<String>>> {
     match called.outcomes.last() {
-        Some(Outcome::Rows { batches, .. }) => rows_as_text(batches),
+        Some(Outcome::Rows(rows)) => rows.texts(),
         other => panic!("the last statement is no read: {other:?}"),
     }
 }

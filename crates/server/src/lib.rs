@@ -190,7 +190,7 @@ async fn query(
         }
     };
     let rendered = match called.outcomes.as_slice() {
-        [Outcome::Rows { batches, .. }] if !called.wrote => wire::rows_json(batches),
+        [Outcome::Rows(rows)] if !called.wrote => Ok(wire::rows_json(rows)),
         _ => wire::outcomes_json(&called.outcomes)
             .map(|outcomes| json!({ "outcomes": outcomes, "call": wire::closing(&called) })),
     };

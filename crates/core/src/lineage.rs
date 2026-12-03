@@ -345,7 +345,7 @@ pub fn store(
 
 /// Remove the edges of a view: those from the bound plan, or all.
 pub fn forget_view(session: &Session, view: &Subject, bound_only: bool) -> Result<(), Refusal> {
-    session.rows(
+    session.texts(
         &format!(
             "DELETE FROM {LAKE}.{LEDGER}.lineage WHERE query = $view{}",
             if bound_only {
@@ -361,7 +361,7 @@ pub fn forget_view(session: &Session, view: &Subject, bound_only: bool) -> Resul
 
 /// Remove the edges a statement left on a table.
 pub fn forget_table(session: &Session, table: &Subject) -> Result<(), Refusal> {
-    session.rows(
+    session.texts(
         &format!(
             "DELETE FROM {LAKE}.{LEDGER}.lineage WHERE query IS NULL AND schema_name = $schema \
              AND object_name = $object"

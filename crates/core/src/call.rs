@@ -5,9 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glossdb_engine::arrow::array::RecordBatch;
-use glossdb_engine::arrow::datatypes::SchemaRef;
-use glossdb_engine::{Commit, LAKE, Parsed, Session, Write, quote_name, quote_text};
+use glossdb_engine::{Cell, Commit, LAKE, Parsed, Rows, Session, Write, quote_name, quote_text};
 use glossdb_plan::{Entry, Kind, Name, Relation, Statement};
 
 use crate::actor::Actor;
@@ -46,11 +44,7 @@ fn pieces(session: &Session, statements: &str) -> Result<Vec<glossdb_engine::Pie
 #[derive(Debug)]
 pub enum Outcome {
     Done(String),
-    Rows {
-        schema: SchemaRef,
-        batches: Vec<RecordBatch>,
-        truncated: bool,
-    },
+    Rows(Rows),
 }
 
 /// One measure that differs from the one before it.
@@ -123,29 +117,6 @@ fn enter(session: &Session, schema: Option<&str>) -> Result<(), Refusal> {
     }
 }
 
-/// Cut `batches` at `cap` rows; says whether it cut.
-fn cut(batches: Vec<RecordBatch>, cap: usize) -> (Vec<RecordBatch>, bool) {
-    let mut kept = Vec::new();
-    let mut shipped = 0usize;
-    let mut truncated = false;
-    for batch in batches {
-        if shipped >= cap {
-            truncated |= batch.num_rows() > 0;
-            continue;
-        }
-        let room = cap - shipped;
-        if batch.num_rows() > room {
-            kept.push(batch.slice(0, room));
-            shipped += room;
-            truncated = true;
-        } else {
-            shipped += batch.num_rows();
-            kept.push(batch);
-        }
-    }
-    (kept, truncated)
-}
-
 fn written(name: &Name) -> String {
     let parts: Vec<&str> = [name.schema.as_str(), name.object.as_str()]
         .into_iter()
@@ -179,24 +150,19 @@ fn label(kind: &Kind) -> String {
 /// The stage "execute": one statement, run. A query answers rows under
 /// the cap, anything else what it did.
 fn execute(session: &Session, analysed: &Analysed, cap: usize) -> Result<Outcome, Refusal> {
-    let rows = session.rows(&analysed.text, &[])?;
+    let rows = session.rows(&analysed.text, cap)?;
     if analysed.statement.kind == Kind::Query {
-        let (batches, truncated) = cut(rows.batches, cap);
-        return Ok(Outcome::Rows {
-            schema: rows.schema,
-            batches,
-            truncated,
-        });
+        return Ok(Outcome::Rows(rows));
     }
     // a write answers a count where the engine gives one
-    let count = glossdb_engine::rows_as_text(&rows.batches)
-        .first()
-        .filter(|r| r.len() == 1)
-        .and_then(|r| r[0].clone());
+    let count = match rows.rows.first().map(Vec::as_slice) {
+        Some([Cell::Int(n)]) => u64::try_from(*n).ok(),
+        _ => None,
+    };
     let head = label(&analysed.statement.kind);
     Ok(Outcome::Done(match count {
-        Some(n) if n.parse::<u64>().is_ok() => format!("{head}: {n} rows"),
-        _ => head,
+        Some(n) => format!("{head}: {n} rows"),
+        None => head,
     }))
 }
 

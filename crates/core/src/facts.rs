@@ -134,7 +134,7 @@ fn checked(
         return Ok(());
     };
     session
-        .rows(
+        .texts(
             "SELECT json_transform_strict($value::JSON, $shape)",
             &[("value", &value.to_string()), ("shape", shape)],
         )
@@ -401,7 +401,7 @@ pub fn stamp(session: &Session, actor: &Actor, seen: Option<i64>) -> Result<(), 
         if *has_snapshot && let Some(seen) = seen {
             set.push_str(&format!(", snapshot_id = coalesce(snapshot_id, {seen})"));
         }
-        session.rows(
+        session.texts(
             &format!("UPDATE {LAKE}.{LEDGER}.{table} SET {set} WHERE stated_at IS NULL"),
             &[("kind", actor.kind.as_str()), ("actor", &actor.id)],
         )?;

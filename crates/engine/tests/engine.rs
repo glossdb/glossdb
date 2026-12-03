@@ -1,7 +1,7 @@
 //! The engine on a new lake. The schema `s`, the table `t` and its
 //! columns carry no meaning.
 
-use glossdb_engine::{Commit, Config, Engine, EngineError, Parsed, Piece, Session, Write};
+use glossdb_engine::{Cell, Commit, Config, Engine, EngineError, Parsed, Piece, Session, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -511,4 +511,65 @@ async fn a_lake_opened_again_keeps_its_snapshots_and_asks_for_who_and_why() {
         .read(|s| s.run("INSERT INTO s.t VALUES (8, 8)"))
         .await;
     assert!(unsigned.is_err());
+}
+
+#[tokio::test]
+async fn a_read_ends_at_the_rows_asked_for_and_gives_each_value_by_its_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = lake(dir.path(), |c| c.deadline = Duration::from_secs(20)).await;
+    // a read of a billion rows is ended after the rows asked for: it
+    // answers long before the deadline, and says there were more
+    let cut = engine
+        .read(|s| s.rows("SELECT i FROM range(1000000000) r(i)", 3))
+        .await
+        .unwrap();
+    assert_eq!(cut.rows.len(), 3);
+    assert!(cut.truncated);
+    assert_eq!(cut.columns, vec![("i".to_string(), "BIGINT".to_string())]);
+    // the connection reads on after a read that was ended
+    let whole = engine
+        .read(|s| {
+            s.rows("SELECT 1", 1)?;
+            s.rows("SELECT i FROM range(3) r(i)", 3)
+        })
+        .await
+        .unwrap();
+    assert_eq!(whole.rows.len(), 3);
+    assert!(!whole.truncated);
+
+    let typed = engine
+        .read(|s| {
+            s.rows(
+                "SELECT 7::INTEGER, 2.50::DECIMAL(12,2), true, 'x', NULL::INTEGER, [1, 2], \
+                        {'a': 1, 'b': 'y'}, MAP {'k': 5, 'l': 6}, DATE '2026-01-02', \
+                        'nan'::DOUBLE, 170141183460469231731687303715884105727::HUGEINT",
+                10,
+            )
+        })
+        .await
+        .unwrap();
+    let text = |t: &str| Cell::Text(t.to_string());
+    assert_eq!(
+        typed.rows,
+        vec![vec![
+            Cell::Int(7),
+            Cell::Float(2.5),
+            Cell::Bool(true),
+            text("x"),
+            Cell::Null,
+            Cell::List(vec![Cell::Int(1), Cell::Int(2)]),
+            Cell::Fields(vec![("a".into(), Cell::Int(1)), ("b".into(), text("y"))]),
+            Cell::Pairs(vec![(text("k"), Cell::Int(5)), (text("l"), Cell::Int(6))]),
+            text("2026-01-02"),
+            text("nan"),
+            text("170141183460469231731687303715884105727"),
+        ]]
+    );
+    // a read without rows still names its columns
+    let empty = engine
+        .read(|s| s.rows("SELECT 1 AS a, 'x' AS b WHERE false", 10))
+        .await
+        .unwrap();
+    assert_eq!(empty.rows.len(), 0);
+    assert_eq!(empty.columns.len(), 2);
 }
