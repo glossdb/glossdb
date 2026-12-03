@@ -11,8 +11,10 @@ agreed, and the check that follows from it. So the work has three
 steps, in this order:
 
 1. **Find**: measure what the data holds.
-2. **State**: write down what it must hold, as a fact, and put it to
-   the owner where the data cannot settle it.
+2. **State**: write down what it must hold, as a fact. Put it to the
+   owner where the data cannot settle it, a result someone relies on
+   changes with it, and no check would show the error (the skill
+   `build`, step 6).
 3. **Check**: the rule runs after every write, and a call's result
    names it when it is not green.
 

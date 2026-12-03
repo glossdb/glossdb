@@ -122,6 +122,13 @@ impl Lake {
             lake.call(
                 server.clone(),
                 None,
+                quality::STATED,
+                Some(quality::STATED_REASON),
+            )
+            .await?;
+            lake.call(
+                server.clone(),
+                None,
                 contract::READS,
                 Some(contract::REASON),
             )

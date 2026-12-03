@@ -1507,10 +1507,10 @@ async fn a_list_unnested_in_a_subquery_is_read_down_to_columns_and_a_dropped_tab
     );
     let unread = read(
         &lake_,
-        "SELECT count(*) FROM gloss.lineage WHERE source_kind = 'unread'",
+        "SELECT subject || ': ' || source FROM gloss.lineage WHERE source_kind = 'unread'",
     )
     .await;
-    assert_eq!(unread[0], text(&["0"]));
+    assert_eq!(unread, Vec::<Vec<Option<String>>>::new());
 }
 
 #[tokio::test]
@@ -1703,7 +1703,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         }
     };
     // an output with two columns, one of which decides a check's rows
-    let built = lake_
+    lake_
         .call(
             agent(),
             None,
@@ -1726,16 +1726,14 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         read(&lake_, "SELECT column_name FROM gloss.column_without_check").await,
         vec![text(&["a"])]
     );
-    // the fact the agent stated is put to nobody: the check says so in
-    // the call that stated it
-    let open_ = |called: &Called| {
-        called
-            .checks
-            .iter()
-            .find(|c| c.view == "gloss._checks.assumption_not_asked")
-            .and_then(|c| c.broken_rows)
-    };
-    assert_eq!(open_(&built), Some(1));
+    // the fact the agent stated is an assumption: it flows into one
+    // column of the output, one check reads that column, and no question
+    // is about it
+    let assumed = "SELECT subject, key, output_columns, checks, asked FROM gloss.assumption";
+    assert_eq!(
+        read(&lake_, assumed).await,
+        vec![text(&["s.t.n", "p", "1", "1", "false"])]
+    );
     // the count of such a read is a measure, and a call that moves it
     // names it
     let covered = lake_
@@ -1756,8 +1754,8 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         .map(|m| (m.measure.as_str(), m.before, m.now))
         .collect();
     assert_eq!(moved, vec![("row_count", Some(1.0), Some(0.0))]);
-    // a question about the column covers the fact, and waits for a person
-    let asked = lake_
+    // a question about the column is about the fact, and waits for a person
+    lake_
         .call(
             agent(),
             None,
@@ -1767,7 +1765,11 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
         )
         .await
         .unwrap();
-    assert_eq!(open_(&asked), Some(0));
+    // by now a second check reads the output's columns
+    assert_eq!(
+        read(&lake_, assumed).await,
+        vec![text(&["s.t.n", "p", "1", "2", "true"])]
+    );
     assert_eq!(count("question_open").await, "1");
     let id = read(&lake_, "SELECT id FROM gloss.question").await[0][0]
         .clone()
@@ -2322,6 +2324,145 @@ async fn a_stated_relationship_a_required_column_and_allowed_values_are_checked_
         broken(&lake_, "relationship_orphans").await.as_deref(),
         Some("0")
     );
+}
+
+/// Every fact as it stands: its subject, its key, what it rests on and
+/// whether it holds.
+async fn facts_now(lake_: &Lake) -> Vec<Vec<Option<String>>> {
+    read(
+        lake_,
+        "SELECT subject, key, basis, holds FROM gloss.fact_now ORDER BY subject, key",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn every_stated_fact_says_what_it_rests_on_and_a_watched_one_whether_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build;
+               CREATE TABLE s.p AS SELECT * FROM (VALUES (1), (2)) v(k);
+               CREATE TABLE s.c AS SELECT * FROM (VALUES (1, 'x'), (3, 'y'), (3, NULL)) v(k, t);
+               CREATE VIEW s._build.o AS SELECT k FROM s.p;
+               COMMENT ON VIEW s._build.o IS '{"table": "s.o", "key": ["k"], "reason": "w"}';
+               INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, note)
+               VALUES ('s.c', ['k'], 's.p', ['k'], 'n');
+               COMMENT ON COLUMN s.c.t IS '{"required": true, "allowed_values": ["x"], "reason": "w"}';
+               COMMENT ON COLUMN s.c.k IS '{"unit": "u", "reason": "w"}'"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    let row = |subject: &str, key: &str, basis: &str, holds: Option<&str>| {
+        vec![
+            Some(subject.to_string()),
+            Some(key.to_string()),
+            Some(basis.to_string()),
+            holds.map(str::to_string),
+        ]
+    };
+    // a key the server holds and the three the lake checks are measured,
+    // and say that the data breaks them; a unit nothing watches is
+    // assumed; what tells the server to keep a table is no fact about data
+    assert_eq!(
+        facts_now(&lake_).await,
+        vec![
+            row("s._build.o", "key", "measured", Some("true")),
+            row("s.c", "relationship", "measured", Some("false")),
+            row("s.c.k", "unit", "assumed", None),
+            row("s.c.t", "allowed_values", "measured", Some("false")),
+            row("s.c.t", "required", "measured", Some("false")),
+        ]
+    );
+
+    // the data is put right: the facts hold, and rest on what they did
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO s.p VALUES (3); UPDATE s.c SET t = 'x' WHERE t IS DISTINCT FROM 'x'",
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT count(*) FROM gloss.fact_now WHERE basis = 'measured' AND holds"
+        )
+        .await,
+        vec![text(&["4"])]
+    );
+
+    // a decision on another subject decides nothing about this one
+    lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question) \
+             VALUES (['s.p'], 'q0'), (['s.c', 's.c.k'], 'q1')",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    let other = decided(&lake_, "q0").await;
+    let unit = |decision: &str| {
+        format!(
+            r#"COMMENT ON COLUMN s.c.k IS '{{"unit": "u", "reason": "w", "decision": "{decision}"}}'"#
+        )
+    };
+    lake_
+        .call(agent(), None, &unit(&other), Some("r4"))
+        .await
+        .unwrap();
+    assert_eq!(
+        facts_now(&lake_).await[2],
+        row("s.c.k", "unit", "assumed", None)
+    );
+
+    // the decision on a question that names the subject decides it, a
+    // relationship of the table too; a decided fact still says if it holds
+    let named = decided(&lake_, "q1").await;
+    let relationship = |decision: &str| {
+        format!(
+            "INSERT INTO gloss.relationship \
+             (from_table, from_columns, to_table, to_columns, note, decision_id) \
+             VALUES ('s.c', ['k'], 's.p', ['k'], 'n', {decision})"
+        )
+    };
+    lake_
+        .call(
+            agent(),
+            None,
+            &format!("{}; {}", unit(&named), relationship(&format!("'{named}'"))),
+            Some("r5"),
+        )
+        .await
+        .unwrap();
+    let now = facts_now(&lake_).await;
+    assert_eq!(now[1], row("s.c", "relationship", "decided", Some("true")));
+    assert_eq!(now[2], row("s.c.k", "unit", "decided", None));
+
+    // a relationship names a decision that is there, and an agent does
+    // not replace one that rests on a person's
+    let unknown = lake_
+        .call(agent(), None, &relationship("'none'"), Some("r6"))
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Some("unknown_decision"));
+    let replaced = lake_
+        .call(agent(), None, &relationship("NULL"), Some("r6"))
+        .await
+        .unwrap_err();
+    assert_eq!(replaced.code(), Some("stated_by_a_person"));
+    lake_
+        .call(person(), None, &relationship("NULL"), Some("r6"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

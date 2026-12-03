@@ -635,6 +635,7 @@ impl Call {
 
         // validate, on the state the call leaves
         facts::declared_once(session)?;
+        facts::relationships(session)?;
         results::validate(session, &kept, &graph, &objects)?;
 
         // bring up to date

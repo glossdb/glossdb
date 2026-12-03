@@ -198,7 +198,7 @@ fn statements() -> Vec<String> {
         ),
         format!(
             "CREATE TABLE gloss.relationship (id VARCHAR, from_table VARCHAR, from_columns VARCHAR[], \
-             to_table VARCHAR, to_columns VARCHAR[], note VARCHAR, {WHO})"
+             to_table VARCHAR, to_columns VARCHAR[], note VARCHAR, decision_id VARCHAR, {WHO})"
         ),
         format!(
             "CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[], question VARCHAR, \

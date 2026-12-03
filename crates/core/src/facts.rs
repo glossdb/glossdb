@@ -409,6 +409,58 @@ pub fn stamp(session: &Session, actor: &Actor, seen: Option<i64>) -> Result<(), 
     Ok(())
 }
 
+/// The relationships as the call leaves them: one that names a decision
+/// names a row of `gloss.decision`, and an agent's row replaces none
+/// that is a person's, stated by one or resting on a person's decision.
+pub fn relationships(session: &Session) -> Result<(), Refusal> {
+    let unknown = session.texts(
+        &format!(
+            "SELECT r.from_table, r.decision_id FROM {LAKE}.{LEDGER}.relationship r \
+             WHERE r.decision_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \
+             {LAKE}.{LEDGER}.decision d WHERE d.id = r.decision_id) ORDER BY 1, 2 LIMIT 1"
+        ),
+        &[],
+    )?;
+    if let Some([Some(table), Some(id)]) = unknown.first().map(Vec::as_slice) {
+        return Err(refused(
+            "unknown_decision",
+            format!(
+                "a relationship of {table} names the decision \"{id}\", and gloss.decision holds \
+                 no row with that id. `decision_id` is the id of the person's decision the \
+                 relationship rests on (SELECT id, question_id, answer FROM gloss.decision); \
+                 leave it out where there is none."
+            ),
+        ));
+    }
+    let replaced = session.texts(
+        &format!(
+            "SELECT from_table, from_columns::VARCHAR, who FROM (\
+               SELECT from_table, from_columns, actor_kind, decision_id, \
+                      lag(actor_kind = '{person}' OR decision_id IS NOT NULL) OVER w AS persons, \
+                      lag(coalesce('decision ' || decision_id, actor)) OVER w AS who \
+               FROM {LAKE}.{LEDGER}.relationship \
+               WINDOW w AS (PARTITION BY from_table, from_columns ORDER BY stated_at)) \
+             WHERE persons AND actor_kind = '{agent}' AND decision_id IS NULL ORDER BY 1, 2 LIMIT 1",
+            person = ActorKind::Person.as_str(),
+            agent = ActorKind::Agent.as_str(),
+        ),
+        &[],
+    )?;
+    if let Some([Some(table), Some(columns), who]) = replaced.first().map(Vec::as_slice) {
+        return Err(refused(
+            "stated_by_a_person",
+            format!(
+                "the relationship of {table} on {columns} is a person's ({}). An agent does not \
+                 replace it: put the question to them (INSERT INTO gloss.question) and leave \
+                 the relationship as it is. Where a person has decided since, name that \
+                 decision in the row under `decision_id`.",
+                who.as_deref().unwrap_or("unnamed")
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The declared properties and sources as the call leaves them: each
 /// name once, and no property named like a comment's own key.
 pub fn declared_once(session: &Session) -> Result<(), Refusal> {

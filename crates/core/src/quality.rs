@@ -3,8 +3,144 @@
 //! are made in a call of the server's, so their lineage is known and a
 //! check's result is kept up to date as the lake changes. They are the
 //! server's, as all of `gloss` is; a team's own checks live in the
-//! `_checks` of its own schemas. They read the contract's views, which
-//! are made first.
+//! `_checks` of its own schemas. [`STATED`] is made first, then the
+//! contract's reads, which read it, then [`READS`], which read the
+//! contract's.
+
+/// Why the server made the first of them, as the snapshot records it.
+pub const STATED_REASON: &str =
+    "the checks that follow from a stated fact, and every fact with what it rests on";
+
+/// What follows from a stated fact, as one call: the checks the lake
+/// runs once a relationship, a required column or allowed values are
+/// stated, and the read of every fact with what it rests on. Made
+/// before the contract's reads, which read it.
+pub const STATED: &str = r#"
+-- a relationship as it stands: the newest row for the same columns of
+-- the same table; one that names no other table withdraws it
+CREATE VIEW gloss.relationship_now AS
+SELECT * FROM gloss.relationship
+QUALIFY row_number() OVER (PARTITION BY from_table, from_columns ORDER BY stated_at DESC) = 1;
+
+-- a stated relationship with rows that find no row on the other side
+CREATE VIEW gloss._checks.relationship_orphans AS
+WITH m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'orphan_rows'
+  QUALIFY row_number() OVER (PARTITION BY subject, part ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT r.from_table, r.from_columns, r.to_table, r.to_columns, m.value::BIGINT AS orphan_rows, m.error
+FROM gloss.relationship_now r JOIN m ON m.subject = r.from_table AND m.part = r.id
+WHERE r.to_table IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.relationship_orphans IS
+  '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
+
+-- a column stated as required that has empty values
+CREATE VIEW gloss._checks.required_empty AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key = 'required' AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'null_values' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT s.subject, m.value::BIGINT AS empty_rows
+FROM s JOIN m USING (subject)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value = 'true' AND m.value > 0;
+COMMENT ON VIEW gloss._checks.required_empty IS
+  '{"check": {"rule": "a column stated as required has a value in every row"}, "reason": "what was agreed as always there is relied on without a guard"}';
+
+-- a column with stated allowed values that holds another: the rows
+-- outside, and the commonest of the values with their rows
+CREATE VIEW gloss._checks.value_not_allowed AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key = 'allowed_values' AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT *, snapshot_id AS taken FROM gloss.measurement WHERE measure = 'values_not_allowed' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1),
+v AS (
+  SELECT p.subject, list({'value': p.part, 'rows': p.value::BIGINT} ORDER BY p.value DESC, p.part) AS found
+  FROM gloss.measurement p JOIN m ON m.subject = p.subject
+   AND p.snapshot_id IS NOT DISTINCT FROM m.taken
+  WHERE p.measure = 'values_not_allowed' AND p.part <> '' GROUP BY 1)
+SELECT s.subject, m.value::BIGINT AS rows_outside, v.found AS values_outside, s.value AS allowed_values, m.error
+FROM s JOIN m USING (subject) LEFT JOIN v USING (subject)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.value_not_allowed IS
+  '{"check": {"rule": "a column with stated allowed values holds no other value"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
+
+-- every stated fact as it stands, with what it rests on. `decided`: a
+-- person stated it, or it rests on a person's decision on a question
+-- that names it (or that put its table before them, `proposal`).
+-- `measured`: a check of the lake's own watches it, or the server holds
+-- it at every write (a key). `assumed`: an agent stated it and nothing
+-- watches it. `holds` says whether a watched fact is true of the data
+-- now. The facts that tell the server what to do with a view (`table`,
+-- `load`, `check`, `measure`) claim nothing about the data and are not
+-- listed.
+CREATE VIEW gloss.fact_now AS
+WITH newest AS (
+  SELECT * FROM gloss.statement
+  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
+asked AS (
+  SELECT d.id AS decision_id, q.subjects, q.proposal
+  FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id
+  WHERE d.actor_kind = 'person'),
+stated AS (
+  SELECT s.subject, s.key, s.value AS said, s.value::JSON AS value, s.reason, s.decision_id,
+         s.actor_kind, s.actor, s.stated_at, [s.subject] AS names,
+         NULL::VARCHAR AS relationship_id, NULL::VARCHAR[] AS from_columns
+  FROM newest s
+  WHERE s.value IS NOT NULL AND s.key NOT IN ('table', 'load', 'check', 'measure')
+  UNION ALL
+  SELECT r.from_table, 'relationship', NULL,
+         json_object('from_columns', r.from_columns, 'to_table', r.to_table, 'to_columns', r.to_columns),
+         r.note, r.decision_id, r.actor_kind, r.actor, r.stated_at,
+         list_concat([r.from_table, r.to_table],
+                     list_transform(r.from_columns, lambda c: r.from_table || '.' || c)),
+         r.id, r.from_columns
+  FROM gloss.relationship_now r WHERE r.to_table IS NOT NULL),
+seen AS (
+  SELECT f.*,
+    (f.actor_kind = 'person'
+     OR coalesce(list_has_any(a.subjects, f.names), false)
+     OR coalesce(list_bool_or(list_transform(f.names,
+          lambda n: n = a.proposal OR starts_with(n, a.proposal || '.'))), false)) AS decided,
+    CASE f.key
+      WHEN 'required' THEN f.said = 'true' AND EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'null_values' AND m.part = '')
+      WHEN 'allowed_values' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'values_not_allowed' AND m.part = '')
+      WHEN 'relationship' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'orphan_rows' AND m.part = f.relationship_id)
+      WHEN 'key' THEN EXISTS (
+        SELECT 1 FROM newest t
+        WHERE t.subject = f.subject AND t.key = 'table' AND t.value IS NOT NULL)
+       OR EXISTS (
+        SELECT 1 FROM gloss.lineage l JOIN newest k ON k.subject = l.source AND k.key = 'key'
+        WHERE l.subject = f.subject AND l.source_kind = 'query' AND k.value = f.said)
+      ELSE false END AS watched,
+    CASE f.key
+      WHEN 'required' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.required_empty e WHERE e.subject = f.subject)
+      WHEN 'allowed_values' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.value_not_allowed e WHERE e.subject = f.subject)
+      WHEN 'relationship' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.relationship_orphans e
+        WHERE e.from_table = f.subject AND e.from_columns = f.from_columns)
+      ELSE false END AS broken
+  FROM stated f LEFT JOIN asked a ON a.decision_id = f.decision_id)
+SELECT subject, key, value, reason,
+       CASE WHEN decided THEN 'decided' WHEN watched THEN 'measured' ELSE 'assumed' END AS basis,
+       CASE WHEN watched THEN NOT broken END AS holds,
+       decision_id, actor_kind, actor, stated_at
+FROM seen;
+"#;
 
 /// Why the server made them, as the snapshot records it.
 pub const REASON: &str = "the reads on the lake's own records that every lake starts with";
@@ -76,30 +212,53 @@ SELECT q.id, q.subjects, q.question, q.form, q.proposal, q.actor, q.stated_at
 FROM gloss.question q
 WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 
--- a fact an agent stated that rests on no decision and that no question
--- is about: neither its subject, nor a column of it, nor its table
-CREATE VIEW gloss._checks.assumption_not_asked AS
-WITH newest AS (
-  SELECT * FROM gloss.statement
-  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
-there AS (
-  SELECT schema_name, table_name AS object_name FROM gloss.catalog_tables
-  WHERE database_name = current_database()
-  UNION ALL
-  SELECT schema_name, view_name FROM gloss.catalog_views WHERE database_name = current_database())
-SELECT s.subject, s.key, s.value, s.reason, s.actor
-FROM newest s
-WHERE s.value IS NOT NULL AND s.actor_kind = 'agent' AND s.decision_id IS NULL
-  AND s.key NOT IN ('table', 'key', 'load', 'check', 'measure')
-  AND (s.object_name IS NULL
-       OR EXISTS (SELECT 1 FROM there t
-                  WHERE t.schema_name = s.schema_name AND t.object_name = s.object_name))
-  AND NOT EXISTS (SELECT 1 FROM gloss.question q,
-                         unnest(list_append(coalesce(q.subjects, []::VARCHAR[]), q.proposal)) u(about)
-                  WHERE about = s.subject OR starts_with(about, s.subject || '.')
-                     OR starts_with(s.subject, about || '.'));
-COMMENT ON VIEW gloss._checks.assumption_not_asked IS
-  '{"check": {"rule": "a fact an agent stated rests on a decision, or a question in gloss.question names its subject"}, "reason": "what an agent assumed and put to nobody is in the figures without a person knowing of it"}';
+-- a fact an agent assumed: no person decided it and nothing watches it
+-- (gloss.fact_now). With what depends on it: the columns of outputs its
+-- column, or the fact where a query reads it, flows into, and the
+-- checks that read one of those; and whether a question is about it:
+-- its subject, a column of it, or its table
+CREATE VIEW gloss.assumption AS
+WITH RECURSIVE checks AS (
+  SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
+  WHERE s.key = 'check'
+    AND s.subject IN (SELECT schema_name || '.' || view_name FROM gloss.catalog_views
+                      WHERE database_name = current_database())),
+edge AS (
+  SELECT DISTINCT source AS src, subject AS dst, query, role
+  FROM gloss.lineage WHERE source_kind = 'column'),
+assumed AS (SELECT * FROM gloss.fact_now WHERE basis = 'assumed'),
+reach AS (
+  SELECT subject, key, subject AS col FROM assumed
+  UNION
+  SELECT a.subject, a.key, l.subject FROM assumed a JOIN gloss.lineage l
+    ON l.source_kind = 'fact' AND l.source = a.subject AND l.source_key = a.key AND l.role = 'value'
+  WHERE l.query NOT IN (SELECT view_name FROM checks)
+  UNION
+  SELECT r.subject, r.key, e.dst FROM reach r JOIN edge e ON e.src = r.col AND e.role = 'value'
+  WHERE e.query NOT IN (SELECT view_name FROM checks)),
+out_column AS (
+  SELECT o.table_name || '.' || c.column_name AS col
+  FROM gloss.output o JOIN gloss.catalog_columns c ON c.database_name = current_database()
+   AND c.schema_name || '.' || c.table_name = o.table_name),
+read_by AS (
+  SELECT r.subject, r.key, e.query FROM reach r JOIN edge e ON e.src = r.col
+  UNION
+  SELECT a.subject, a.key, l.query FROM assumed a JOIN gloss.lineage l
+    ON l.source_kind = 'fact' AND l.source = a.subject AND l.source_key = a.key),
+fed AS (
+  SELECT r.subject, r.key, count(DISTINCT r.col) AS n
+  FROM reach r JOIN out_column o USING (col) GROUP BY ALL),
+checked AS (
+  SELECT b.subject, b.key, count(DISTINCT b.query) AS n
+  FROM read_by b JOIN checks k ON k.view_name = b.query GROUP BY ALL)
+SELECT a.subject, a.key, a.value, a.reason,
+       coalesce(f.n, 0) AS output_columns, coalesce(c.n, 0) AS checks,
+       EXISTS (SELECT 1 FROM gloss.question q,
+                      unnest(list_append(coalesce(q.subjects, []::VARCHAR[]), q.proposal)) u(about)
+               WHERE about = a.subject OR starts_with(about, a.subject || '.')
+                  OR starts_with(a.subject, about || '.')) AS asked,
+       a.actor, a.stated_at
+FROM assumed a LEFT JOIN fed f USING (subject, key) LEFT JOIN checked c USING (subject, key);
 
 -- a column that tells the rows of its table apart: every value there,
 -- none twice, as the newest measures have it
@@ -119,23 +278,6 @@ JOIN gloss.catalog_columns k ON k.database_name = current_database()
  AND k.schema_name || '.' || k.table_name = c.table_name AND k.column_name = c.column_name
 WHERE t.row_count > 1 AND c.distinct_values = t.row_count AND c.null_values = 0;
 
--- a relationship as it stands: the newest row for the same columns of
--- the same table; one that names no other table withdraws it
-CREATE VIEW gloss.relationship_now AS
-SELECT * FROM gloss.relationship
-QUALIFY row_number() OVER (PARTITION BY from_table, from_columns ORDER BY stated_at DESC) = 1;
-
--- a stated relationship with rows that find no row on the other side
-CREATE VIEW gloss._checks.relationship_orphans AS
-WITH m AS (
-  SELECT * FROM gloss.measurement WHERE measure = 'orphan_rows'
-  QUALIFY row_number() OVER (PARTITION BY subject, part ORDER BY snapshot_id DESC NULLS FIRST) = 1)
-SELECT r.from_table, r.from_columns, r.to_table, r.to_columns, m.value::BIGINT AS orphan_rows, m.error
-FROM gloss.relationship_now r JOIN m ON m.subject = r.from_table AND m.part = r.id
-WHERE r.to_table IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
-COMMENT ON VIEW gloss._checks.relationship_orphans IS
-  '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
-
 -- a load whose reader left lines of the file out
 CREATE VIEW gloss._checks.load_rejected_rows AS
 WITH m AS (
@@ -148,41 +290,4 @@ WHERE m.value > 0;
 COMMENT ON VIEW gloss._checks.load_rejected_rows IS
   '{"check": {"rule": "a load holds every line of its file"}, "reason": "a line the reader could not type is in no table, and every total over the table is short by it"}';
 
--- a column stated as required that has empty values
-CREATE VIEW gloss._checks.required_empty AS
-WITH s AS (
-  SELECT * FROM gloss.statement WHERE key = 'required' AND column_name IS NOT NULL
-  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
-m AS (
-  SELECT * FROM gloss.measurement WHERE measure = 'null_values' AND part = ''
-  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
-SELECT s.subject, m.value::BIGINT AS empty_rows
-FROM s JOIN m USING (subject)
-JOIN gloss.catalog_columns k ON k.database_name = current_database()
- AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
-WHERE s.value = 'true' AND m.value > 0;
-COMMENT ON VIEW gloss._checks.required_empty IS
-  '{"check": {"rule": "a column stated as required has a value in every row"}, "reason": "what was agreed as always there is relied on without a guard"}';
-
--- a column with stated allowed values that holds another: the rows
--- outside, and the commonest of the values with their rows
-CREATE VIEW gloss._checks.value_not_allowed AS
-WITH s AS (
-  SELECT * FROM gloss.statement WHERE key = 'allowed_values' AND column_name IS NOT NULL
-  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
-m AS (
-  SELECT *, snapshot_id AS taken FROM gloss.measurement WHERE measure = 'values_not_allowed' AND part = ''
-  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1),
-v AS (
-  SELECT p.subject, list({'value': p.part, 'rows': p.value::BIGINT} ORDER BY p.value DESC, p.part) AS found
-  FROM gloss.measurement p JOIN m ON m.subject = p.subject
-   AND p.snapshot_id IS NOT DISTINCT FROM m.taken
-  WHERE p.measure = 'values_not_allowed' AND p.part <> '' GROUP BY 1)
-SELECT s.subject, m.value::BIGINT AS rows_outside, v.found AS values_outside, s.value AS allowed_values, m.error
-FROM s JOIN m USING (subject) LEFT JOIN v USING (subject)
-JOIN gloss.catalog_columns k ON k.database_name = current_database()
- AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
-WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
-COMMENT ON VIEW gloss._checks.value_not_allowed IS
-  '{"check": {"rule": "a column with stated allowed values holds no other value"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
 "#;

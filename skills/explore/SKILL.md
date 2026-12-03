@@ -57,8 +57,9 @@ The skill `quality` says how a finding becomes a statement and a check.
 ## What you leave
 
 Say what you found in your answer: the sources, what each could give,
-and what only a person can settle. A question that a person must
-decide goes into the lake (`gloss.question`), with the columns it
-concerns and what the data shows. Whatever you make while looking
+and what only a person can settle: what neither the data nor a
+document you hold decides, and what changes a result someone relies
+on. Such a question goes into the lake (`gloss.question`), with the
+columns it concerns and what the data shows. Whatever you make while looking
 stays in the source's `_build`. Build nothing yet: building follows the
 skill `build`.

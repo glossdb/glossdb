@@ -67,28 +67,16 @@ FROM gloss.contract c JOIN gloss.catalog_columns k
 JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
  AND t.table_name = k.table_name;
 
--- the terms as they stand. A term is agreed when a person stated it, or
--- when it rests on a person's decision on a question that names the
--- term's subject, or that put the subject's table before them column by
--- column (`proposal`): a decision on another subject says nothing
--- about it.
+-- the terms as they stand. A term is agreed when it is decided: a
+-- person stated it, or it rests on a person's decision on a question
+-- that names the term's subject (gloss.fact_now).
 CREATE VIEW gloss.term AS
-WITH newest AS (
-  SELECT * FROM gloss.statement
-  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
-asked AS (
-  SELECT d.id AS decision_id, q.subjects, q.proposal
-  FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id
-  WHERE d.actor_kind = 'person')
-SELECT u.contract, u.subject, u.stated_on, u.table_name, u.column_name, s.key AS property,
-       s.value::JSON AS value, s.reason, s.decision_id,
-       (s.actor_kind = 'person' OR coalesce(list_contains(a.subjects, u.subject), false)
-        OR coalesce(u.subject = a.proposal OR starts_with(u.subject, a.proposal || '.'), false)) AS agreed,
-       s.actor_kind, s.actor, s.stated_at
+SELECT u.contract, u.subject, u.stated_on, u.table_name, u.column_name, f.key AS property,
+       f.value, f.reason, f.decision_id, f.basis = 'decided' AS agreed, f.basis, f.holds,
+       f.actor_kind, f.actor, f.stated_at
 FROM gloss.contract_subject u
-JOIN newest s ON s.subject = u.subject AND s.value IS NOT NULL
-JOIN gloss.contract_item i ON i.property = s.key AND i.stated_on = u.stated_on
-LEFT JOIN asked a ON a.decision_id = s.decision_id;
+JOIN gloss.fact_now f ON f.subject = u.subject
+JOIN gloss.contract_item i ON i.property = f.key AND i.stated_on = u.stated_on;
 
 -- a term a contract needs and does not state, or states without its
 -- owner's word

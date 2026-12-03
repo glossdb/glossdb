@@ -307,12 +307,39 @@ A property it does not name rests on none.
 Such a fact counts as the person's. An agent changes it again only with
 a newer decision.
 
+## What a fact rests on
+
+`gloss.fact_now` lists every stated fact as it stands, a relationship
+among them, with its `basis`:
+
+- `decided`: a person stated it, or it rests on a person's decision on
+  a question that names its subject in `subjects`.
+- `measured`: the lake watches it. A required column, allowed values
+  and a relationship have a check of the lake's own; a key is held at
+  every write. `holds` says whether the data meets it now.
+- `assumed`: an agent stated it and nothing watches it: a unit, a
+  tolerance, a meaning.
+
+Nobody states a basis; it follows from who stated the fact and from
+what watches it. The facts that tell the server what to do with a view
+(`table`, `load`, `check`, `measure`) say nothing about the data and
+are not listed.
+
+`gloss.assumption` lists the assumed facts with what depends on each:
+`output_columns`, the columns of outputs the fact flows into;
+`checks`, the checks that read one of them; and `asked`, whether a
+question is about it.
+
 ## A relationship between tables
 
 ```sql
 INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, note)
 VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<what it says>');
 ```
+
+A relationship that follows from a decision names it in `decision_id`,
+as a comment does under `decision`. It then counts as the person's: an
+agent replaces it only with a newer decision.
 
 A stated relationship is checked. After every write that changes one of
 its tables the lake counts the rows whose columns are filled and find
@@ -420,7 +447,7 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 | Read | Gives |
 |---|---|
 | `SELECT * FROM gloss.contract_item` | the terms a contract states: the property, whether it is stated on the contract, a table or a column, and whether a contract is open without it |
-| `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on and whether it is agreed |
+| `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on, whether it is agreed (its `basis` is `decided`) and, where the lake watches it, whether it holds |
 | `SELECT * FROM gloss._checks.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
 | `SELECT * FROM gloss._checks.table_not_built` | a check: the tables of a contract no view fills |
 | `SELECT document FROM gloss.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
@@ -440,7 +467,8 @@ measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 | `SELECT * FROM gloss.output` | the outputs: each table of a contract, and each kept table that is no load and that no kept table reads |
 | `SELECT * FROM gloss._checks.output_without_contract` | a check: the outputs that are in no contract |
 | `SELECT * FROM gloss.column_without_check` | the columns of an output that decide the rows of no check, themselves or through what they flow into |
-| `SELECT * FROM gloss._checks.assumption_not_asked` | a check: the facts an agent stated that rest on no decision and that no question is about |
+| `SELECT * FROM gloss.fact_now` | every stated fact as it stands, with what it rests on (`decided`, `measured`, `assumed`) and whether a watched one holds |
+| `SELECT * FROM gloss.assumption` | the facts an agent assumed, with the columns of outputs each flows into, the checks that read them, and whether a question is about it |
 | `SELECT * FROM gloss.question_open` | the questions no person has answered |
 | `SELECT * FROM gloss.load_not_read` | the loaded tables no query reads |
 | `SELECT * FROM gloss.key_candidate` | the columns filled in every row with no value twice, as last measured |

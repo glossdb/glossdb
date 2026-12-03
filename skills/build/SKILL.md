@@ -71,11 +71,36 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    not green and which measures moved. A check that is not green is
    either a fault in the data, to be reported, or a rule that is wrong,
    to be asked about. Do not change a rule to make it green.
-6. **What the data and the target cannot settle is a person's to
-   decide.** Put it as a question with the columns it concerns, what
-   the data shows, and a form: the fields to settle, each with its
-   choices and, as its `default`, what you assume. State the assumption
-   you work with as a fact, call `ask`, and go on when they answered.
+6. **State what you assume, and ask where the answer matters.** A
+   fact you state without a person's word is an assumption, and the
+   lake lists it with what depends on it (`gloss.assumption`). A
+   person's time is short: a question they could not have answered
+   differently teaches nothing and hides the ones that count. Before
+   you put a fact to a person, ask three things of it, in this order:
+   - **Can the data, or a document you hold, settle it?** Then settle
+     it and state it, with the measurement or the passage as its
+     reason. Do not ask.
+   - **Does a result someone relies on change with the answer?** A
+     column of an output, a term of the contract, a figure in a report.
+     `output_columns` says how many columns of an output the fact flows
+     into. Where nothing changes, state it and go on.
+   - **Would a check show it if it were wrong?** What the lake watches
+     turns red by itself: a required column, allowed values, a
+     relationship, a key (`basis = 'measured'` in `gloss.fact_now`).
+     State it and do not ask.
+
+   What is left is a person's to decide: the data cannot settle it, a
+   result changes with it, and no check would show the error. Put it
+   as a question with the columns it concerns, what the data shows,
+   and a form: the fields to settle, each with its choices and, as its
+   `default`, what you assume. State the assumption you work with as a
+   fact, call `ask`, and go on when they answered.
+
+   A limit you chose (a tolerance, the largest change between two
+   loads) is an assumption too: its reason says what it rests on, and
+   a check that is red on it is reported with that. Rows that look
+   wrong are a finding: ask about them as a question that names their
+   table and says which rows.
 
 ## When a person has answered
 
@@ -101,12 +126,13 @@ result of a call names them when they move.
   turn red if its values went wrong at the next load? A column that is
   only copied still has a type, a range or a list of codes to hold. Add
   the checks that are missing.
-- **Every assumption is put to a person.**
-  `SELECT * FROM gloss._checks.assumption_not_asked` lists the facts you
-  stated that no question is about. It is a check, so a call that
-  states such a fact says so. Ask what the owner could have decided
-  otherwise (a question with the fact's column in `subjects`); a fact
-  the documentation settles is asked too, with the passage as evidence.
+- **Every assumption is stated, and those that matter are asked.**
+  `SELECT * FROM gloss.assumption ORDER BY output_columns DESC, checks DESC`
+  lists the facts you stated that no person decided and nothing
+  watches, those the outputs depend on most first, and says whether a
+  question is about each (`asked`). Go through the ones not asked with
+  the three questions of step 6. The rest stay in the lake as
+  assumptions: name the ones an output depends on in your report.
 - **Nothing is loaded that nothing reads.**
   `SELECT * FROM gloss.load_not_read`. A list of file names or a text
   you loaded to read yourself may stay; say so in the report.
