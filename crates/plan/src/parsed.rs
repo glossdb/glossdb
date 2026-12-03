@@ -143,7 +143,7 @@ pub fn relations_in(tree: &Value) -> Vec<Relation> {
 /// Everything the queries of one `json_serialize_sql` result read rows
 /// from: see [`relations_in`].
 pub fn relations(json: &str) -> Result<Vec<Relation>, Unread> {
-    let value: Value = serde_json::from_str(json).map_err(|e| Unread::Format(e.to_string()))?;
+    let value: Value = crate::json_of(json)?;
     if value.get("error").and_then(Value::as_bool) != Some(false) {
         return Err(crate::refused_by_engine(
             &value,

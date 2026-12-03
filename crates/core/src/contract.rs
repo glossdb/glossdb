@@ -27,6 +27,10 @@ INSERT INTO gloss.property (name, shape, description) VALUES
  ('required', '"BOOLEAN"', 'A term of a data contract, on a column: whether every row has a value.'),
  ('unit', '"VARCHAR"', 'On a column: the unit its numbers are in.'),
  ('allowed_values', '["VARCHAR"]', 'On a column: the values it may hold.'),
+ ('minimum', '"VARCHAR"', 'On a column: the smallest value it may hold, a number or a date as the column''s type writes it.'),
+ ('maximum', '"VARCHAR"', 'On a column: the largest value it may hold, a number or a date as the column''s type writes it.'),
+ ('pattern', '"VARCHAR"', 'On a column: the form of its values, a regular expression every value matches somewhere; ^ and $ tie it to the whole value.'),
+ ('row_count', '{"minimum":"BIGINT","maximum":"BIGINT"}', 'On a table: the fewest and the most rows it may have; null for a side without a limit.'),
  ('quality', '[{"rule":"VARCHAR","dimension":"VARCHAR","severity":"ENUM(''minor'',''major'',''critical'')"}]', 'A term of a data contract, on a table or a column of it: the rules it must hold, each with its dimension (accuracy, completeness, conformity, consistency, coverage, timeliness or uniqueness) and its severity: how much a broken row matters to those who read the output, minor, major or critical. Each rule becomes a check.');
 
 
@@ -39,7 +43,9 @@ SELECT * FROM (VALUES
   ('constraints', 'contract', true),
   ('grain', 'table', true), ('key', 'table', true), ('quality', 'table', false),
   ('description', 'column', true), ('required', 'column', false), ('unit', 'column', false),
-  ('allowed_values', 'column', false), ('quality', 'column', false)
+  ('allowed_values', 'column', false), ('quality', 'column', false),
+  ('minimum', 'column', false), ('maximum', 'column', false), ('pattern', 'column', false),
+  ('row_count', 'table', false)
 ) v(property, stated_on, needed);
 
 -- a contract is a schema that states `purpose`
@@ -114,6 +120,16 @@ rules AS (
            'severity', t.value->r.i->>'severity')) ORDER BY r.i)) AS doc
   FROM term t, range(json_array_length(t.value)::BIGINT) r(i)
   WHERE t.property = 'quality' GROUP BY t.subject),
+counted AS (
+  SELECT t.subject, list_filter([
+           CASE WHEN t.value->>'minimum' IS NOT NULL THEN json_object(
+             'type', 'library', 'metric', 'rowCount',
+             'mustBeGreaterOrEqualTo', (t.value->>'minimum')::BIGINT) END,
+           CASE WHEN t.value->>'maximum' IS NOT NULL THEN json_object(
+             'type', 'library', 'metric', 'rowCount',
+             'mustBeLessOrEqualTo', (t.value->>'maximum')::BIGINT) END],
+           lambda x: x IS NOT NULL) AS doc
+  FROM term t WHERE t.property = 'row_count'),
 col AS (
   SELECT u.contract, u.table_name, u.position,
          json_merge_patch('{}', json_object(
@@ -144,6 +160,10 @@ col AS (
            'enum', (SELECT to_json(list_transform(list_distinct(t.value::VARCHAR[]),
                                                   lambda v: json_object('value', v)))
                     FROM term t WHERE t.subject = u.subject AND t.property = 'allowed_values'),
+           'logicalTypeOptions', (SELECT json_group_object(t.property, t.value) FROM term t
+                                  WHERE t.subject = u.subject
+                                    AND t.property IN ('minimum', 'maximum', 'pattern')
+                                  HAVING count(*) > 0),
            'quality', (SELECT r.doc FROM rules r WHERE r.subject = u.subject))) AS doc
   FROM gloss.contract_subject u WHERE u.stated_on = 'column'),
 tbl AS (
@@ -155,7 +175,12 @@ tbl AS (
                                           WHERE t.subject = u.subject AND t.property = 'grain'),
            'properties', (SELECT to_json(list(c.doc ORDER BY c.position)) FROM col c
                           WHERE c.contract = u.contract AND c.table_name = u.table_name),
-           'quality', (SELECT r.doc FROM rules r WHERE r.subject = u.subject))) AS doc
+           'quality', (SELECT CASE WHEN len(q) > 0 THEN to_json(q) END FROM (
+                         SELECT list_concat(
+                           coalesce((SELECT from_json(r.doc, '["JSON"]') FROM rules r
+                                     WHERE r.subject = u.subject), []::JSON[]),
+                           coalesce((SELECT n.doc FROM counted n
+                                     WHERE n.subject = u.subject), []::JSON[])) AS q)))) AS doc
   FROM gloss.contract_subject u WHERE u.stated_on = 'table')
 SELECT c.contract,
        json_merge_patch('{}', json_object(

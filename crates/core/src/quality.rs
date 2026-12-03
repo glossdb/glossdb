@@ -12,8 +12,9 @@ pub const STATED_REASON: &str =
     "the checks that follow from a stated fact, and every fact with what it rests on";
 
 /// What follows from a stated fact, as one call: the checks the lake
-/// runs once a relationship, a required column or allowed values are
-/// stated, and the read of every fact with what it rests on. Made
+/// runs once a relationship, a required column, allowed values, a
+/// smallest or largest value, a pattern or a row count are stated, and
+/// the read of every fact with what it rests on. Made
 /// before the contract's reads, which read it.
 pub const STATED: &str = r#"
 -- a relationship as it stands: the newest row for the same columns of
@@ -71,6 +72,74 @@ WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
 COMMENT ON VIEW gloss._checks.value_not_allowed IS
   '{"check": {"rule": "a column with stated allowed values holds no other value", "severity": "major"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
 
+-- a column with a stated smallest or largest value that holds a value
+-- outside: the rows below and above, and the commonest of the values
+CREATE VIEW gloss._checks.value_out_of_range AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key IN ('minimum', 'maximum') AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT *, snapshot_id AS taken FROM gloss.measurement
+  WHERE measure IN ('values_below_minimum', 'values_above_maximum') AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject, measure ORDER BY snapshot_id DESC NULLS FIRST) = 1),
+v AS (
+  SELECT p.subject, p.measure,
+         list({'value': p.part, 'rows': p.value::BIGINT} ORDER BY p.value DESC, p.part) AS found
+  FROM gloss.measurement p JOIN m ON m.subject = p.subject AND m.measure = p.measure
+   AND p.snapshot_id IS NOT DISTINCT FROM m.taken
+  WHERE p.part <> '' GROUP BY 1, 2)
+SELECT s.subject, s.key AS bound, s.value::JSON->>'$' AS stated, m.value::BIGINT AS rows_outside,
+       v.found AS values_outside, m.error
+FROM s JOIN m ON m.subject = s.subject
+ AND m.measure = CASE s.key WHEN 'minimum' THEN 'values_below_minimum' ELSE 'values_above_maximum' END
+LEFT JOIN v ON v.subject = m.subject AND v.measure = m.measure
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.value_out_of_range IS
+  '{"check": {"rule": "a column with a stated minimum or maximum holds no value below or above it", "severity": "major"}, "reason": "a value outside what was stated as possible is a fault of the source or of the reading, and it moves every sum and average it enters"}';
+
+-- a column with a stated pattern that holds a value of another form
+CREATE VIEW gloss._checks.value_not_matching AS
+WITH s AS (
+  SELECT * FROM gloss.statement WHERE key = 'pattern' AND column_name IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT *, snapshot_id AS taken FROM gloss.measurement WHERE measure = 'values_not_matching' AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1),
+v AS (
+  SELECT p.subject, list({'value': p.part, 'rows': p.value::BIGINT} ORDER BY p.value DESC, p.part) AS found
+  FROM gloss.measurement p JOIN m ON m.subject = p.subject
+   AND p.snapshot_id IS NOT DISTINCT FROM m.taken
+  WHERE p.measure = 'values_not_matching' AND p.part <> '' GROUP BY 1)
+SELECT s.subject, m.value::BIGINT AS rows_outside, v.found AS values_outside,
+       s.value::JSON->>'$' AS pattern, m.error
+FROM s JOIN m USING (subject) LEFT JOIN v USING (subject)
+JOIN gloss.catalog_columns k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
+WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
+COMMENT ON VIEW gloss._checks.value_not_matching IS
+  '{"check": {"rule": "a column with a stated pattern holds no value of another form", "severity": "major"}, "reason": "a value of another form is read wrongly or not at all by what expects the form"}';
+
+-- a table with a stated row count that has fewer or more rows
+CREATE VIEW gloss._checks.row_count_outside AS
+WITH s AS (
+  SELECT * FROM gloss.statement
+  WHERE key = 'row_count' AND object_name IS NOT NULL AND column_name IS NULL
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1),
+m AS (
+  SELECT * FROM gloss.measurement WHERE measure = 'row_count' AND column_name IS NULL AND part = ''
+  QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
+SELECT s.subject, m.value::BIGINT AS row_count,
+       (s.value::JSON->>'minimum')::BIGINT AS minimum, (s.value::JSON->>'maximum')::BIGINT AS maximum
+FROM s JOIN m USING (subject)
+JOIN gloss.catalog_tables k ON k.database_name = current_database()
+ AND k.schema_name = s.schema_name AND k.table_name = s.object_name
+WHERE s.value IS NOT NULL
+  AND (m.value < (s.value::JSON->>'minimum')::BIGINT OR m.value > (s.value::JSON->>'maximum')::BIGINT);
+COMMENT ON VIEW gloss._checks.row_count_outside IS
+  '{"check": {"rule": "a table with a stated row count has no fewer rows than its minimum and no more than its maximum", "severity": "major"}, "reason": "a table that is empty, cut short or doubled is used as if it were whole"}';
+
 -- every stated fact as it stands, with what it rests on. `decided`: a
 -- person stated it, or it rests on a person's decision on a question
 -- that names it (or that put its table before them, `proposal`).
@@ -115,6 +184,18 @@ seen AS (
       WHEN 'allowed_values' THEN EXISTS (
         SELECT 1 FROM gloss.measurement m
         WHERE m.subject = f.subject AND m.measure = 'values_not_allowed' AND m.part = '')
+      WHEN 'minimum' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'values_below_minimum' AND m.part = '')
+      WHEN 'maximum' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'values_above_maximum' AND m.part = '')
+      WHEN 'pattern' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'values_not_matching' AND m.part = '')
+      WHEN 'row_count' THEN EXISTS (
+        SELECT 1 FROM gloss.measurement m
+        WHERE m.subject = f.subject AND m.measure = 'row_count' AND m.part = '')
       WHEN 'relationship' THEN EXISTS (
         SELECT 1 FROM gloss.measurement m
         WHERE m.subject = f.subject AND m.measure = 'orphan_rows' AND m.part = f.relationship_id)
@@ -130,6 +211,16 @@ seen AS (
         SELECT 1 FROM gloss._checks.required_empty e WHERE e.subject = f.subject)
       WHEN 'allowed_values' THEN EXISTS (
         SELECT 1 FROM gloss._checks.value_not_allowed e WHERE e.subject = f.subject)
+      WHEN 'minimum' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.value_out_of_range e
+        WHERE e.subject = f.subject AND e.bound = 'minimum')
+      WHEN 'maximum' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.value_out_of_range e
+        WHERE e.subject = f.subject AND e.bound = 'maximum')
+      WHEN 'pattern' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.value_not_matching e WHERE e.subject = f.subject)
+      WHEN 'row_count' THEN EXISTS (
+        SELECT 1 FROM gloss._checks.row_count_outside e WHERE e.subject = f.subject)
       WHEN 'relationship' THEN EXISTS (
         SELECT 1 FROM gloss._checks.relationship_orphans e
         WHERE e.from_table = f.subject AND e.from_columns = f.from_columns)

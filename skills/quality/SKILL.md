@@ -31,8 +31,9 @@ looking for.
 | a key | every row filled, no value twice | `key` on the table |
 | a reference to another table | values the other table does not hold | a row in `gloss.relationship` |
 | a code | the list of values, new and missing ones | `allowed_values` on the column |
-| a date | its formats, its range, gaps between periods | the period it runs up to; the formats it is read with |
-| an amount or a quantity | its unit, its sign, its smallest and largest value, its sum | `unit`; `tolerance` where two figures must agree |
+| a date | its formats, its range, gaps between periods | `minimum` and `maximum` where a date outside them cannot be right |
+| an amount or a quantity | its unit, its sign, its smallest and largest value, its sum | `unit`; `minimum` and `maximum` where a value outside them cannot be right; `tolerance` where two figures must agree |
+| a text with a form (an id, a code of fixed length) | the forms it takes (`gloss.text_shape`) | `pattern` |
 
 A date is not a code. It groups and joins rows by time; do not list its
 values as allowed values and do not compare its value sets.
@@ -47,6 +48,9 @@ measures and checks it after every write that changes the table.
 | `INSERT INTO gloss.relationship …` | `gloss._checks.relationship_orphans` | the rows whose columns are filled and find no row on the other side |
 | `"required": true` on a column | `gloss._checks.required_empty` | the empty values |
 | `"allowed_values": […]` on a column | `gloss._checks.value_not_allowed` | the values outside the list, with their rows |
+| `"minimum": …`, `"maximum": …` on a column | `gloss._checks.value_out_of_range` | the values below or above, with their rows |
+| `"pattern": "<regular expression>"` on a column | `gloss._checks.value_not_matching` | the values of another form, with their rows |
+| `"row_count": {"minimum": …, "maximum": …}` on a table | `gloss._checks.row_count_outside` | the table's rows against the two |
 | `"key": […]` on a load or a kept table | the call is refused | two rows with one key |
 
 A source table's key is stated in the comment of its load, beside
@@ -162,7 +166,10 @@ Its comment states the rule and its severity:
   `untested` (`gloss.check_state`, and a call's result). Green then
   says less than it seems: the view may not find what the rule says.
   Prefer what the lake checks by itself, which is tested with the
-  server: a relationship, `required`, `allowed_values`, a key. For a
+  server: a relationship, `required`, `allowed_values`, `minimum` and
+  `maximum`, `pattern`, `row_count`, a key. Do not write a view for a
+  rule one of these states. A limit you chose is still yours: the lake
+  shows that a value lies outside it, not that the limit is right. For a
   check of your own, look at it once on rows you know break the rule,
   and say in your report which checks are untested.
 

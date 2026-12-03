@@ -549,9 +549,9 @@ fn measure_object(
 /// The measures that follow from what is stated. For a relationship:
 /// the rows whose columns are all filled and find no row on the other
 /// side (`orphan_rows` on the table, one part per relationship). For a
-/// column with `allowed_values`: the rows that hold another value
-/// (`values_not_allowed`). Each is taken when a table it reads changed,
-/// or when it was stated in this call.
+/// column with `allowed_values`, a `minimum`, a `maximum` or a
+/// `pattern`: the rows that break it. Each is taken when a table it
+/// reads changed, or when it was stated in this call.
 fn measure_stated(
     session: &Session,
     changed: &mut Changed,
@@ -654,27 +654,59 @@ fn measure_stated(
             },
         );
     }
-    measure_allowed(session, changed, now, &mut measured)?;
+    measure_values(session, changed, now, &mut measured)?;
     Ok(measured)
 }
 
-/// The rows of each column with `allowed_values` that hold another
-/// value, taken when its table changed or the list was stated.
-fn measure_allowed(
+/// What makes a value break a stated rule, as a condition in SQL.
+type Breaks = fn(&str, &str, &str) -> String;
+
+/// What can be stated of a column's values and is measured: the
+/// property, its measure, and what makes a value break it, given the
+/// column as written, the stated value as a JSON literal and the
+/// column's type.
+const VALUE_RULES: [(&str, &str, Breaks); 4] = [
+    (
+        "allowed_values",
+        "values_not_allowed",
+        |column, stated, _| {
+            format!(
+                "{column}::VARCHAR NOT IN (SELECT unnest(from_json({stated}::JSON, '[\"VARCHAR\"]')))"
+            )
+        },
+    ),
+    ("minimum", "values_below_minimum", |column, stated, kind| {
+        format!("{column} < CAST(({stated}::JSON->>'$') AS {kind})")
+    }),
+    ("maximum", "values_above_maximum", |column, stated, kind| {
+        format!("{column} > CAST(({stated}::JSON->>'$') AS {kind})")
+    }),
+    ("pattern", "values_not_matching", |column, stated, _| {
+        format!("NOT regexp_matches({column}::VARCHAR, ({stated}::JSON->>'$'))")
+    }),
+];
+
+/// The rows of each column that break what is stated of its values:
+/// outside `allowed_values`, below `minimum`, above `maximum`, or not
+/// of the stated `pattern`. Taken when the column's table changed or
+/// the fact was stated.
+fn measure_values(
     session: &Session,
     changed: &mut Changed,
     now: &BTreeMap<Subject, Object>,
     measured: &mut Vec<Measurement>,
 ) -> Result<(), Refusal> {
+    let keys: Vec<String> = VALUE_RULES.iter().map(|(k, ..)| quote_text(k)).collect();
     for row in session.texts(
         &format!(
-            "SELECT subject, value FROM {LAKE}.{LEDGER}.statement \
-             WHERE key = 'allowed_values' AND column_name IS NOT NULL \
-             QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1"
+            "SELECT subject, key, value FROM {LAKE}.{LEDGER}.statement \
+             WHERE key IN ({}) AND column_name IS NOT NULL \
+             QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1",
+            keys.join(", ")
         ),
         &[],
     )? {
-        let [Some(written), Some(allowed)] = row.as_slice() else {
+        let [Some(written), Some(key), Some(stated)] = row.as_slice() else {
             continue;
         };
         let Some(subject) = Subject::parse(written) else {
@@ -683,36 +715,48 @@ fn measure_allowed(
         let (object, Some(column)) = (subject.whole(), subject.column.as_deref()) else {
             continue;
         };
-        let stated = changed
-            .facts
-            .contains(&(written.clone(), "allowed_values".to_string()));
+        let Some((_, measure, breaks)) = VALUE_RULES.iter().find(|(k, ..)| k == key) else {
+            continue;
+        };
+        let restated = changed.facts.contains(&(written.clone(), key.clone()));
         if tree_and_part(&object.schema).0 == LEDGER
             || !now.contains_key(&object)
-            || !(stated || changed.objects.contains(&object))
+            || !(restated || changed.objects.contains(&object))
         {
             continue;
         }
         let Some(from) = object.from() else {
             continue;
         };
-        // the values outside the list, the commonest twenty each as a
-        // part, and their rows in all
-        let quoted = quote_name(column);
-        let sql = format!(
-            "WITH o AS (SELECT {quoted}::VARCHAR AS v, count(*)::DOUBLE AS n FROM {from} \
-               WHERE {quoted} IS NOT NULL AND {quoted}::VARCHAR NOT IN \
-                 (SELECT unnest(from_json({}::JSON, '[\"VARCHAR\"]'))) GROUP BY 1) \
-             (SELECT v, n FROM o ORDER BY n DESC, v LIMIT 20) \
-             UNION ALL SELECT '', coalesce(sum(n), 0) FROM o",
-            quote_text(allowed)
-        );
+        let kind = catalog::columns(session, &object)?
+            .into_iter()
+            .find(|(name, _)| name == column)
+            .map(|(_, kind)| kind);
         let one = |part: String, value: Option<String>, error: Option<String>| Measurement {
             subject: subject.clone(),
-            measure: "values_not_allowed".to_string(),
+            measure: (*measure).to_string(),
             part,
             value,
             error,
         };
+        let Some(kind) = kind else {
+            measured.push(one(
+                String::new(),
+                None,
+                Some(format!("{subject} is no column of the lake")),
+            ));
+            continue;
+        };
+        // the values that break it, the commonest twenty each as a
+        // part, and their rows in all
+        let quoted = quote_name(column);
+        let sql = format!(
+            "WITH o AS (SELECT {quoted}::VARCHAR AS v, count(*)::DOUBLE AS n FROM {from} \
+               WHERE {quoted} IS NOT NULL AND {} GROUP BY 1) \
+             (SELECT v, n FROM o ORDER BY n DESC, v LIMIT 20) \
+             UNION ALL SELECT '', coalesce(sum(n), 0) FROM o",
+            breaks(&quoted, &quote_text(stated), &kind)
+        );
         match guarded(session, &mut changed.failing, &subject, || {
             session.texts(&sql, &[])
         })? {

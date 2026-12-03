@@ -2917,3 +2917,150 @@ async fn a_kept_table_whose_key_column_is_retyped_or_new_is_written_whole_and_th
     assert_eq!(wider.brought[0].inserted, 2);
     assert_eq!(rows_of(&lake_, "s.k").await.len(), 2);
 }
+
+fn s(v: &str) -> Option<String> {
+    Some(v.to_string())
+}
+
+#[tokio::test]
+async fn a_stated_range_a_pattern_and_a_row_count_are_checked_without_a_view_of_ones_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let checks = [
+        "value_out_of_range",
+        "value_not_matching",
+        "row_count_outside",
+    ];
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE SCHEMA c; \
+             CREATE TABLE c.t AS SELECT * FROM (VALUES \
+               (1, DATE '2020-01-01', 'AB'), (5, DATE '2021-06-01', 'CD'), \
+               (9, DATE '1700-01-01', 'x1'), (NULL, NULL, NULL)) v(n, d, code);",
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // nothing is stated yet: nothing is red
+    for check in checks {
+        assert_eq!(broken(&lake_, check).await.as_deref(), Some("0"), "{check}");
+    }
+
+    let stated = lake_
+        .call(
+            agent(),
+            None,
+            r#"INSERT INTO gloss.schema_comment (schema_name, comment)
+               VALUES ('c', '{"purpose": "p", "reason": "w"}');
+               COMMENT ON TABLE c.t IS '{"row_count": {"minimum": 5, "maximum": null}, "reason": "w"}';
+               COMMENT ON COLUMN c.t.n IS '{"minimum": 2, "maximum": 9, "reason": "w"}';
+               COMMENT ON COLUMN c.t.d IS '{"minimum": "1753-01-01", "reason": "w"}';
+               COMMENT ON COLUMN c.t.code IS '{"pattern": "^[A-Z]{2}$", "reason": "w"}'"#,
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // one number lies below, none above; one date lies before; an empty
+    // value breaks neither
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, bound, rows_outside, values_outside[1].value \
+             FROM gloss._checks.value_out_of_range ORDER BY 1"
+        )
+        .await,
+        vec![
+            text(&["c.t.d", "minimum", "1", "1700-01-01"]),
+            text(&["c.t.n", "minimum", "1", "1"])
+        ]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, rows_outside, values_outside[1].value FROM gloss._checks.value_not_matching"
+        )
+        .await,
+        vec![text(&["c.t.code", "1", "x1"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, row_count, minimum FROM gloss._checks.row_count_outside"
+        )
+        .await,
+        vec![text(&["c.t", "4", "5"])]
+    );
+    // the call that stated them names them as not green, by their rows
+    assert_eq!(found(&stated, "gloss._checks.value_out_of_range"), Some(2));
+    assert_eq!(found(&stated, "gloss._checks.value_not_matching"), Some(1));
+    assert_eq!(found(&stated, "gloss._checks.row_count_outside"), Some(1));
+    // each is a fact the lake watches, and says whether it holds
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, key, basis, holds FROM gloss.fact_now \
+             WHERE key IN ('minimum', 'maximum', 'pattern', 'row_count') ORDER BY 1, 2"
+        )
+        .await,
+        vec![
+            text(&["c.t", "row_count", "measured", "false"]),
+            text(&["c.t.code", "pattern", "measured", "false"]),
+            text(&["c.t.d", "minimum", "measured", "false"]),
+            text(&["c.t.n", "maximum", "measured", "true"]),
+            text(&["c.t.n", "minimum", "measured", "false"]),
+        ]
+    );
+    // the contract's document carries them under the standard's names
+    assert_eq!(
+        read(
+            &lake_,
+            "WITH p AS (SELECT unnest(from_json(document->'schema'->0->'properties', '[\"JSON\"]')) AS p, \
+                               document->'schema'->0->'quality'->0 AS q FROM gloss.odcs) \
+             SELECT p->>'name', p->'logicalTypeOptions'->>'minimum', p->'logicalTypeOptions'->>'maximum', \
+                    p->'logicalTypeOptions'->>'pattern', q->>'metric', q->>'mustBeGreaterOrEqualTo' \
+             FROM p ORDER BY 1"
+        )
+        .await,
+        vec![
+            vec![s("code"), None, None, s("^[A-Z]{2}$"), s("rowCount"), s("5")],
+            vec![s("d"), s("1753-01-01"), None, None, s("rowCount"), s("5")],
+            vec![s("n"), s("2"), s("9"), None, s("rowCount"), s("5")],
+        ]
+    );
+
+    // the data is put right: each check follows without being asked
+    lake_
+        .call(
+            agent(),
+            None,
+            "UPDATE c.t SET n = 2, d = DATE '1800-01-01', code = 'XY' WHERE n = 1 OR n = 9; \
+             INSERT INTO c.t VALUES (3, DATE '2000-01-01', 'ZZ')",
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    for check in checks {
+        assert_eq!(broken(&lake_, check).await.as_deref(), Some("0"), "{check}");
+    }
+
+    // a minimum that is no value of the column's type is a finding, not a failed call
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN c.t.d IS '{"minimum": "soon", "reason": "w"}'"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, error IS NOT NULL FROM gloss._checks.value_out_of_range"
+        )
+        .await,
+        vec![text(&["c.t.d", "true"])]
+    );
+}

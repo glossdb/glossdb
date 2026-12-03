@@ -328,9 +328,10 @@ among them, with its `basis`:
 
 - `decided`: a person stated it, or it rests on a person's decision on
   a question that names its subject in `subjects`.
-- `measured`: the lake watches it. A required column, allowed values
-  and a relationship have a check of the lake's own; a key is held at
-  every write. `holds` says whether the data meets it now.
+- `measured`: the lake watches it. A required column, allowed values,
+  a minimum, a maximum, a pattern, a row count and a relationship have
+  a check of the lake's own; a key is held at every write. `holds`
+  says whether the data meets it now.
 - `assumed`: an agent stated it and nothing watches it: a unit, a
   tolerance, a meaning.
 
@@ -438,7 +439,8 @@ COMMENT ON TABLE <contract>.<table> IS
     "reason": "<why>"}';
 COMMENT ON COLUMN <contract>.<table>.<column> IS
   '{"description": "<what it means>", "required": true, "unit": "<unit>",
-    "allowed_values": ["<value>"], "reason": "<why>"}';
+    "allowed_values": ["<value>"], "minimum": <smallest value>, "maximum": <largest value>,
+    "pattern": "<regular expression>", "reason": "<why>"}';
 ```
 
 - **A schema's comment is a row.** The engine takes no comment on a
@@ -454,10 +456,25 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
   those of its columns. From then on an agent changes the term only
   with a newer decision, and a view that no longer returns an agreed
   column, in name or type, is refused.
-- `unit`, `allowed_values`, `required` and `quality` are stated where a
-  column or a table has them. `required` and `allowed_values` are
-  checked by the lake on any column that states them
-  (`gloss._checks.required_empty`, `gloss._checks.value_not_allowed`).
+- `unit`, `allowed_values`, `required`, `minimum`, `maximum`,
+  `pattern`, `row_count` and `quality` are stated where a column or a
+  table has them. The lake checks these on any column that states
+  them, in a contract or in a source:
+  - `required` (`gloss._checks.required_empty`) and `allowed_values`
+    (`gloss._checks.value_not_allowed`);
+  - `minimum` and `maximum`, the smallest and the largest value a
+    column may hold, a number or a date written as the column's type
+    writes it (`gloss._checks.value_out_of_range`);
+  - `pattern`, a regular expression every value matches somewhere:
+    `^` and `$` tie it to the whole value
+    (`gloss._checks.value_not_matching`).
+
+  On a table, `"row_count": {"minimum": <rows>, "maximum": <rows>}`
+  states the fewest and the most rows it may have, `null` for a side
+  without a limit (`gloss._checks.row_count_outside`). An empty value
+  breaks none of them; that is what `required` is for. In the ODCS
+  document they are `logicalTypeOptions` of the column and a
+  `rowCount` rule of the table.
   A check of your own reads a term like any fact
   (`gloss.fact('<contract>.<table>.<column>', 'unit')`).
 
@@ -495,6 +512,9 @@ measure (`gloss.measured('gloss.column_without_check', 'row_count')`).
 | `SELECT * FROM gloss._checks.load_rejected_rows` | a check: the loads whose reader left lines of the file out |
 | `SELECT * FROM gloss._checks.required_empty` | a check: the columns stated as required that have empty values |
 | `SELECT * FROM gloss._checks.value_not_allowed` | a check: the columns with stated allowed values that hold another, with the commonest of those values and their rows |
+| `SELECT * FROM gloss._checks.value_out_of_range` | a check: the columns with a stated `minimum` or `maximum` that hold a value below or above it, one row per bound, with the rows outside and the commonest of those values |
+| `SELECT * FROM gloss._checks.value_not_matching` | a check: the columns with a stated `pattern` that hold a value of another form, with the commonest of those values and their rows |
+| `SELECT * FROM gloss._checks.row_count_outside` | a check: the tables with a stated `row_count` that have fewer or more rows |
 
 The lake has functions for looking at a table. Each takes a table by
 its name in quotes and a column by its name, several in brackets.

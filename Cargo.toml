@@ -40,7 +40,8 @@ opt-level = 3
 [workspace.dependencies]
 # `preserve_order`: a JSON object keeps its authored key order, so a
 # comment reads back as it was written.
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
+serde_stacker = "0.1"
 # `ffi`: the engine hands its rows out as an Arrow C stream. `chrono-tz`:
 # a TIMESTAMPTZ column arrives with a named time zone, and without the
 # zone database it can be neither printed nor written as JSON.

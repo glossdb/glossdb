@@ -61,9 +61,20 @@ pub(crate) fn refused_by_engine(value: &serde_json::Value, neither: &str) -> Unr
     }
 }
 
+/// The engine's JSON as a value, however deep: a read of views that
+/// read views nests its plan further than a parser's usual limit, so
+/// the limit is off and the stack grows with the depth.
+pub(crate) fn json_of(json: &str) -> Result<serde_json::Value, Unread> {
+    use serde_json::de::Deserializer;
+    let mut read = Deserializer::from_str(json);
+    read.disable_recursion_limit();
+    let value = serde::Deserialize::deserialize(serde_stacker::Deserializer::new(&mut read))
+        .map_err(|e: serde_json::Error| Unread::Format(e.to_string()))?;
+    read.end().map_err(|e| Unread::Format(e.to_string()))?;
+    Ok(value)
+}
+
 /// The statements of one `json_serialize_plan` result, in order.
 pub fn statements(json: &str) -> Result<Vec<Statement>, Unread> {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| Unread::Format(e.to_string()))?;
-    bound::statements(&value)
+    bound::statements(&json_of(json)?)
 }

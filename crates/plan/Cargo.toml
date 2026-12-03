@@ -9,7 +9,9 @@ repository.workspace = true
 description = "What a statement is, writes and reads, from the plan DuckDB binds for it: the statement's kind and target, and the lineage of each column"
 
 [dependencies]
+serde = { workspace = true }
 serde_json = { workspace = true }
+serde_stacker = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

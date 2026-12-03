@@ -59,9 +59,11 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    `gloss.property` first.
 4. **State what the lake checks, and write the checks it cannot.**
    A reference between tables is a row in `gloss.relationship`; a
-   list of codes is `allowed_values` and a column that is never empty
-   is `required`, on the source's column as much as on the
-   contract's. The lake checks these after every write. Write a check
+   list of codes is `allowed_values`, a column that is never empty
+   is `required`, a smallest or largest possible value is `minimum`
+   or `maximum`, the form of a text is `pattern`, and the rows a
+   table must have are its `row_count`, on the source's column as
+   much as on the contract's. The lake checks these after every write. Write a check
    yourself for every other rule the target requires, in the
    contract's `_checks`, and for whatever a later load could break, in
    the `_checks` of the source it would arrive in: a key that must
