@@ -102,14 +102,32 @@ pub struct Taken {
 /// now and is its result.
 const AGAIN: &str = "store_again";
 
+/// A read of a check or measure that takes this long is logged, and so
+/// is every so many reads: the progress of measuring a large lake.
+const SLOW_READ_SECS: u64 = 5;
+const PROGRESS_EVERY: usize = 100;
+
 impl Taken {
     /// The rows of `sql`, or the engine's error as text.
     fn read(&mut self, session: &Session, sql: &str) -> Result<Result<Texts, String>, Refusal> {
         if let Some(known) = self.known.get(sql) {
             return Ok(known.clone());
         }
+        let started = std::time::Instant::now();
         let read = session.texts(sql, &[]).map_err(|e| e.to_string());
         self.known.insert(sql.to_string(), read.clone());
+        // a long measure of a large lake shows that it moves
+        let took = started.elapsed();
+        if took.as_secs() >= SLOW_READ_SECS {
+            tracing::info!(
+                seconds = took.as_secs(),
+                read = sql,
+                "a check or measure took long"
+            );
+        }
+        if self.known.len().is_multiple_of(PROGRESS_EVERY) {
+            tracing::info!(reads = self.known.len(), "checks and measures taken so far");
+        }
         match read {
             Err(e) if self.storing && session.run("SELECT 1").is_err() => Err(refused(
                 AGAIN,
@@ -1142,6 +1160,7 @@ pub fn catch_up(session: &Session) -> Result<(), Refusal> {
     let Some(snapshot) = session.unmeasured()? else {
         return Ok(());
     };
+    let started = std::time::Instant::now();
     let comments = catalog::comments(session)?;
     let objects = catalog::objects(session)?;
     let kept = crate::kept::kept(&comments, &objects)?;
@@ -1155,7 +1174,18 @@ pub fn catch_up(session: &Session) -> Result<(), Refusal> {
         objects: objects.into_keys().collect(),
         ..Changed::default()
     };
-    after_write(session, snapshot, &kept, &graph, &changed, &[])?;
+    tracing::info!(
+        snapshot,
+        objects = changed.objects.len(),
+        "the newest write has no checks and measures: measuring the lake before it takes calls"
+    );
+    let checks = after_write(session, snapshot, &kept, &graph, &changed, &[])?;
+    tracing::info!(
+        snapshot,
+        checks = checks.len(),
+        seconds = started.elapsed().as_secs(),
+        "the lake is measured"
+    );
     Ok(())
 }
 

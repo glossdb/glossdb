@@ -10,6 +10,7 @@ description = "What glossdb adds to the lake: the ledger, the stages of a call, 
 
 [dependencies]
 glossdb-engine = { path = "../engine" }
+tracing = { workspace = true }
 glossdb-plan = { path = "../plan" }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
