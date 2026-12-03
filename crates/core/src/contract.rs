@@ -46,8 +46,8 @@ SELECT * FROM (VALUES
 
 -- a contract is a schema that states `purpose`
 CREATE VIEW gloss.contract AS
-SELECT subject AS contract FROM (
-  SELECT subject, value FROM gloss.statement
+SELECT subject AS contract, schema_name FROM (
+  SELECT subject, schema_name, value FROM gloss.statement
   WHERE key = 'purpose' AND object_name IS NULL
   QUALIFY row_number() OVER (PARTITION BY subject ORDER BY stated_at DESC) = 1)
 WHERE value IS NOT NULL;
@@ -59,15 +59,15 @@ SELECT c.contract, c.contract AS subject, 'contract' AS stated_on,
        NULL AS type_category, 0 AS position
 FROM gloss.contract c
 UNION ALL
-SELECT c.contract, t.schema_name || '.' || t.table_name, 'table', t.table_name, NULL, NULL, NULL,
+SELECT c.contract, gloss.subject(t.schema_name, t.table_name, NULL), 'table', t.table_name, NULL, NULL, NULL,
        NULL, 0
 FROM gloss.contract c JOIN gloss.catalog_tables t
-  ON t.database_name = current_database() AND t.schema_name = c.contract
+  ON t.database_name = current_database() AND t.schema_name = c.schema_name
 UNION ALL
-SELECT c.contract, k.schema_name || '.' || k.table_name || '.' || k.column_name, 'column',
+SELECT c.contract, gloss.subject(k.schema_name, k.table_name, k.column_name), 'column',
        k.table_name, k.column_name, k.data_type, k.base_type, k.type_category, k.column_index
 FROM gloss.contract c JOIN gloss.catalog_columns k
-  ON k.database_name = current_database() AND k.schema_name = c.contract
+  ON k.database_name = current_database() AND k.schema_name = c.schema_name
 JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
  AND t.table_name = k.table_name;
 

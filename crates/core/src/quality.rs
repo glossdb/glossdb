@@ -164,7 +164,7 @@ stated AS (
          json_object('from_columns', r.from_columns, 'to_table', r.to_table, 'to_columns', r.to_columns),
          r.note, r.decision_id, r.actor_kind, r.actor, r.stated_at,
          list_concat([r.from_table, r.to_table],
-                     list_transform(r.from_columns, lambda c: r.from_table || '.' || c)),
+                     list_transform(r.from_columns, lambda c: r.from_table || '.' || gloss.written(c))),
          r.id, r.from_columns
   FROM gloss.relationship_now r WHERE r.to_table IS NOT NULL),
 seen AS (
@@ -247,7 +247,7 @@ WHERE a.table_name IS NOT NULL
    OR (NOT k.is_load
        AND NOT EXISTS (SELECT 1 FROM gloss.lineage e JOIN kept other ON other.view_name = e.query
                        WHERE e.source_kind = 'column'
-                         AND e.source_schema || '.' || e.source_object = k.table_name));
+                         AND gloss.subject(e.source_schema, e.source_object, NULL) = k.table_name));
 
 -- an output that is in no contract
 CREATE VIEW gloss._checks.output_without_contract AS
@@ -261,7 +261,7 @@ CREATE VIEW gloss.column_without_check AS
 WITH RECURSIVE checks AS (
   SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
   WHERE s.key = 'check'
-    AND s.subject IN (SELECT schema_name || '.' || view_name FROM gloss.catalog_views
+    AND s.subject IN (SELECT gloss.subject(schema_name, view_name, NULL) FROM gloss.catalog_views
                       WHERE database_name = current_database())),
 edge AS (
   SELECT DISTINCT source AS src, subject AS dst, query, role
@@ -274,10 +274,10 @@ reach AS (
 SELECT o.table_name, c.column_name
 FROM gloss.output o
 JOIN gloss.catalog_columns c ON c.database_name = current_database()
- AND c.schema_name || '.' || c.table_name = o.table_name
+ AND gloss.subject(c.schema_name, c.table_name, NULL) = o.table_name
 WHERE NOT EXISTS (SELECT 1 FROM reach r JOIN edge e ON e.src = r.at AND e.role = 'rows'
                   JOIN checks k ON k.view_name = e.query
-                  WHERE r.col = o.table_name || '.' || c.column_name);
+                  WHERE r.col = gloss.subject(c.schema_name, c.table_name, c.column_name));
 
 -- a loaded table that no query reads and no relationship names
 CREATE VIEW gloss.load_not_read AS
@@ -286,7 +286,7 @@ FROM gloss.lineage l
 WHERE l.source_kind = 'query'
   AND EXISTS (SELECT 1 FROM gloss.lineage f WHERE f.query = l.source AND f.source_kind = 'file')
   AND NOT EXISTS (SELECT 1 FROM gloss.lineage e WHERE e.source_kind = 'column'
-                    AND e.source_schema || '.' || e.source_object = l.subject)
+                    AND gloss.subject(e.source_schema, e.source_object, NULL) = l.subject)
   AND NOT EXISTS (SELECT 1 FROM gloss.relationship r
                   WHERE r.to_table = l.subject OR r.from_table = l.subject);
 
@@ -308,8 +308,8 @@ WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 -- owner's to say.
 CREATE VIEW gloss.contract_state AS
 WITH RECURSIVE built_from AS (
-  SELECT DISTINCT schema_name || '.' || object_name AS table_name,
-         source_schema || '.' || source_object AS source_table
+  SELECT DISTINCT gloss.subject(schema_name, object_name, NULL) AS table_name,
+         gloss.subject(source_schema, source_object, NULL) AS source_table
   FROM gloss.lineage WHERE source_kind = 'column'),
 upstream AS (
   SELECT contract, subject AS table_name FROM gloss.contract_subject WHERE stated_on = 'table'
@@ -321,16 +321,19 @@ source AS (
 upstream_checks AS (
   SELECT s.contract, count(DISTINCT k.check_view) AS red,
          count(DISTINCT k.check_view) FILTER (k.severity = 'critical') AS red_critical
-  FROM source s JOIN built_from b ON b.source_table = s.table_name
+  FROM source s JOIN gloss.contract c USING (contract)
+  JOIN built_from b ON b.source_table = s.table_name
   JOIN gloss.check_state k ON k.check_view = b.table_name
   WHERE (k.broken_rows > 0 OR k.error IS NOT NULL)
-    AND regexp_replace(k.check_view, '\.[^.]+$', '') <> s.contract || '._checks'
+    AND k.schema_name <> c.schema_name || '._checks'
   GROUP BY s.contract),
 upstream_facts AS (
   SELECT s.contract, count(*) AS not_holding
-  FROM source s JOIN gloss.fact_now f
-    ON s.table_name = CASE f.key WHEN 'relationship' THEN f.subject
-                                 ELSE regexp_replace(f.subject, '\.[^.]+$', '') END
+  FROM gloss.fact_now f
+  LEFT JOIN (SELECT DISTINCT subject, gloss.subject(schema_name, object_name, NULL) AS table_name
+             FROM gloss.statement) p ON p.subject = f.subject
+  JOIN source s
+    ON s.table_name = CASE f.key WHEN 'relationship' THEN f.subject ELSE p.table_name END
   WHERE NOT f.holds GROUP BY s.contract),
 terms AS (
   SELECT contract, count(*) FILTER (basis = 'decided') AS terms_decided,
@@ -349,7 +352,7 @@ checks AS (
          count(*) FILTER (k.broken_rows > 0 AND k.severity = 'minor') AS checks_red_minor,
          count(*) FILTER (k.error IS NOT NULL) AS checks_failed
   FROM gloss.contract c JOIN gloss.check_state k
-    ON c.contract || '._checks' = regexp_replace(k.check_view, '\.[^.]+$', '')
+    ON k.schema_name = c.schema_name || '._checks'
   GROUP BY c.contract),
 asked AS (
   SELECT c.contract, count(DISTINCT q.id) AS questions_open, min(q.stated_at) AS oldest_question_at
@@ -386,7 +389,7 @@ CREATE VIEW gloss.assumption AS
 WITH RECURSIVE checks AS (
   SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
   WHERE s.key = 'check'
-    AND s.subject IN (SELECT schema_name || '.' || view_name FROM gloss.catalog_views
+    AND s.subject IN (SELECT gloss.subject(schema_name, view_name, NULL) FROM gloss.catalog_views
                       WHERE database_name = current_database())),
 edge AS (
   SELECT DISTINCT source AS src, subject AS dst, query, role
@@ -402,9 +405,9 @@ reach AS (
   SELECT r.subject, r.key, e.dst FROM reach r JOIN edge e ON e.src = r.col AND e.role = 'value'
   WHERE e.query NOT IN (SELECT view_name FROM checks)),
 out_column AS (
-  SELECT o.table_name || '.' || c.column_name AS col
+  SELECT gloss.subject(c.schema_name, c.table_name, c.column_name) AS col
   FROM gloss.output o JOIN gloss.catalog_columns c ON c.database_name = current_database()
-   AND c.schema_name || '.' || c.table_name = o.table_name),
+   AND gloss.subject(c.schema_name, c.table_name, NULL) = o.table_name),
 read_by AS (
   SELECT r.subject, r.key, e.query FROM reach r JOIN edge e ON e.src = r.col
   UNION
@@ -432,14 +435,14 @@ WITH m AS (
   QUALIFY row_number() OVER (PARTITION BY subject, measure ORDER BY snapshot_id DESC NULLS FIRST) = 1),
 t AS (SELECT subject AS table_name, value AS row_count FROM m
       WHERE measure = 'row_count' AND column_name IS NULL),
-c AS (SELECT schema_name || '.' || object_name AS table_name, column_name,
+c AS (SELECT gloss.subject(schema_name, object_name, NULL) AS table_name, column_name,
              max(value) FILTER (measure = 'distinct_values') AS distinct_values,
              max(value) FILTER (measure = 'null_values') AS null_values
       FROM m WHERE column_name IS NOT NULL GROUP BY ALL)
 SELECT c.table_name, c.column_name, t.row_count::BIGINT AS row_count
 FROM c JOIN t USING (table_name)
 JOIN gloss.catalog_columns k ON k.database_name = current_database()
- AND k.schema_name || '.' || k.table_name = c.table_name AND k.column_name = c.column_name
+ AND gloss.subject(k.schema_name, k.table_name, NULL) = c.table_name AND k.column_name = c.column_name
 WHERE t.row_count > 1 AND c.distinct_values = t.row_count AND c.null_values = 0;
 
 -- a load whose reader left lines of the file out
@@ -449,7 +452,7 @@ WITH m AS (
   QUALIFY row_number() OVER (PARTITION BY subject ORDER BY snapshot_id DESC NULLS FIRST) = 1)
 SELECT m.subject AS table_name, m.value::BIGINT AS rejected_rows
 FROM m JOIN gloss.catalog_tables k ON k.database_name = current_database()
- AND k.schema_name || '.' || k.table_name = m.subject
+ AND gloss.subject(k.schema_name, k.table_name, NULL) = m.subject
 WHERE m.value > 0;
 COMMENT ON VIEW gloss._checks.load_rejected_rows IS
   '{"check": {"rule": "a load holds every line of its file", "severity": "major"}, "reason": "a line the reader could not type is in no table, and every total over the table is short by it"}';

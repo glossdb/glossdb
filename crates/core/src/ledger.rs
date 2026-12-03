@@ -166,6 +166,35 @@ fn catalog_columns() -> String {
     )
 }
 
+/// One part of a name as a subject writes it: in quotes where it holds
+/// a dot or a quote, as `Subject` writes it.
+fn written() -> String {
+    "CREATE MACRO gloss.written(part) AS CASE \
+       WHEN part = '' OR contains(part, '.') OR contains(part, '\"') \
+       THEN '\"' || replace(part, '\"', '\"\"') || '\"' ELSE part END"
+        .to_string()
+}
+
+/// The subject of a schema, of one of its objects, or of a column of
+/// one: the one written form of a name, the same as `Subject` writes.
+/// Every read that names a table or a column names it through this.
+fn subject() -> String {
+    let schema =
+        glossdb_plan::PARTS
+            .iter()
+            .fold("gloss.written(s)".to_string(), |otherwise, part| {
+                format!(
+                    "CASE WHEN ends_with(s, '.{part}') \
+                 THEN gloss.written(s[:-{}]) || '.{part}' ELSE {otherwise} END",
+                    part.len() + 2
+                )
+            });
+    format!(
+        "CREATE MACRO gloss.subject(s, o, c) AS {schema} \
+         || coalesce('.' || gloss.written(o), '') || coalesce('.' || gloss.written(c), '')"
+    )
+}
+
 fn statements() -> Vec<String> {
     let seed = |name: &str, shape: &str, description: &str| {
         format!(
@@ -178,6 +207,8 @@ fn statements() -> Vec<String> {
         "CREATE SCHEMA gloss".to_string(),
         // the server's own checks, as in any schema of the lake
         "CREATE SCHEMA gloss._checks".to_string(),
+        written(),
+        subject(),
         // the lake's catalog with a schema named whole: a tree, or a
         // tree and its part. The engine names a schema by its last name.
         "CREATE VIEW gloss.catalog_schemas AS \
@@ -283,7 +314,7 @@ fn statements() -> Vec<String> {
         "CREATE VIEW gloss.check_state AS \
          SELECT r.check_view, r.rule, r.severity, \
                 CASE WHEN r.schema_name = 'gloss._checks' THEN 'built-in' ELSE 'untested' END AS tested, \
-                r.broken_rows, r.sample, r.error, r.checked_at, r.snapshot_id \
+                r.broken_rows, r.sample, r.error, r.checked_at, r.snapshot_id, r.schema_name \
          FROM lake.gloss.check_result r \
          WHERE EXISTS (SELECT 1 FROM lake.gloss.catalog_views v WHERE v.database_name = current_database() \
                        AND v.schema_name = r.schema_name AND v.view_name = r.object_name) \

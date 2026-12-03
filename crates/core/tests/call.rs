@@ -3216,3 +3216,71 @@ async fn a_column_is_classed_by_the_engines_type_whatever_its_parameters() {
         ])]
     );
 }
+
+#[tokio::test]
+async fn a_name_with_a_dot_is_one_subject_in_every_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA c;
+               CREATE TABLE c."t.1" ("a.b" BIGINT, n DOUBLE);
+               INSERT INTO c."t.1" VALUES (1, 2.0), (2, 2.0);
+               INSERT INTO gloss.schema_comment (schema_name, comment)
+               VALUES ('c', '{"purpose": "p1", "reason": "w1"}');
+               COMMENT ON COLUMN c."t.1"."a.b" IS '{"description": "d1", "reason": "w1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // the contract covers the table and its columns, and the fact on
+    // the column is a term of it
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject FROM gloss.contract_subject WHERE stated_on <> 'contract' ORDER BY position, subject"
+        )
+        .await,
+        vec![
+            text(&[r#"c."t.1""#]),
+            text(&[r#"c."t.1"."a.b""#]),
+            text(&[r#"c."t.1".n"#]),
+        ]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, table_name, column_name FROM gloss.term WHERE property = 'description'"
+        )
+        .await,
+        vec![text(&[r#"c."t.1"."a.b""#, "t.1", "a.b"])]
+    );
+    // the reads that join the catalog to what was measured find it
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT table_name, column_name FROM gloss.key_candidate"
+        )
+        .await,
+        vec![text(&[r#"c."t.1""#, "a.b"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT table_name, column_name FROM gloss.column_without_check ORDER BY ALL"
+        )
+        .await,
+        vec![text(&[r#"c."t.1""#, "a.b"]), text(&[r#"c."t.1""#, "n"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT document->'schema'->0->>'physicalName', \
+                    document->'schema'->0->'properties'->0->>'description' FROM gloss.odcs"
+        )
+        .await,
+        vec![text(&[r#"c."t.1""#, "d1"])]
+    );
+}
