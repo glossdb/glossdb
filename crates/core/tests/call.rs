@@ -3284,3 +3284,56 @@ async fn a_name_with_a_dot_is_one_subject_in_every_read() {
         vec![text(&[r#"c."t.1""#, "d1"])]
     );
 }
+
+#[tokio::test]
+async fn a_name_written_in_another_case_is_the_name_the_catalog_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA s; CREATE SCHEMA s._build;
+               CREATE TABLE s.raw AS SELECT 1 AS a, 2.0::DOUBLE AS n;
+               CREATE VIEW s._build.v AS SELECT a, n FROM s.raw;
+               COMMENT ON VIEW s._build.v IS '{"table": "s.k", "key": ["a"], "reason": "w1"}';"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+    // the table the server keeps is not dropped under another spelling
+    let dropped = lake_
+        .call(agent(), None, "DROP TABLE S.K", Some("r2"))
+        .await
+        .unwrap_err();
+    assert_eq!(dropped.code(), Some("result_table"));
+    assert_eq!(
+        read(&lake_, "SELECT count(*) FROM s.k").await,
+        vec![text(&["1"])]
+    );
+    // a schema whose own name reads as the part of another is refused
+    let odd = lake_
+        .call(agent(), None, r#"CREATE SCHEMA "s._build""#, Some("r2"))
+        .await
+        .unwrap_err();
+    assert_eq!(odd.code(), Some("not_read"));
+    // a fact stated under another spelling is a fact on the column
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"COMMENT ON COLUMN S.RAW.A IS '{"description": "d1", "reason": "w2"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, schema_name, object_name, column_name FROM gloss.statement \
+             WHERE key = 'description'"
+        )
+        .await,
+        vec![text(&["s.raw.a", "s", "raw", "a"])]
+    );
+}

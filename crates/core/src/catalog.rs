@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glossdb_engine::{EngineError, LAKE, Session};
+use glossdb_plan::Name;
 
 use crate::ledger::LEDGER;
 use crate::subject::Subject;
@@ -50,6 +51,59 @@ pub fn comments(session: &Session) -> Result<BTreeMap<Subject, String>, EngineEr
             _ => None,
         })
         .collect())
+}
+
+/// A name of the lake as the catalog spells it. The engine reads a name
+/// in any case as the same name; the server keeps one spelling, the
+/// catalog's. A name the catalog does not hold stays as written, with
+/// its schema as the catalog spells it where the schema is there.
+pub fn spelled(session: &Session, name: &Name) -> Result<Name, EngineError> {
+    if !(name.catalog.is_empty() || name.catalog == LAKE) {
+        return Ok(name.clone());
+    }
+    let found = session.texts(
+        &format!(
+            "SELECT schema_name, name FROM ( \
+               SELECT 0 AS o, schema_name, table_name AS name FROM {LAKE}.{LEDGER}.catalog_tables \
+                 WHERE database_name = '{LAKE}' \
+               UNION ALL SELECT 0, schema_name, view_name FROM {LAKE}.{LEDGER}.catalog_views \
+                 WHERE database_name = '{LAKE}' \
+               UNION ALL SELECT 1, schema_name, NULL FROM {LAKE}.{LEDGER}.catalog_schemas \
+                 WHERE database_name = '{LAKE}') \
+             WHERE lower(schema_name) = lower($schema) \
+               AND (name IS NULL OR lower(name) = lower($object)) \
+             ORDER BY o, (schema_name = $schema AND name = $object) DESC LIMIT 1"
+        ),
+        &[("schema", &name.schema), ("object", &name.object)],
+    )?;
+    Ok(match found.first().map(Vec::as_slice) {
+        Some([Some(schema), object]) => Name {
+            catalog: name.catalog.clone(),
+            schema: schema.clone(),
+            object: object.clone().unwrap_or_else(|| name.object.clone()),
+        },
+        _ => name.clone(),
+    })
+}
+
+/// A column of a table or a view of the lake as the catalog spells it;
+/// as written where the catalog holds none of that name.
+pub fn spelled_column(session: &Session, of: &Name, column: &str) -> Result<String, EngineError> {
+    Ok(session
+        .text(
+            &format!(
+                "SELECT column_name FROM {LAKE}.{LEDGER}.catalog_columns \
+                 WHERE database_name = '{LAKE}' AND schema_name = $schema \
+                   AND table_name = $object AND lower(column_name) = lower($column) \
+                 ORDER BY (column_name = $column) DESC LIMIT 1"
+            ),
+            &[
+                ("schema", &of.schema),
+                ("object", &of.object),
+                ("column", column),
+            ],
+        )?
+        .unwrap_or_else(|| column.to_string()))
 }
 
 /// Every table and view of the lake, the ledger's included.

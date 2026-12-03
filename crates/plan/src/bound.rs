@@ -452,6 +452,18 @@ fn name(v: &Value) -> Result<Name, Unread> {
         [catalog, rest @ ..] if (1..=3).contains(&rest.len()) => (*catalog, rest),
         other => return Err(Unread::Layout(format!("a name of {} parts", other.len()))),
     };
+    // a schema whose own name ends like a part would read as that part
+    // of another schema
+    if let Some(part) = PARTS.iter().find(|part| {
+        rest[0]
+            .strip_suffix(*part)
+            .is_some_and(|tree| tree.ends_with('.'))
+    }) {
+        return Err(Unread::Layout(format!(
+            "a schema named \"{}\": a name that ends in .{part} is the part {part} of a schema",
+            rest[0]
+        )));
+    }
     let in_part = rest.len() >= 2 && PARTS.contains(&rest[1]);
     let (schema, object) = match (rest, in_part) {
         ([schema], _) => ((*schema).to_string(), ""),

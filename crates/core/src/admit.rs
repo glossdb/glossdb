@@ -9,6 +9,7 @@ use glossdb_plan::parsed::relations;
 use glossdb_plan::{Entry, Kind, Name, PARTS, Relation, Statement, Unread, statements};
 
 use crate::actor::{Actor, ActorKind};
+use crate::catalog;
 use crate::ledger::{LEDGER, PERSONS, SERVERS};
 use crate::refusal::{Refusal, refused};
 use crate::subject::{Subject, tree_and_part};
@@ -182,6 +183,31 @@ fn closed(parsed: Parsed) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// The names a statement writes to, made the catalog's spelling: the
+/// one place a name in another case becomes the name the server keeps.
+fn respell(session: &Session, kind: &mut Kind) -> Result<(), Refusal> {
+    match kind {
+        Kind::Insert(name)
+        | Kind::Update(name)
+        | Kind::Delete(name)
+        | Kind::Merge(name)
+        | Kind::CreateTable(name)
+        | Kind::CreateView(name)
+        | Kind::CreateSchema(name)
+        | Kind::CreateMacro(name)
+        | Kind::Alter(name)
+        | Kind::Drop { name, .. } => *name = catalog::spelled(session, name)?,
+        Kind::Comment { name, column, .. } => {
+            *name = catalog::spelled(session, name)?;
+            if let Some(written) = column {
+                *written = catalog::spelled_column(session, name, written)?;
+            }
+        }
+        Kind::Query | Kind::Set(_) | Kind::Other(_) => {}
+    }
+    Ok(())
+}
+
 /// The stage "analyse": the statement's plan, read. A statement of a
 /// closed kind is refused before it is planned.
 pub fn analyse(session: &Session, piece: &Piece) -> Result<Analysed, Refusal> {
@@ -220,10 +246,13 @@ pub fn analyse(session: &Session, piece: &Piece) -> Result<Analysed, Refusal> {
         Err(other) => return Err(refused("not_read", other.to_string())),
     };
     match (planned.pop(), planned.is_empty()) {
-        (Some(statement), true) => Ok(Analysed {
-            text: piece.text.clone(),
-            statement,
-        }),
+        (Some(mut statement), true) => {
+            respell(session, &mut statement.kind)?;
+            Ok(Analysed {
+                text: piece.text.clone(),
+                statement,
+            })
+        }
         _ => Err(refused(
             "not_read",
             "the engine planned this statement as none or as several".to_string(),
