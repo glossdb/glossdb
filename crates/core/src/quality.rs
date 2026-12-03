@@ -31,7 +31,7 @@ SELECT r.from_table, r.from_columns, r.to_table, r.to_columns, m.value::BIGINT A
 FROM gloss.relationship_now r JOIN m ON m.subject = r.from_table AND m.part = r.id
 WHERE r.to_table IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
 COMMENT ON VIEW gloss._checks.relationship_orphans IS
-  '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
+  '{"check": {"rule": "every row of a stated relationship finds its row in the table it points to", "severity": "major"}, "reason": "a row without its other side drops out of a join or counts under nothing"}';
 
 -- a column stated as required that has empty values
 CREATE VIEW gloss._checks.required_empty AS
@@ -47,7 +47,7 @@ JOIN gloss.catalog_columns k ON k.database_name = current_database()
  AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
 WHERE s.value = 'true' AND m.value > 0;
 COMMENT ON VIEW gloss._checks.required_empty IS
-  '{"check": {"rule": "a column stated as required has a value in every row"}, "reason": "what was agreed as always there is relied on without a guard"}';
+  '{"check": {"rule": "a column stated as required has a value in every row", "severity": "major"}, "reason": "what was agreed as always there is relied on without a guard"}';
 
 -- a column with stated allowed values that holds another: the rows
 -- outside, and the commonest of the values with their rows
@@ -69,7 +69,7 @@ JOIN gloss.catalog_columns k ON k.database_name = current_database()
  AND k.schema_name = s.schema_name AND k.table_name = s.object_name AND k.column_name = s.column_name
 WHERE s.value IS NOT NULL AND (m.value > 0 OR m.error IS NOT NULL);
 COMMENT ON VIEW gloss._checks.value_not_allowed IS
-  '{"check": {"rule": "a column with stated allowed values holds no other value"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
+  '{"check": {"rule": "a column with stated allowed values holds no other value", "severity": "major"}, "reason": "a code nobody listed has no agreed meaning, and what reads the column maps it to nothing"}';
 
 -- every stated fact as it stands, with what it rests on. `decided`: a
 -- person stated it, or it rests on a person's decision on a question
@@ -169,7 +169,7 @@ WHERE a.table_name IS NOT NULL
 CREATE VIEW gloss._checks.output_without_contract AS
 SELECT table_name, view_name FROM gloss.output WHERE contract IS NULL;
 COMMENT ON VIEW gloss._checks.output_without_contract IS
-  '{"check": {"rule": "every output is a table of a contract: of a schema that states its purpose"}, "reason": "an output nobody agreed has no owner, no meaning a reader can rely on and no rule it is held to"}';
+  '{"check": {"rule": "every output is a table of a contract: of a schema that states its purpose", "severity": "major"}, "reason": "an output nobody agreed has no owner, no meaning a reader can rely on and no rule it is held to"}';
 
 -- a column of an output that decides the rows of no check, itself or
 -- through the columns it flows into
@@ -288,6 +288,6 @@ FROM m JOIN gloss.catalog_tables k ON k.database_name = current_database()
  AND k.schema_name || '.' || k.table_name = m.subject
 WHERE m.value > 0;
 COMMENT ON VIEW gloss._checks.load_rejected_rows IS
-  '{"check": {"rule": "a load holds every line of its file"}, "reason": "a line the reader could not type is in no table, and every total over the table is short by it"}';
+  '{"check": {"rule": "a load holds every line of its file", "severity": "major"}, "reason": "a line the reader could not type is in no table, and every total over the table is short by it"}';
 
 "#;

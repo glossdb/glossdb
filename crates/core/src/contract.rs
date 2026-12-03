@@ -27,7 +27,7 @@ INSERT INTO gloss.property (name, shape, description) VALUES
  ('required', '"BOOLEAN"', 'A term of a data contract, on a column: whether every row has a value.'),
  ('unit', '"VARCHAR"', 'On a column: the unit its numbers are in.'),
  ('allowed_values', '["VARCHAR"]', 'On a column: the values it may hold.'),
- ('quality', '[{"rule":"VARCHAR","dimension":"VARCHAR"}]', 'A term of a data contract, on a table or a column of it: the rules it must hold, each with its dimension: accuracy, completeness, conformity, consistency, coverage, timeliness or uniqueness. Each rule becomes a check.');
+ ('quality', '[{"rule":"VARCHAR","dimension":"VARCHAR","severity":"ENUM(''minor'',''major'',''critical'')"}]', 'A term of a data contract, on a table or a column of it: the rules it must hold, each with its dimension (accuracy, completeness, conformity, consistency, coverage, timeliness or uniqueness) and its severity: how much a broken row matters to those who read the output, minor, major or critical. Each rule becomes a check.');
 
 
 -- what a contract states: the properties that are its terms, where each
@@ -89,7 +89,7 @@ JOIN gloss.contract_item i ON i.stated_on = u.stated_on
 LEFT JOIN gloss.term t ON t.subject = u.subject AND t.property = i.property
 WHERE (i.needed AND t.property IS NULL) OR (t.property IS NOT NULL AND NOT t.agreed);
 COMMENT ON VIEW gloss._checks.item_open IS
-  '{"check": {"rule": "every term a contract needs is stated and rests on a decision of its owner"}, "reason": "the owner agrees the contract, not the agent"}';
+  '{"check": {"rule": "every term a contract needs is stated and rests on a decision of its owner", "severity": "major"}, "reason": "the owner agrees the contract, not the agent"}';
 
 -- a table of a contract that no kept view fills
 CREATE VIEW gloss._checks.table_not_built AS
@@ -98,7 +98,7 @@ WHERE u.stated_on = 'table'
   AND NOT EXISTS (SELECT 1 FROM gloss.lineage l
                   WHERE l.subject = u.subject AND l.source_kind = 'query');
 COMMENT ON VIEW gloss._checks.table_not_built IS
-  '{"check": {"rule": "every table of a contract holds the rows of a kept view"}, "reason": "a declared table that nothing fills is an output its readers do not get"}';
+  '{"check": {"rule": "every table of a contract holds the rows of a kept view", "severity": "major"}, "reason": "a declared table that nothing fills is an output its readers do not get"}';
 
 -- each contract as a document of the Open Data Contract Standard 3.2
 CREATE VIEW gloss.odcs AS
@@ -110,7 +110,8 @@ rules AS (
            'type', 'text', 'description', t.value->r.i->>'rule',
            'dimension', CASE WHEN t.value->r.i->>'dimension' IN ('accuracy', 'completeness',
              'conformity', 'consistency', 'coverage', 'timeliness', 'uniqueness')
-             THEN t.value->r.i->>'dimension' END)) ORDER BY r.i)) AS doc
+             THEN t.value->r.i->>'dimension' END,
+           'severity', t.value->r.i->>'severity')) ORDER BY r.i)) AS doc
   FROM term t, range(json_array_length(t.value)::BIGINT) r(i)
   WHERE t.property = 'quality' GROUP BY t.subject),
 col AS (

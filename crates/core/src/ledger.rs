@@ -148,7 +148,8 @@ fn functions() -> Vec<String> {
 fn statements() -> Vec<String> {
     let seed = |name: &str, shape: &str, description: &str| {
         format!(
-            "INSERT INTO gloss.property VALUES ('{name}', '{shape}', '{}', 'server', 'glossdb', now())",
+            "INSERT INTO gloss.property VALUES ('{name}', '{}', '{}', 'server', 'glossdb', now())",
+            shape.replace('\'', "''"),
             description.replace('\'', "''")
         )
     };
@@ -210,7 +211,7 @@ fn statements() -> Vec<String> {
         // a check as run: the rows that break its rule, a few of them, or
         // why it could not run
         "CREATE TABLE gloss.check_result (check_view VARCHAR, schema_name VARCHAR, \
-         object_name VARCHAR, rule VARCHAR, broken_rows BIGINT, sample VARCHAR, error VARCHAR, \
+         object_name VARCHAR, rule VARCHAR, severity VARCHAR, broken_rows BIGINT, sample VARCHAR, error VARCHAR, \
          checked_at TIMESTAMPTZ)"
             .to_string(),
         // a measurement: one number about a subject, or about one part
@@ -259,10 +260,13 @@ fn statements() -> Vec<String> {
             .to_string(),
         // what moved in the writes that stated a fact resting on a decision
         // the newest result of each check that is still a view of the
-        // lake: a check that was dropped leaves its history and no state
+        // lake: a check that was dropped leaves its history and no state.
+        // A check of the lake's own is tested with the server; one
+        // written in the lake is tested by nobody
         "CREATE VIEW gloss.check_state AS \
-         SELECT r.check_view, r.rule, r.broken_rows, r.sample, r.error, r.checked_at, \
-                r.snapshot_id \
+         SELECT r.check_view, r.rule, r.severity, \
+                CASE WHEN r.schema_name = 'gloss._checks' THEN 'built-in' ELSE 'untested' END AS tested, \
+                r.broken_rows, r.sample, r.error, r.checked_at, r.snapshot_id \
          FROM lake.gloss.check_result r \
          WHERE EXISTS (SELECT 1 FROM lake.gloss.catalog_views v WHERE v.database_name = current_database() \
                        AND v.schema_name = r.schema_name AND v.view_name = r.object_name) \
@@ -284,8 +288,10 @@ fn statements() -> Vec<String> {
             .to_string(),
         seed(
             CHECK,
-            r#"{"rule":"VARCHAR"}"#,
-            "On a view: each row it returns breaks the rule stated here. The server runs it when \
+            r#"{"rule":"VARCHAR","severity":"ENUM('minor','major','critical')"}"#,
+            "On a view: each row it returns breaks the rule stated here. `severity` says how \
+             much a broken row matters to those who read the data: minor, major or critical; \
+             major where there is no reason for another. The server runs the view when \
              something it reads changed, and stores the count and a few of the rows.",
         ),
         seed(

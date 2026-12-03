@@ -86,10 +86,17 @@ gloss._checks                    the checks every lake starts with
      writes it; change the view and the table follows. Make a table
      this way for every output and for every step worth looking at. A
      view without such a comment is computed on every read.
-   - **A check**: `{"check": {"rule": "<the rule in words>"}, "reason": "<why it matters>"}`.
-     The view returns the rows that break the rule. The count and a few
-     of the rows are stored; a call's result lists the checks it ran
-     that are not green, each with a few of its rows. A check may read what the lake holds
+   - **A check**: `{"check": {"rule": "<the rule in words>", "severity": "major"}, "reason": "<why it matters>"}`.
+     The view returns the rows that break the rule. `severity` says
+     how much a broken row matters to those who read the data:
+     `minor`, `major` or `critical`; state `major` where you have no
+     reason for another. The count and a few of the rows are stored; a
+     call's result lists the checks it ran that are not green, each
+     with its severity and a few of its rows. A check written in the
+     lake is tested by nobody: its rule may be wrong, or the view may
+     not find what the rule says. The result marks it `untested`, and
+     so does `gloss.check_state`; the lake's own checks are tested with
+     the server. A check may read what the lake holds
      (`duckdb_columns()`, `duckdb_tables()`): it then runs in every
      call that creates, changes or drops a table or a view.
    - **A measure**: `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
@@ -385,7 +392,7 @@ third read of the table below says which columns the change reaches.
 | `SELECT role, source_kind, source, source_key FROM gloss.lineage WHERE subject = '<schema>.<table>.<column>'` | what is in a column: the columns and the stated facts that flow into its value (`role` is `value`), through every view and macro between |
 | `SELECT … FROM gloss.lineage WHERE subject = '<schema>.<table>'` | what decides a table's rows (`role` is `rows`), and for a kept table the view it holds (`source_kind` is `query`); for a view, the macros it calls (`macro`) and the files it reads (`file`) |
 | `SELECT subject FROM gloss.lineage WHERE source_kind = 'fact' AND source = '<subject>' AND source_key = '<property>'` | every column a stated fact is in |
-| `SELECT * FROM gloss.check_state` | each check as it stands: the rule, the count and a few rows of its newest run. A check runs when something it reads changed, so its newest run holds for the lake as it is now |
+| `SELECT * FROM gloss.check_state` | each check as it stands: the rule, its severity, whether it is one of the lake's own or tested by nobody (`tested` is `built-in` or `untested`), the count and a few rows of its newest run. A check runs when something it reads changed, so its newest run holds for the lake as it is now |
 | `SELECT * FROM gloss.check_result` | the history: every run of every check, those of dropped checks included |
 | `SELECT * FROM <check view> AT (VERSION => <snapshot>)` | all rows a check returned at a snapshot |
 | `SELECT * FROM gloss.measurement` | every measure each time it was taken |
@@ -418,7 +425,8 @@ INSERT INTO gloss.schema_comment (schema_name, comment) VALUES ('<contract>',
 CREATE TABLE <contract>.<table> (<column> <type>, <column> <type>);
 COMMENT ON TABLE <contract>.<table> IS
   '{"grain": "<what one row is>", "key": ["<column>"],
-    "quality": [{"rule": "<a rule in words>", "dimension": "<dimension>"}], "reason": "<why>"}';
+    "quality": [{"rule": "<a rule in words>", "dimension": "<dimension>", "severity": "<minor, major or critical>"}],
+    "reason": "<why>"}';
 COMMENT ON COLUMN <contract>.<table>.<column> IS
   '{"description": "<what it means>", "required": true, "unit": "<unit>",
     "allowed_values": ["<value>"], "reason": "<why>"}';

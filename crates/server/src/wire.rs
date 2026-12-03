@@ -52,17 +52,25 @@ pub fn outcomes_json(outcomes: &[Outcome]) -> Result<Value, String> {
         .map(Value::Array)
 }
 
-/// The checks that are not green.
+/// The checks that are not green, each with its severity; one that
+/// nobody tested says so.
 fn open_checks(checks: &[Check]) -> Vec<Value> {
     checks
         .iter()
         .filter(|c| c.broken_rows != Some(0))
-        .map(|c| match (&c.error, c.broken_rows) {
-            (Some(error), _) => json!({ "check": c.view, "error": error }),
-            (None, rows) => json!({
-                "check": c.view, "broken_rows": rows,
-                "rows": c.sample.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
-            }),
+        .map(|c| {
+            let mut open = match (&c.error, c.broken_rows) {
+                (Some(error), _) => json!({ "check": c.view, "error": error }),
+                (None, rows) => json!({
+                    "check": c.view, "broken_rows": rows,
+                    "rows": c.sample.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
+                }),
+            };
+            open["severity"] = json!(c.severity);
+            if c.untested {
+                open["untested"] = json!(true);
+            }
+            open
         })
         .collect()
 }
@@ -194,5 +202,37 @@ mod tests {
         let row = &json[0]["rows"][0];
         assert!(row["z"].is_string() && row["stated_at"].is_string());
         assert_eq!(row["l"], serde_json::json!(["a", "b"]));
+    }
+
+    /// A check that is not green is named with its severity, and one
+    /// written in the lake as tested by nobody.
+    #[tokio::test]
+    async fn a_check_that_is_not_green_is_named_with_its_severity_and_as_untested() {
+        let dir = tempfile::tempdir().unwrap();
+        let lake = Lake::open(Config::directory(dir.path())).await.unwrap();
+        let actor = Actor {
+            kind: ActorKind::Agent,
+            id: "a1".into(),
+        };
+        let called = lake
+            .call(
+                actor,
+                None,
+                r#"CREATE SCHEMA s; CREATE SCHEMA s._checks; CREATE TABLE s.t AS SELECT 1 AS a;
+                   CREATE VIEW s._checks.c AS SELECT * FROM s.t;
+                   COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "minor"}, "reason": "w1"}'"#,
+                Some("r1"),
+            )
+            .await
+            .unwrap();
+        let open = &super::closing(&called)["checks_not_green"];
+        let mine = open
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["check"] == "s._checks.c")
+            .expect("the check is named");
+        assert_eq!(mine["severity"], "minor");
+        assert_eq!(mine["untested"], true);
     }
 }

@@ -99,7 +99,9 @@ The skill `build` takes it from here. Each table of the contract gets a
 view in `<contract>._build` that returns its columns with their types and names the table
 (`table` in the view's comment): the server fills the declared table.
 `gloss._checks.table_not_built` lists the tables nothing fills yet. Each
-rule under `quality` becomes a check in `<contract>._checks`.
+rule under `quality` becomes a check in `<contract>._checks`, with the
+severity the owner gave it: how much a broken row matters to them,
+`minor`, `major` or `critical`.
 
 Where the build shows that something cannot be had as agreed, ask the
 owner and change the term; do not leave the gap. This holds for a check

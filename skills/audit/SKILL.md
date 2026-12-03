@@ -29,7 +29,8 @@ shapes it is in its view's query alone. Say so, and read the query
 | Who stated each, why, since when? | `actor_kind`, `actor`, `reason`, `stated_at` of `gloss.statement` |
 | What does each fact rest on: a person's decision, a check that watches it, or an agent's assumption? | `basis` of `gloss.fact_now`; `holds` says whether a watched fact is true of the data now |
 | Which did a person decide? | `decision_id` of `gloss.statement`, `gloss.decision` |
-| Which checks are not green, and on which rows? | `gloss.check_state`, then the check view itself |
+| Which checks are not green, how much does each matter, and on which rows? | `severity` and `broken_rows` of `gloss.check_state`, then the check view itself |
+| Which checks did nobody test? | `tested` of `gloss.check_state` is `untested`: written in the lake, not one of its own |
 | What waits for a person? | `gloss.question_open` |
 | What did an agent assume, what depends on it, and was it asked? | `gloss.assumption` |
 | Which columns of an output does no check cover? | `gloss.column_without_check` |

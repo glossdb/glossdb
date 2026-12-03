@@ -33,6 +33,10 @@ pub struct Check {
     pub error: Option<String>,
     /// A few of the rows, as JSON.
     pub sample: Option<String>,
+    /// How much a broken row matters, as the check states it.
+    pub severity: Option<String>,
+    /// Nobody tested the check: it is not one of the lake's own.
+    pub untested: bool,
 }
 
 /// One table the server brought up to date.
@@ -781,6 +785,7 @@ fn check(
     failing: &mut BTreeMap<Subject, String>,
     view: &Subject,
     rule: Option<&str>,
+    severity: Option<&str>,
 ) -> Result<Check, Refusal> {
     let from = view.from().unwrap_or_default();
     let counted = guarded(session, failing, view, || {
@@ -801,11 +806,12 @@ fn check(
         _ => None,
     };
     session.run(&format!(
-        "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ({}, {}, {}, {}, {}, {}, {}, now())",
+        "INSERT INTO {LAKE}.{LEDGER}.check_result VALUES ({}, {}, {}, {}, {}, {}, {}, {}, now())",
         quote_text(&view.to_string()),
         quote_text(&view.schema),
         text(view.object.as_deref()),
         text(rule),
+        text(severity),
         broken_rows.map_or("NULL".to_string(), |n| n.to_string()),
         text(sample.as_deref()),
         text(error.as_deref()),
@@ -815,6 +821,8 @@ fn check(
         broken_rows,
         error,
         sample,
+        severity: severity.map(str::to_string),
+        untested: view.schema != format!("{LEDGER}._checks"),
     })
 }
 
@@ -949,7 +957,7 @@ pub fn bring_up_to_date(
         changed.objects.insert(measurements);
     }
     for one in kept {
-        if let Keeps::Check { rule } = &one.keeps
+        if let Keeps::Check { rule, severity } = &one.keeps
             && changed.reaches(&one.view, graph.views.get(&one.view))
         {
             done.checks.push(check(
@@ -957,6 +965,7 @@ pub fn bring_up_to_date(
                 &mut changed.failing,
                 &one.view,
                 rule.as_deref(),
+                severity.as_deref(),
             )?);
         }
     }

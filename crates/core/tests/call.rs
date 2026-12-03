@@ -222,7 +222,7 @@ async fn a_check_is_a_view_run_after_each_write_with_its_rule_and_count_stored()
             agent(),
             None,
             r#"CREATE VIEW s._checks.c AS SELECT * FROM s.t WHERE n < 10;
-               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "major"}, "reason": "w1"}';"#,
             Some("r2"),
         )
         .await
@@ -702,7 +702,7 @@ async fn a_fact_joins_the_drift_of_the_write_that_stated_it_and_a_check_is_not_m
             r#"COMMENT ON COLUMN s.t.n IS '{"p":{"x":1.0},"reason":"w1"}';
                CREATE VIEW s.v AS SELECT a, n * (gloss.fact('s.t.n', 'p')->>'x')::DOUBLE AS n FROM s.t;
                CREATE VIEW s._checks.c AS SELECT * FROM s.v WHERE n < 0;
-               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1"},"reason":"w2"}'"#,
+               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1","severity":"major"},"reason":"w2"}'"#,
             Some("r3"),
         )
         .await
@@ -749,9 +749,9 @@ async fn a_target_is_a_check_that_reads_a_measure_of_the_write_it_follows() {
             None,
             r#"CREATE VIEW s._checks.c AS SELECT gloss.measured('s.t.n', 'null_values') AS n
                  WHERE gloss.measured('s.t.n', 'null_values') > 0;
-               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1"},"reason":"w1"}';
+               COMMENT ON VIEW s._checks.c IS '{"check":{"rule":"c1","severity":"major"},"reason":"w1"}';
                CREATE VIEW s._checks.d AS SELECT * FROM gloss.drift WHERE measure = 'row_count' AND subject LIKE 's.%';
-               COMMENT ON VIEW s._checks.d IS '{"check":{"rule":"c2"},"reason":"w2"}'"#,
+               COMMENT ON VIEW s._checks.d IS '{"check":{"rule":"c2","severity":"major"},"reason":"w2"}'"#,
             Some("r2"),
         )
         .await
@@ -1065,7 +1065,7 @@ async fn a_kept_table_is_the_servers_to_write_and_equals_its_query_or_the_call_i
             "table_exists",
         ),
         (
-            r#"COMMENT ON VIEW s._build.v IS '{"table": "s.r", "check": {"rule": "k"}, "reason": "w2"}'"#,
+            r#"COMMENT ON VIEW s._build.v IS '{"table": "s.r", "check": {"rule": "k", "severity": "major"}, "reason": "w2"}'"#,
             "kept_two_ways",
         ),
         (
@@ -1162,9 +1162,9 @@ async fn what_is_in_a_column_is_in_the_ledger_and_decides_what_a_call_brings_up_
                    CREATE VIEW s._build.v2 AS SELECT v.a, v.m, u.d FROM s.v1 v JOIN s.u u USING (a);
                    COMMENT ON VIEW s._build.v2 IS '{{"table": "s.r", "key": ["a"], "reason": "w2"}}';
                    CREATE VIEW s._checks.c1 AS SELECT * FROM s.r WHERE m > 100;
-                   COMMENT ON VIEW s._checks.c1 IS '{{"check": {{"rule": "k1"}}, "reason": "w3"}}';
+                   COMMENT ON VIEW s._checks.c1 IS '{{"check": {{"rule": "k1", "severity": "major"}}, "reason": "w3"}}';
                    CREATE VIEW s._checks.c2 AS SELECT * FROM s.u WHERE d IS NULL;
-                   COMMENT ON VIEW s._checks.c2 IS '{{"check": {{"rule": "k2"}}, "reason": "w4"}}';"#
+                   COMMENT ON VIEW s._checks.c2 IS '{{"check": {{"rule": "k2", "severity": "major"}}, "reason": "w4"}}';"#
             ),
             Some("r1"),
         )
@@ -1630,9 +1630,9 @@ async fn a_check_that_fails_when_it_runs_is_stored_with_its_error_and_the_call_c
             agent(),
             None,
             r#"CREATE VIEW s._checks.c AS SELECT * FROM s.t WHERE c::INT > 5;
-               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "major"}, "reason": "w1"}';
                CREATE VIEW s._checks.d AS SELECT * FROM s.t WHERE c = 'x';
-               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2"}, "reason": "w1"}';"#,
+               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2", "severity": "major"}, "reason": "w1"}';"#,
             Some("r2"),
         )
         .await
@@ -1660,7 +1660,7 @@ async fn a_check_that_reads_the_catalog_runs_again_when_a_call_changes_the_catal
                CREATE VIEW s._checks.c AS SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM duckdb_columns()
                  WHERE database_name = current_database() AND schema_name = 's'
                    AND table_name = 'u' AND column_name = 'b');
-               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w1"}';"#,
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "major"}, "reason": "w1"}';"#,
             Some("r1"),
         )
         .await
@@ -1713,7 +1713,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
                CREATE VIEW s._build.v AS SELECT a, n * gloss.fact('s.t.n', 'p')::DOUBLE AS m FROM s.t;
                COMMENT ON VIEW s._build.v IS '{"table": "s.o", "key": ["a"], "reason": "w2"}';
                CREATE VIEW s._checks.c AS SELECT * FROM s.o WHERE m < 0;
-               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1"}, "reason": "w3"}';"#,
+               COMMENT ON VIEW s._checks.c IS '{"check": {"rule": "k1", "severity": "major"}, "reason": "w3"}';"#,
             Some("r1"),
         )
         .await
@@ -1741,7 +1741,7 @@ async fn a_new_lake_has_reads_on_its_own_records_and_they_follow_what_is_built_a
             agent(),
             None,
             r#"CREATE VIEW s._checks.d AS SELECT * FROM s.o WHERE a IS NULL;
-               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2"}, "reason": "w4"}';"#,
+               COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2", "severity": "major"}, "reason": "w4"}';"#,
             Some("r2"),
         )
         .await
@@ -2087,7 +2087,7 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
                CREATE VIEW c._build.v AS SELECT a, n FROM s.t;
                COMMENT ON VIEW c._build.v IS '{"table": "c.o", "key": ["a"], "reason": "r1"}';
                CREATE VIEW c._checks.k AS SELECT a FROM c.o WHERE n < 0;
-               COMMENT ON VIEW c._checks.k IS '{"check": {"rule": "r"}, "reason": "r1"}';"#,
+               COMMENT ON VIEW c._checks.k IS '{"check": {"rule": "r", "severity": "major"}, "reason": "r1"}';"#,
             Some("r1"),
         )
         .await
@@ -2132,7 +2132,7 @@ async fn a_tree_keeps_its_steps_and_checks_in_its_parts_and_every_name_is_the_wh
     // in its own schema, and a load in the schema of its source
     for (statements, code) in [
         (
-            r#"CREATE VIEW c.k2 AS SELECT a FROM c.o; COMMENT ON VIEW c.k2 IS '{"check": {"rule": "r"}, "reason": "r"}'"#,
+            r#"CREATE VIEW c.k2 AS SELECT a FROM c.o; COMMENT ON VIEW c.k2 IS '{"check": {"rule": "r", "severity": "major"}, "reason": "r"}'"#,
             "check_outside_checks",
         ),
         (
@@ -2323,6 +2323,91 @@ async fn a_stated_relationship_a_required_column_and_allowed_values_are_checked_
     assert_eq!(
         broken(&lake_, "relationship_orphans").await.as_deref(),
         Some("0")
+    );
+}
+
+#[tokio::test]
+async fn a_check_states_its_severity_and_one_written_in_the_lake_is_marked_as_untested() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    let check = |stated: &str| {
+        format!(
+            r#"CREATE OR REPLACE VIEW s._checks.c AS SELECT * FROM s.t WHERE n > 50;
+               COMMENT ON VIEW s._checks.c IS '{{"check": {stated}, "reason": "w1"}}'"#
+        )
+    };
+    lake_.call(agent(), None, SETUP, Some("r1")).await.unwrap();
+    // a check without a severity, or with a word that is none, is refused
+    for stated in [r#"{"rule": "k1"}"#, r#"{"rule": "k1", "severity": "x"}"#] {
+        let refused = lake_
+            .call(agent(), None, &check(stated), Some("r2"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Some("wrong_shape"), "{stated}");
+    }
+    let called = lake_
+        .call(
+            agent(),
+            None,
+            &format!(
+                "{}; INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns) \
+                 VALUES ('s.t', ['n'], 's.t', ['a'])",
+                check(r#"{"rule": "k1", "severity": "critical"}"#)
+            ),
+            Some("r2"),
+        )
+        .await
+        .unwrap();
+    // the call names the severity of each check, and marks the one
+    // written here: the lake's own is tested with the server
+    let named = |view: &str| {
+        called
+            .checks
+            .iter()
+            .find(|c| c.view == view)
+            .map(|c| (c.broken_rows, c.severity.as_deref(), c.untested))
+    };
+    assert_eq!(
+        named("s._checks.c"),
+        Some((Some(1), Some("critical"), true))
+    );
+    assert_eq!(
+        named("gloss._checks.relationship_orphans"),
+        Some((Some(1), Some("major"), false))
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT check_view, severity, tested FROM gloss.check_state \
+             WHERE broken_rows > 0 ORDER BY 1"
+        )
+        .await,
+        vec![
+            text(&["gloss._checks.relationship_orphans", "major", "built-in"]),
+            text(&["s._checks.c", "critical", "untested"]),
+        ]
+    );
+
+    // a rule of a contract carries its severity into the contract's document
+    lake_
+        .call(
+            person(),
+            None,
+            r#"CREATE SCHEMA c; CREATE TABLE c.t (a INTEGER);
+               INSERT INTO gloss.schema_comment (schema_name, comment)
+               VALUES ('c', '{"purpose": "p1", "reason": "w1"}');
+               COMMENT ON TABLE c.t IS '{"quality": [{"rule": "k2", "dimension": "accuracy", "severity": "minor"}], "reason": "w1"}'"#,
+            Some("r3"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT document->'schema'->0->'quality'->0->>'severity' FROM gloss.odcs"
+        )
+        .await,
+        vec![text(&["minor"])]
     );
 }
 
@@ -2544,7 +2629,7 @@ async fn the_lakes_functions_read_a_table_by_its_name_and_a_check_built_on_one_k
             agent(),
             None,
             r#"CREATE VIEW s._checks.pairs AS SELECT * FROM gloss.orphans('s.c', (a, b), 's.p', (a, b));
-               COMMENT ON VIEW s._checks.pairs IS '{"check": {"rule": "x"}, "reason": "w"}'"#,
+               COMMENT ON VIEW s._checks.pairs IS '{"check": {"rule": "x", "severity": "major"}, "reason": "w"}'"#,
             Some("r2"),
         )
         .await

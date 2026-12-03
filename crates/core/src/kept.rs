@@ -24,7 +24,10 @@ pub enum Keeps {
         source: Option<String>,
     },
     /// The count of rows, and a few of them: each breaks the rule.
-    Check { rule: Option<String> },
+    Check {
+        rule: Option<String>,
+        severity: Option<String>,
+    },
     /// The numbers it returns, about `of`.
     Measure { of: Subject },
 }
@@ -157,6 +160,10 @@ pub fn kept(
             [way] if *way == CHECK => Keeps::Check {
                 rule: stated[CHECK]
                     .get("rule")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                severity: stated[CHECK]
+                    .get("severity")
                     .and_then(Value::as_str)
                     .map(str::to_string),
             },

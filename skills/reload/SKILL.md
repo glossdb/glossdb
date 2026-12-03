@@ -33,7 +33,9 @@ that reads them up to date and runs the checks.
   history that lost rows, or master data that was rewritten whole, is
   a finding.
 - `checks_not_green`: read the rows of each
-  (`SELECT * FROM <check view>`). The lake's own are among them: a
+  (`SELECT * FROM <check view>`), the `critical` ones first. One
+  marked `untested` was written in the lake and tested by nobody: say
+  so where you report it. The lake's own are among them: a
   stated relationship with rows that find no row on the other side, a
   required column with empty values, a code outside its stated list. Compare with the run before
   (`gloss.check_result`): what is new in this delivery?

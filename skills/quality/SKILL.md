@@ -150,6 +150,21 @@ on the table, then change the load:
 
 Write one where the rule needs judgement the lake does not have. The
 view returns the rows that break the rule; it may call a function.
+Its comment states the rule and its severity:
+`{"check": {"rule": "<the rule in words>", "severity": "major"}, "reason": "<why it matters>"}`.
+
+- **Severity** is how much a broken row matters to those who read the
+  data. `critical`: the figures are wrong and must not be used.
+  `major`: a part of them is wrong or missing. `minor`: it is untidy
+  and no figure changes. State `major` where you have no reason for
+  another; where the contract gives a rule its severity, take that.
+- **A check you write is tested by nobody.** The lake marks it
+  `untested` (`gloss.check_state`, and a call's result). Green then
+  says less than it seems: the view may not find what the rule says.
+  Prefer what the lake checks by itself, which is tested with the
+  server: a relationship, `required`, `allowed_values`, a key. For a
+  check of your own, look at it once on rows you know break the rule,
+  and say in your report which checks are untested.
 
 - **A key that is not the kept key**:
   `CREATE VIEW <schema>._checks.<name> AS SELECT * FROM gloss.key_repeats('<schema>.<table>', (<a>, <b>));`
