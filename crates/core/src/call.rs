@@ -376,7 +376,8 @@ fn store_new(session: &Session, table: &Subject, edges: BTreeSet<Edge>) -> Resul
 
 /// The stage "derive", for lineage: the ledger's edges made those of
 /// the state the call leaves. Answers the views whose result may have
-/// changed with them.
+/// changed: those whose lineage was derived again, and those that read
+/// the catalog the call changed.
 fn derive_lineage(
     session: &Session,
     effects: Effects,
@@ -397,33 +398,42 @@ fn derive_lineage(
             .filter(|(_, reads)| !reads.macros.is_empty());
         stale.extend(calling.map(|(view, _)| view.clone()));
     }
+    // a view that reads something reshaped, or a view that changed,
+    // reads something else now, and so does a view that reads it
+    let downstream = |mut of: BTreeSet<Subject>| {
+        loop {
+            let more: Vec<Subject> = before
+                .views
+                .iter()
+                .filter(|(view, reads)| {
+                    !of.contains(*view)
+                        && (reads
+                            .views
+                            .iter()
+                            .any(|v| of.contains(v) || effects.reshaped.contains(v))
+                            || reads.objects.iter().any(|o| effects.reshaped.contains(o))
+                            || (reads.unread && !effects.reshaped.is_empty()))
+                })
+                .map(|(view, _)| view.clone())
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            of.extend(more);
+        }
+        of.retain(is_view);
+        of
+    };
+    let stale = downstream(stale);
+    // a view that reads the catalog returns other rows once the catalog
+    // changed, and so does a view that reads it: their results are due.
+    // What they read is what it was, so their lineage stands.
+    let mut due = stale.clone();
     if effects.macros || !effects.reshaped.is_empty() || !commented.is_empty() {
         let reading = before.views.iter().filter(|(_, reads)| reads.catalog);
-        stale.extend(reading.map(|(view, _)| view.clone()));
+        due.extend(reading.map(|(view, _)| view.clone()));
     }
-    // a view that reads something reshaped, or a view that changed,
-    // reads something else now
-    loop {
-        let more: Vec<Subject> = before
-            .views
-            .iter()
-            .filter(|(view, reads)| {
-                !stale.contains(*view)
-                    && (reads
-                        .views
-                        .iter()
-                        .any(|v| stale.contains(v) || effects.reshaped.contains(v))
-                        || reads.objects.iter().any(|o| effects.reshaped.contains(o))
-                        || (reads.unread && !effects.reshaped.is_empty()))
-            })
-            .map(|(view, _)| view.clone())
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        stale.extend(more);
-    }
-    stale.retain(is_view);
+    let due = downstream(due);
     for view in before.views.keys().filter(|v| !is_view(v)) {
         lineage::forget_view(session, view, false)?;
     }
@@ -489,7 +499,7 @@ fn derive_lineage(
         }
         store_new(session, &table, edges)?;
     }
-    Ok(stale)
+    Ok(due)
 }
 
 /// The loads this call asks for: the rows it wrote to `gloss.load`.
