@@ -213,7 +213,8 @@ FROM gloss.question q
 WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 
 -- a contract as it stands, its facts side by side and not rolled into
--- one: how its terms are known and how many are open; how many of the
+-- one: its stated terms by what they rest on, which add up, and the
+-- terms it needs and does not state; how many of the
 -- terms the lake watches do not hold; its own checks that are not
 -- green, by severity, and those nobody tested; what is not green on
 -- the tables its own are built from, upstream: the checks there and the
@@ -253,7 +254,9 @@ terms AS (
          count(*) FILTER (basis = 'assumed') AS terms_assumed,
          count(*) FILTER (NOT holds) AS terms_not_holding
   FROM gloss.term GROUP BY contract),
-open_terms AS (SELECT contract, count(*) AS n FROM gloss._checks.item_open GROUP BY contract),
+missing AS (
+  SELECT contract, count(*) AS n FROM gloss._checks.item_open
+  WHERE state = 'not stated' GROUP BY contract),
 checks AS (
   SELECT c.contract, count(*) AS checks,
          count(*) FILTER (k.tested = 'untested') AS checks_untested,
@@ -273,7 +276,7 @@ asked AS (
   GROUP BY c.contract)
 SELECT c.contract,
        coalesce(t.terms_decided, 0) AS terms_decided, coalesce(t.terms_measured, 0) AS terms_measured,
-       coalesce(t.terms_assumed, 0) AS terms_assumed, coalesce(o.n, 0) AS terms_open,
+       coalesce(t.terms_assumed, 0) AS terms_assumed, coalesce(o.n, 0) AS terms_missing,
        coalesce(t.terms_not_holding, 0) AS terms_not_holding,
        coalesce(k.checks, 0) AS checks, coalesce(k.checks_untested, 0) AS checks_untested,
        coalesce(k.checks_red_critical, 0) AS checks_red_critical,
@@ -285,15 +288,16 @@ SELECT c.contract,
        coalesce(uf.not_holding, 0) AS upstream_facts_not_holding,
        coalesce(a.questions_open, 0) AS questions_open, a.oldest_question_at
 FROM gloss.contract c
-LEFT JOIN terms t USING (contract) LEFT JOIN open_terms o USING (contract)
+LEFT JOIN terms t USING (contract) LEFT JOIN missing o USING (contract)
 LEFT JOIN checks k USING (contract) LEFT JOIN upstream_checks uc USING (contract)
 LEFT JOIN upstream_facts uf USING (contract) LEFT JOIN asked a USING (contract);
 
 -- a fact an agent assumed: no person decided it and nothing watches it
 -- (gloss.fact_now). With what depends on it: the columns of outputs its
 -- column, or the fact where a query reads it, flows into, and the
--- checks that read one of those; and whether a question is about it:
--- its subject, or the table or schema the subject is in
+-- checks that read one of those; and whether a question is about it,
+-- by the rule of a decision: the question names the fact's subject, or
+-- put its table before a person column by column (`proposal`)
 CREATE VIEW gloss.assumption AS
 WITH RECURSIVE checks AS (
   SELECT DISTINCT s.subject AS view_name FROM gloss.statement s
@@ -330,9 +334,9 @@ checked AS (
   FROM read_by b JOIN checks k ON k.view_name = b.query GROUP BY ALL)
 SELECT a.subject, a.key, a.value, a.reason,
        coalesce(f.n, 0) AS output_columns, coalesce(c.n, 0) AS checks,
-       EXISTS (SELECT 1 FROM gloss.question q,
-                      unnest(list_append(coalesce(q.subjects, []::VARCHAR[]), q.proposal)) u(about)
-               WHERE about = a.subject OR starts_with(a.subject, about || '.')) AS asked,
+       EXISTS (SELECT 1 FROM gloss.question q
+               WHERE list_contains(coalesce(q.subjects, []::VARCHAR[]), a.subject)
+                  OR a.subject = q.proposal OR starts_with(a.subject, q.proposal || '.')) AS asked,
        a.actor, a.stated_at
 FROM assumed a LEFT JOIN fed f USING (subject, key) LEFT JOIN checked c USING (subject, key);
 

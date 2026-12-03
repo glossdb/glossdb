@@ -89,6 +89,18 @@ write.
    check, so each call's result counts it. A term the owner could not
    settle stays open with your proposal stated; say so in the report.
 
+**A contract is agreed by its owner looking at it.** You propose it,
+they confirm or change it, you adapt. That holds too where the owner
+handed over what they want as a document: a file, a table of columns,
+a mail. State its terms with the document as their reason and put the
+table before the owner as you understood it (`proposal`). What they
+then see is your reading of their document, the types you chose and
+what you added where it was silent. Until they have looked, the terms
+are stated and not agreed. That is the normal state of a contract in
+work, and no fault of it: build on it, and say in your report that
+the owner's look is outstanding. Where the owner is not there now, do
+the same and go on (the skill `build`, step 6).
+
 From then on a term is the owner's. You change it only with a newer
 decision of theirs; so does the build, which may not drop or retype an
 agreed column.

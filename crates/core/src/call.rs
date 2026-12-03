@@ -95,6 +95,10 @@ pub struct Called {
     pub brought: Vec<Brought>,
     /// The checks the call ran: those that read something it changed.
     pub checks: Vec<Check>,
+    /// Of all checks of the lake as the call leaves it: how many are not
+    /// green, and how many are green and tested by nobody.
+    pub checks_not_green: u64,
+    pub checks_green_untested: u64,
     /// The measures that differ from the one before.
     pub moved: Vec<Moved>,
     /// What the snapshot changed, table by table.
@@ -814,10 +818,28 @@ impl Write for Call {
             ),
             None => (Vec::new(), Vec::new()),
         };
+        let standing = session
+            .texts(
+                &format!(
+                    "SELECT count(*) FILTER (broken_rows > 0 OR error IS NOT NULL)::VARCHAR, \
+                            count(*) FILTER (broken_rows = 0 AND tested = 'untested')::VARCHAR \
+                     FROM {LAKE}.{LEDGER}.check_state"
+                ),
+                &[],
+            )
+            .unwrap_or_default();
+        let standing = |i: usize| {
+            standing
+                .first()
+                .and_then(|row| row.get(i)?.as_deref()?.parse().ok())
+                .unwrap_or(0)
+        };
         Called {
             outcomes: ran.outcomes,
             wrote: true,
             snapshot,
+            checks_not_green: standing(0),
+            checks_green_untested: standing(1),
             stated: ran.stated,
             carried_over: ran.carried_over,
             brought: ran.up.brought,

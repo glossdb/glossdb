@@ -172,7 +172,9 @@ impl LakeMcp {
                     }
                     _ => CallToolResult::success(vec![ContentBlock::text(format!(
                         "{open} open questions are before the person in a card. End your turn and \
-                     wait for their message; then read gloss.decision."
+                     wait for their message; then read gloss.decision. Where nobody is there to \
+                     answer now, go on with what you stated as your assumption: the questions \
+                     wait in the lake for whoever decides them, and your report names them."
                     ))]),
                 },
                 Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),

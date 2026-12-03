@@ -100,7 +100,10 @@ gloss._checks                    the checks every lake starts with
      lake is tested by nobody: its rule may be wrong, or the view may
      not find what the rule says. The result marks it `untested`, and
      so does `gloss.check_state`; the lake's own checks are tested with
-     the server. A check may read what the lake holds
+     the server. A call runs the checks that read what it changed, so
+     its list is not the state of the lake: `checks_in_lake` in the
+     same result counts all checks, those that are not green and those
+     that are green and tested by nobody. A check may read what the lake holds
      (`duckdb_columns()`, `duckdb_tables()`): it then runs in every
      call that creates, changes or drops a table or a view.
    - **A measure**: `{"measure": {"of": "<schema>.<table>.<column>"}, "reason": "<why>"}`.
@@ -339,7 +342,9 @@ are not listed.
 `gloss.assumption` lists the assumed facts with what depends on each:
 `output_columns`, the columns of outputs the fact flows into;
 `checks`, the checks that read one of them; and `asked`, whether a
-question names its subject, or the table or schema the subject is in.
+question names its subject in `subjects`, or put its table before a
+person column by column (`proposal`). It is the rule of a decision: a
+question on a table alone says nothing about its columns.
 
 ## A relationship between tables
 
@@ -462,7 +467,7 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 | `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on, whether it is agreed (its `basis` is `decided`) and, where the lake watches it, whether it holds |
 | `SELECT * FROM gloss._checks.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
 | `SELECT * FROM gloss._checks.table_not_built` | a check: the tables of a contract no view fills |
-| `SELECT * FROM gloss.contract_state` | each contract as it stands, its facts side by side: how many terms are decided, measured, assumed and open; how many watched terms do not hold; its checks, those not green by severity and those nobody tested; what is not green upstream, on the tables its own are built from (`upstream_checks_red`, `upstream_facts_not_holding`); the questions that wait and since when. Nothing is rolled into one figure: what the facts add up to is the owner's to say |
+| `SELECT * FROM gloss.contract_state` | each contract as it stands, its facts side by side: its stated terms by what they rest on (`terms_decided`, `terms_measured`, `terms_assumed`: the three add up, and the last two are not agreed yet) and the terms it needs and does not state (`terms_missing`); how many watched terms do not hold; its checks, those not green by severity and those nobody tested; what is not green upstream, on the tables its own are built from (`upstream_checks_red`, `upstream_facts_not_holding`); the questions that wait and since when. Nothing is rolled into one figure: what the facts add up to is the owner's to say |
 | `SELECT document FROM gloss.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
 
 ## What the lake says about its own state

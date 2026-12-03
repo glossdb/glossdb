@@ -2213,6 +2213,7 @@ async fn a_contract_shows_its_facts_side_by_side() {
                CREATE TABLE s.raw AS SELECT * FROM (VALUES (1, 2.0::DOUBLE), (NULL, 3.0)) v(a, n);
                CREATE TABLE s.other AS SELECT 1 AS a;
                COMMENT ON COLUMN s.raw.a IS '{"required": true, "reason": "w2"}';
+               COMMENT ON COLUMN s.raw.n IS '{"unit": "x", "reason": "w2"}';
                COMMENT ON COLUMN s.other.a IS '{"allowed_values": ["2"], "reason": "w2"}';
                CREATE VIEW s._checks.k AS SELECT * FROM s.raw WHERE n > 2;
                COMMENT ON VIEW s._checks.k IS '{"check": {"rule": "k0", "severity": "critical"}, "reason": "w2"}';
@@ -2234,7 +2235,7 @@ async fn a_contract_shows_its_facts_side_by_side() {
         read(
             &lake_,
             "SELECT contract, terms_decided, terms_measured, terms_assumed, \
-                    terms_open = (SELECT count(*) FROM gloss._checks.item_open), terms_not_holding, \
+                    terms_missing = (SELECT count(*) FROM gloss._checks.item_open) - 2, terms_not_holding, \
                     checks, checks_untested, checks_red_critical, checks_red_major, \
                     checks_red_minor, checks_failed, questions_open, oldest_question_at IS NOT NULL \
              FROM gloss.contract_state"
@@ -2256,6 +2257,16 @@ async fn a_contract_shows_its_facts_side_by_side() {
         )
         .await,
         vec![text(&["1", "1", "1"])]
+    );
+    // a question that names a column is about the facts on it; one
+    // that names a table alone says nothing about its columns
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subject, asked FROM gloss.assumption WHERE key = 'unit' ORDER BY 1"
+        )
+        .await,
+        vec![text(&["c.t.n", "true"]), text(&["s.raw.n", "false"])]
     );
     // a question about one of its checks is about the contract, one
     // about a source is not; a person answers both: nothing waits

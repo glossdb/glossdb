@@ -159,6 +159,10 @@ pub fn closing(called: &Called) -> Value {
             .collect::<Vec<_>>(),
         "checks_run": called.checks.len(),
         "checks_not_green": open_checks(&called.checks),
+        "checks_in_lake": json!({
+            "not_green": called.checks_not_green,
+            "green_and_untested": called.checks_green_untested,
+        }),
         "moved_count": moved.len(),
         "moved": moved
             .iter()
@@ -234,5 +238,27 @@ mod tests {
             .expect("the check is named");
         assert_eq!(mine["severity"], "minor");
         assert_eq!(mine["untested"], true);
+        // the answer also says how the lake's checks stand as a whole:
+        // one not green, and none that is green and tested by nobody
+        let closing = super::closing(&called);
+        assert_eq!(closing["checks_in_lake"]["not_green"], 1);
+        assert_eq!(closing["checks_in_lake"]["green_and_untested"], 0);
+        let again = lake
+            .call(
+                Actor {
+                    kind: ActorKind::Agent,
+                    id: "a1".into(),
+                },
+                None,
+                r#"CREATE VIEW s._checks.d AS SELECT * FROM s.t WHERE a > 1;
+                   COMMENT ON VIEW s._checks.d IS '{"check": {"rule": "k2", "severity": "major"}, "reason": "w1"}'"#,
+                Some("r2"),
+            )
+            .await
+            .unwrap();
+        // a later call did not run the first check, and still counts it
+        let closing = super::closing(&again);
+        assert_eq!(closing["checks_in_lake"]["not_green"], 1);
+        assert_eq!(closing["checks_in_lake"]["green_and_untested"], 1);
     }
 }

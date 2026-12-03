@@ -32,7 +32,7 @@ shapes it is in its view's query alone. Say so, and read the query
 | Which checks are not green, how much does each matter, and on which rows? | `severity` and `broken_rows` of `gloss.check_state`, then the check view itself |
 | Which checks did nobody test? | `tested` of `gloss.check_state` is `untested`: written in the lake, not one of its own |
 | What waits for a person? | `gloss.question_open` |
-| How does a contract stand? | `gloss.contract_state`: its terms by what they rest on, its checks not green by severity, its untested checks, what is not green on the tables it is built from, its open questions. Report the facts side by side; do not sum them into a verdict |
+| How does a contract stand? | `gloss.contract_state`: its terms by what they rest on and those it does not state, its checks not green by severity, its untested checks, what is not green on the tables it is built from, its open questions. Report the facts side by side; do not sum them into a verdict |
 | What did an agent assume, what depends on it, and was it asked? | `gloss.assumption` |
 | Which columns of an output does no check cover? | `gloss.column_without_check` |
 | What did a change move? | `gloss.drift`, `gloss.decision_effect` |

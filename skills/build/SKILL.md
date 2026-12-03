@@ -99,6 +99,15 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    `default`, what you assume. State the assumption you work with as a
    fact, call `ask`, and go on when they answered.
 
+   This is how the work is shared, not a gap in yours. You propose and
+   build; the people who own the data decide what only they know. Some
+   of it is decided while you work, some later, when the owner has
+   looked. Where nobody answers now, go on with the assumption you
+   stated. The question waits in the lake with your proposal, the
+   table is built on it, and a later answer changes the fact and
+   through it the table. Name in your report what waits and what
+   depends on it.
+
    A limit you chose (a tolerance, the largest change between two
    loads) is an assumption too: its reason says what it rests on, and
    a check that is red on it is reported with that. Rows that look
