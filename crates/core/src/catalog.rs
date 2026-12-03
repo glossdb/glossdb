@@ -94,6 +94,17 @@ pub fn macros(session: &Session) -> Result<BTreeSet<(String, String)>, EngineErr
         .collect())
 }
 
+/// A column of a table or a view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    /// Its type as the engine writes it, parameters included.
+    pub kind: String,
+    /// Whether its values add up: a number, as the engine classes its
+    /// type. A list of numbers is no number.
+    pub adds_up: bool,
+}
+
 /// The columns of a table or a view of `database`, in order, each with
 /// its type.
 pub fn columns_in(
@@ -101,17 +112,22 @@ pub fn columns_in(
     database: &str,
     schema: &str,
     object: &str,
-) -> Result<Vec<(String, String)>, EngineError> {
+) -> Result<Vec<Column>, EngineError> {
     // the lake names a schema whole; another database has no parts
     let catalog = if database == LAKE {
         format!("{LAKE}.{LEDGER}.catalog_columns")
     } else {
-        "duckdb_columns()".to_string()
+        format!(
+            "(SELECT k.*, y.type_category FROM duckdb_columns() k \
+              LEFT JOIN ({}) y ON y.type_oid = k.data_type_id)",
+            crate::ledger::TYPES
+        )
     };
-    Ok(session
+    session
         .texts(
             &format!(
-                "SELECT column_name, data_type FROM {catalog} WHERE database_name = $database \
+                "SELECT column_name, data_type, coalesce(type_category = 'NUMERIC', false)::VARCHAR \
+                 FROM {catalog} WHERE database_name = $database \
                  AND schema_name = $schema AND table_name = $object ORDER BY column_index"
             ),
             &[
@@ -121,15 +137,21 @@ pub fn columns_in(
             ],
         )?
         .into_iter()
-        .filter_map(|row| match row.as_slice() {
-            [Some(name), Some(kind)] => Some((name.clone(), kind.clone())),
-            _ => None,
+        .map(|row| match row.as_slice() {
+            [Some(name), Some(kind), Some(adds_up)] => Ok(Column {
+                name: name.clone(),
+                kind: kind.clone(),
+                adds_up: adds_up == "true",
+            }),
+            _ => Err(EngineError::Refused(format!(
+                "the catalog names a column of {schema}.{object} without its name or type"
+            ))),
         })
-        .collect())
+        .collect()
 }
 
 /// The columns of a table or a view of the lake.
-pub fn columns(session: &Session, object: &Subject) -> Result<Vec<(String, String)>, EngineError> {
+pub fn columns(session: &Session, object: &Subject) -> Result<Vec<Column>, EngineError> {
     columns_in(
         session,
         LAKE,

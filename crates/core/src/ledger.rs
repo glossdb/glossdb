@@ -12,6 +12,11 @@
 use glossdb_engine::{EngineError, LAKE, Session};
 use glossdb_plan::{FactTable, Name};
 
+/// The engine's own list of types: for the id a column's type has, the
+/// type without its parameters and the engine's category for it.
+pub const TYPES: &str = "SELECT type_oid, any_value(logical_type) AS base_type, \
+     any_value(type_category) AS type_category FROM duckdb_types() GROUP BY type_oid";
+
 /// The schema of the ledger.
 pub const LEDGER: &str = "gloss";
 
@@ -148,6 +153,19 @@ fn functions() -> Vec<String> {
     ]
 }
 
+/// The lake's columns with each one's type as the engine classes it,
+/// whatever its parameters: the type without them (`DECIMAL`, `LIST`)
+/// and its category (`NUMERIC`, `DATETIME`, `COMPOSITE`, ...).
+fn catalog_columns() -> String {
+    format!(
+        "CREATE VIEW gloss.catalog_columns AS \
+         SELECT k.* REPLACE (s.schema_name AS schema_name), y.base_type, y.type_category \
+         FROM duckdb_columns() k JOIN gloss.catalog_schemas s ON s.schema_oid = k.schema_oid \
+         LEFT JOIN ({TYPES}) y ON y.type_oid = k.data_type_id \
+         WHERE k.database_name = current_database()"
+    )
+}
+
 fn statements() -> Vec<String> {
     let seed = |name: &str, shape: &str, description: &str| {
         format!(
@@ -178,11 +196,7 @@ fn statements() -> Vec<String> {
          FROM duckdb_views() v JOIN gloss.catalog_schemas s ON s.schema_oid = v.schema_oid \
          WHERE v.database_name = current_database() AND NOT v.internal"
             .to_string(),
-        "CREATE VIEW gloss.catalog_columns AS \
-         SELECT k.* REPLACE (s.schema_name AS schema_name) \
-         FROM duckdb_columns() k JOIN gloss.catalog_schemas s ON s.schema_oid = k.schema_oid \
-         WHERE k.database_name = current_database()"
-            .to_string(),
+        catalog_columns(),
         // a property: a key a comment may carry, and the shape of its
         // value as DuckDB writes a structure; no shape admits any value
         format!("CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR, {WHO})"),

@@ -107,7 +107,7 @@ fn from_source(source: &Source) -> From {
 /// columns, the edges name the tables it scans and say so.
 pub fn of_rows(
     output: &Subject,
-    columns: &[(String, String)],
+    columns: &[catalog::Column],
     statement: &Statement,
 ) -> BTreeSet<Edge> {
     let read = match &statement.rows {
@@ -130,7 +130,7 @@ pub fn of_rows(
     let whole = output.whole();
     match read {
         Ok(read) => {
-            for ((name, _), column) in columns.iter().zip(&read.columns) {
+            for (catalog::Column { name, .. }, column) in columns.iter().zip(&read.columns) {
                 for source in &column.value {
                     edges.insert(Edge {
                         subject: whole.with_column(name),

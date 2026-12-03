@@ -3161,3 +3161,58 @@ async fn a_stated_range_a_pattern_and_a_row_count_are_checked_without_a_view_of_
         vec![text(&["c.t.d", "true"])]
     );
 }
+
+#[tokio::test]
+async fn a_column_is_classed_by_the_engines_type_whatever_its_parameters() {
+    let dir = tempfile::tempdir().unwrap();
+    let lake_ = open(dir.path()).await;
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE SCHEMA c;
+               CREATE TABLE c.t (a BIGINT, tags INTEGER[], amount DECIMAL(12,2), span INTERVAL,
+                                 st STRUCT(a INTEGER), m MAP(VARCHAR, BIGINT), ts TIMESTAMPTZ,
+                                 tm TIME, d DATE, b BOOLEAN, f DOUBLE, name VARCHAR);
+               INSERT INTO c.t (a, tags, amount) VALUES (1, [1, 2], 2.50), (2, [3], 4.00);
+               INSERT INTO gloss.schema_comment (schema_name, comment)
+               VALUES ('c', '{"purpose": "p1", "reason": "w1"}');"#,
+            Some("r1"),
+        )
+        .await
+        .unwrap();
+
+    // a list of numbers is no number: the table is measured all the
+    // same, and what adds up has its sum
+    let measured = read(
+        &lake_,
+        "SELECT subject, measure, value::DOUBLE::VARCHAR FROM gloss.measurement \
+         WHERE subject IN ('c.t', 'c.t.tags', 'c.t.amount') AND error IS NULL \
+           AND measure IN ('row_count', 'sum') ORDER BY ALL",
+    )
+    .await;
+    assert_eq!(
+        measured,
+        vec![
+            text(&["c.t", "row_count", "2.0"]),
+            text(&["c.t.amount", "sum", "6.5"]),
+        ]
+    );
+
+    // the contract names each column's type by its class
+    let types = read(
+        &lake_,
+        "SELECT string_agg((p.value->>'name') || '=' || (p.value->>'logicalType'), ' ' \
+                           ORDER BY p.key::INT) \
+         FROM gloss.odcs o, json_each(o.document->'schema'->0->'properties') p \
+         WHERE o.contract = 'c'",
+    )
+    .await;
+    assert_eq!(
+        types,
+        vec![text(&[
+            "a=integer tags=array amount=number span=string st=object m=object \
+             ts=timestamp tm=time d=date b=boolean f=number name=string"
+        ])]
+    );
+}

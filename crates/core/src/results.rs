@@ -9,7 +9,7 @@ use glossdb_engine::{Commit, LAKE, Session, quote_name, quote_text};
 
 use crate::actor::Actor;
 
-use crate::catalog::{self, Object};
+use crate::catalog::{self, Column, Object};
 use crate::kept::{Keeps, Kept};
 use crate::ledger::{KEY, LEDGER, LOAD, TABLE};
 use crate::lineage::{Graph, Reads};
@@ -207,8 +207,8 @@ fn failed(view: &Subject, table: &Subject, why: impl std::fmt::Display) -> Refus
 fn reshape(
     session: &Session,
     to: &str,
-    fresh: &[(String, String)],
-    held: &[(String, String)],
+    fresh: &[Column],
+    held: &[Column],
     key: &[String],
 ) -> Result<bool, Refusal> {
     let mut key_changed = false;
@@ -218,14 +218,14 @@ fn reshape(
             quote_name(name)
         ))
     };
-    for (name, kind) in fresh {
-        if !held.iter().any(|(n, _)| n == name) {
+    for Column { name, kind, .. } in fresh {
+        if !held.iter().any(|h| h.name == *name) {
             add(name, kind)?;
             key_changed |= key.contains(name);
         }
     }
-    for (name, kind) in held {
-        let now = fresh.iter().find(|(n, _)| n == name).map(|(_, k)| k);
+    for Column { name, kind, .. } in held {
+        let now = fresh.iter().find(|f| f.name == *name).map(|f| &f.kind);
         if now == Some(kind) {
             continue;
         }
@@ -288,7 +288,7 @@ pub(crate) fn bring(
         .map_err(|e| failed(view, table, e))?;
     let (rejected, rejected_sample) = rejects(session)?;
     let fresh = catalog::columns_in(session, "temp", "main", "glossdb_fresh")?;
-    if let Some(missing) = key.iter().find(|k| !fresh.iter().any(|(n, _)| n == *k)) {
+    if let Some(missing) = key.iter().find(|k| !fresh.iter().any(|c| c.name == **k)) {
         return Err(refused(
             "unknown_key_column",
             format!("`{KEY}` on {view} names `{missing}`, and the view returns no such column"),
@@ -337,8 +337,12 @@ pub(crate) fn bring(
     let held = catalog::columns(session, table)?;
     let reshaped = fresh.iter().any(|c| !held.contains(c)) || held.len() != fresh.len();
     if reshaped {
-        for (name, kind) in &fresh {
-            let Some((_, was)) = held.iter().find(|(n, k)| n == name && k != kind) else {
+        for Column { name, kind, .. } in &fresh {
+            let Some(was) = held
+                .iter()
+                .find(|h| h.name == *name && h.kind != *kind)
+                .map(|h| &h.kind)
+            else {
                 continue;
             };
             // the rows are matched on the key as the table holds it: a key
@@ -346,7 +350,7 @@ pub(crate) fn bring(
             // statement that fails ends the transaction
             let matched = !key.is_empty()
                 && key.iter().all(|k| {
-                    fresh.iter().find(|(n, _)| n == k) == held.iter().find(|(n, _)| n == k)
+                    fresh.iter().find(|c| c.name == *k) == held.iter().find(|c| c.name == *k)
                 });
             let differ = if !matched {
                 None
@@ -373,7 +377,7 @@ pub(crate) fn bring(
         brought.whole |=
             reshape(session, &to, &fresh, &held, key).map_err(|e| failed(view, table, e))?;
     }
-    let all: Vec<String> = fresh.iter().map(|(n, _)| n.clone()).collect();
+    let all: Vec<String> = fresh.iter().map(|c| c.name.clone()).collect();
     if brought.whole {
         let list = names(&all);
         let unequal = reshaped
@@ -400,16 +404,16 @@ pub(crate) fn bring(
             "DELETE FROM {to} AS r WHERE NOT EXISTS (SELECT 1 FROM {FRESH} f WHERE {matched})"
         ),
     )?;
-    let values: Vec<&(String, String)> = fresh.iter().filter(|(n, _)| !key.contains(n)).collect();
+    let values: Vec<&Column> = fresh.iter().filter(|c| !key.contains(&c.name)).collect();
     if !values.is_empty() {
         let set = values
             .iter()
-            .map(|(n, _)| format!("{0} = f.{0}", quote_name(n)))
+            .map(|c| format!("{0} = f.{0}", quote_name(&c.name)))
             .collect::<Vec<_>>()
             .join(", ");
         let any = values
             .iter()
-            .map(|(n, k)| differs(n, k, "r", "f"))
+            .map(|c| differs(&c.name, &c.kind, "r", "f"))
             .collect::<Vec<_>>()
             .join(" OR ");
         brought.updated = count(
@@ -464,23 +468,6 @@ fn ordered<'a>(kept: &'a [Kept], graph: &Graph) -> Result<Vec<&'a Kept>, Refusal
 fn text(value: Option<&str>) -> String {
     value.map_or("NULL".to_string(), quote_text)
 }
-
-/// The types whose values add up.
-const NUMERIC: &[&str] = &[
-    "TINYINT",
-    "SMALLINT",
-    "INTEGER",
-    "BIGINT",
-    "HUGEINT",
-    "UTINYINT",
-    "USMALLINT",
-    "UINTEGER",
-    "UBIGINT",
-    "UHUGEINT",
-    "FLOAT",
-    "DOUBLE",
-    "DECIMAL",
-];
 
 /// One stored number, or why there is none.
 #[derive(Debug, Clone)]
@@ -541,14 +528,14 @@ fn measure_object(
     };
     let mut select = vec!["count(*)::DOUBLE".to_string()];
     let mut named = vec![(object.clone(), "row_count")];
-    for (column, kind) in catalog::columns(session, object)? {
-        let quoted = quote_name(&column);
-        let subject = object.with_column(&column);
+    for column in catalog::columns(session, object)? {
+        let quoted = quote_name(&column.name);
+        let subject = object.with_column(&column.name);
         select.push(format!("(count(*) - count({quoted}))::DOUBLE"));
         named.push((subject.clone(), "null_values"));
         select.push(format!("count(DISTINCT {quoted})::DOUBLE"));
         named.push((subject.clone(), "distinct_values"));
-        if NUMERIC.iter().any(|n| kind.starts_with(n)) {
+        if column.adds_up {
             select.push(format!("sum({quoted})::DOUBLE"));
             named.push((subject.clone(), "sum"));
             select.push(format!("min({quoted})::DOUBLE"));
@@ -670,7 +657,7 @@ fn measure_stated(
         // a column that is not there is the finding; the read is not run
         let there = |object: &Subject, named: &[String]| -> Result<bool, Refusal> {
             let has = catalog::columns(session, object)?;
-            Ok(named.iter().all(|c| has.iter().any(|(h, _)| h == c)))
+            Ok(named.iter().all(|c| has.iter().any(|h| h.name == *c)))
         };
         if !there(&from, &ours)? || !there(&to, &theirs)? {
             measured.push(one(
@@ -763,8 +750,8 @@ fn measure_values(
         };
         let kind = catalog::columns(session, &object)?
             .into_iter()
-            .find(|(name, _)| name == column)
-            .map(|(_, kind)| kind);
+            .find(|c| c.name == *column)
+            .map(|c| c.kind);
         let one = |part: String, value: Option<String>, error: Option<String>| Measurement {
             subject: subject.clone(),
             measure: (*measure).to_string(),
@@ -823,7 +810,7 @@ fn measure_view(
     };
     let part = if catalog::columns(session, view)?
         .iter()
-        .any(|(c, _)| c == "part")
+        .any(|c| c.name == "part")
     {
         "coalesce(part::VARCHAR, '')"
     } else {
@@ -1226,7 +1213,7 @@ pub fn validate(
             Keeps::Measure { .. } => {
                 if !catalog::columns(session, &one.view)?
                     .iter()
-                    .any(|(c, _)| c == "value")
+                    .any(|c| c.name == "value")
                 {
                     return Err(refused(
                         "measure_without_value",

@@ -67,7 +67,7 @@ pub fn carry_over(
             Some(column) => {
                 if !catalog::columns(session, &object)?
                     .iter()
-                    .any(|(name, _)| name == column)
+                    .any(|c| c.name == *column)
                 {
                     continue;
                 }

@@ -764,10 +764,10 @@ fn table_change(session: &Session, table: &Subject, snapshot: i64) -> Option<Tab
         let columns = catalog::columns(session, table).ok()?;
         let select: Vec<String> = columns
             .iter()
-            .map(|(c, _)| {
+            .map(|c| {
                 format!(
                     "count(*) FILTER (a.{0} IS DISTINCT FROM b.{0})",
-                    quote_name(c)
+                    quote_name(&c.name)
                 )
             })
             .collect();
@@ -788,7 +788,7 @@ fn table_change(session: &Session, table: &Subject, snapshot: i64) -> Option<Tab
         change.values = columns
             .into_iter()
             .zip(row)
-            .filter_map(|((column, _), n)| Some((column, n?.parse().ok()?)))
+            .filter_map(|(column, n)| Some((column.name, n?.parse().ok()?)))
             .filter(|(_, n)| *n > 0)
             .collect();
     }

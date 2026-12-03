@@ -55,15 +55,17 @@ WHERE value IS NOT NULL;
 -- what a contract covers: itself, its tables and their columns
 CREATE VIEW gloss.contract_subject AS
 SELECT c.contract, c.contract AS subject, 'contract' AS stated_on,
-       NULL AS table_name, NULL AS column_name, NULL AS data_type, 0 AS position
+       NULL AS table_name, NULL AS column_name, NULL AS data_type, NULL AS base_type,
+       NULL AS type_category, 0 AS position
 FROM gloss.contract c
 UNION ALL
-SELECT c.contract, t.schema_name || '.' || t.table_name, 'table', t.table_name, NULL, NULL, 0
+SELECT c.contract, t.schema_name || '.' || t.table_name, 'table', t.table_name, NULL, NULL, NULL,
+       NULL, 0
 FROM gloss.contract c JOIN gloss.catalog_tables t
   ON t.database_name = current_database() AND t.schema_name = c.contract
 UNION ALL
 SELECT c.contract, k.schema_name || '.' || k.table_name || '.' || k.column_name, 'column',
-       k.table_name, k.column_name, k.data_type, k.column_index
+       k.table_name, k.column_name, k.data_type, k.base_type, k.type_category, k.column_index
 FROM gloss.contract c JOIN gloss.catalog_columns k
   ON k.database_name = current_database() AND k.schema_name = c.contract
 JOIN gloss.catalog_tables t ON t.database_name = k.database_name AND t.schema_name = k.schema_name
@@ -130,16 +132,17 @@ col AS (
   SELECT u.contract, u.table_name, u.position,
          json_merge_patch('{}', json_object(
            'name', u.column_name, 'physicalType', u.data_type,
-           'logicalType', CASE WHEN u.data_type LIKE '%[]' THEN 'array'
-                               WHEN u.data_type LIKE 'BOOL%' THEN 'boolean'
-                               WHEN u.data_type LIKE 'TIMESTAMP%' THEN 'timestamp'
-                               WHEN u.data_type LIKE 'DATE%' THEN 'date'
-                               WHEN u.data_type LIKE 'TIME%' THEN 'time'
-                               WHEN u.data_type LIKE '%INT%' THEN 'integer'
-                               WHEN u.data_type LIKE 'DOUBLE%' OR u.data_type LIKE 'FLOAT%'
-                                 OR u.data_type LIKE 'DECIMAL%' OR u.data_type LIKE 'REAL%' THEN 'number'
-                               WHEN u.data_type LIKE 'STRUCT%' THEN 'object'
-                               ELSE 'string' END,
+           'logicalType', CASE
+             WHEN u.base_type IN ('LIST', 'ARRAY') THEN 'array'
+             WHEN u.type_category = 'COMPOSITE' THEN 'object'
+             WHEN u.type_category = 'BOOLEAN' THEN 'boolean'
+             WHEN u.base_type = 'DATE' THEN 'date'
+             WHEN u.base_type IN ('TIME', 'TIME WITH TIME ZONE', 'TIME_NS') THEN 'time'
+             WHEN u.base_type = 'INTERVAL' THEN 'string'
+             WHEN u.type_category = 'DATETIME' THEN 'timestamp'
+             WHEN u.base_type IN ('DECIMAL', 'FLOAT', 'DOUBLE') THEN 'number'
+             WHEN u.type_category = 'NUMERIC' THEN 'integer'
+             ELSE 'string' END,
            'required', coalesce((SELECT (t.value->>'$')::BOOLEAN FROM term t
                                  WHERE t.subject = u.subject AND t.property = 'required'), false),
            'description', (SELECT t.value->>'$' FROM term t
