@@ -217,8 +217,9 @@ WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 -- terms the lake watches do not hold; its own checks that are not
 -- green, by severity, and those nobody tested; what is not green on
 -- the tables its own are built from, upstream: the checks there and the
--- watched facts that do not hold; the questions about it that wait for
--- a person, and since when the oldest waits. What they add up to is its
+-- watched facts that do not hold; the questions that wait for a person
+-- about it or anything in it, a check or a step too, and since when
+-- the oldest waits. What they add up to is its
 -- owner's to say.
 CREATE VIEW gloss.contract_state AS
 WITH RECURSIVE built_from AS (
@@ -264,12 +265,12 @@ checks AS (
     ON c.contract || '._checks' = regexp_replace(k.check_view, '\.[^.]+$', '')
   GROUP BY c.contract),
 asked AS (
-  SELECT u.contract, count(DISTINCT q.id) AS questions_open, min(q.stated_at) AS oldest_question_at
+  SELECT c.contract, count(DISTINCT q.id) AS questions_open, min(q.stated_at) AS oldest_question_at
   FROM (SELECT id, stated_at,
                unnest(list_append(coalesce(subjects, []::VARCHAR[]), proposal)) AS about
         FROM gloss.question_open) q
-  JOIN gloss.contract_subject u ON u.subject = q.about
-  GROUP BY u.contract)
+  JOIN gloss.contract c ON q.about = c.contract OR starts_with(q.about, c.contract || '.')
+  GROUP BY c.contract)
 SELECT c.contract,
        coalesce(t.terms_decided, 0) AS terms_decided, coalesce(t.terms_measured, 0) AS terms_measured,
        coalesce(t.terms_assumed, 0) AS terms_assumed, coalesce(o.n, 0) AS terms_open,

@@ -2224,7 +2224,8 @@ async fn a_contract_shows_its_facts_side_by_side() {
                COMMENT ON VIEW c._build.v IS '{"table": "c.t", "reason": "w2"}';
                CREATE VIEW c._checks.k AS SELECT * FROM c.t WHERE n > 2;
                COMMENT ON VIEW c._checks.k IS '{"check": {"rule": "k1", "severity": "critical"}, "reason": "w2"}';
-               INSERT INTO gloss.question (subjects, question) VALUES (['c.t.n'], 'q1')"#,
+               INSERT INTO gloss.question (subjects, question)
+               VALUES (['c.t.n'], 'q1'), (['c._checks.k'], 'q2'), (['s.raw'], 'q3')"#,
             Some("r2"),
         )
         .await
@@ -2240,7 +2241,7 @@ async fn a_contract_shows_its_facts_side_by_side() {
         )
         .await,
         vec![text(&[
-            "c", "1", "1", "1", "true", "1", "1", "1", "1", "0", "0", "0", "1", "true"
+            "c", "1", "1", "1", "true", "1", "1", "1", "1", "0", "0", "0", "2", "true"
         ])]
     );
     // what is not green on the table its own is built from is named
@@ -2256,8 +2257,10 @@ async fn a_contract_shows_its_facts_side_by_side() {
         .await,
         vec![text(&["1", "1", "1"])]
     );
-    // a person answers: nothing waits
+    // a question about one of its checks is about the contract, one
+    // about a source is not; a person answers both: nothing waits
     decided(&lake_, "q1").await;
+    decided(&lake_, "q2").await;
     assert_eq!(
         read(
             &lake_,
