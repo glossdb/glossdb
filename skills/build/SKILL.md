@@ -68,7 +68,10 @@ its place (`doc://glossdb/reference.md`, "How the lake is laid out"):
    stay unique, a total that must agree between two tables, a month
    that must not be missing. The skill `quality` has the forms.
 5. **Read each call's result.** It says what changed, which checks are
-   not green and which measures moved. A check that is not green is
+   not green and which measures moved. What a call states shows in the
+   reads of `gloss` from the next call on: read `gloss.fact_now` or
+   `gloss.check_state` in a call of its own, not in the one that
+   states. A check that is not green is
    either a fault in the data, to be reported, or a rule that is wrong,
    to be asked about. Do not change a rule to make it green.
 6. **State what you assume, and ask where the answer matters.** A

@@ -215,11 +215,38 @@ WHERE NOT EXISTS (SELECT 1 FROM gloss.decision d WHERE d.question_id = q.id);
 -- a contract as it stands, its facts side by side and not rolled into
 -- one: how its terms are known and how many are open; how many of the
 -- terms the lake watches do not hold; its own checks that are not
--- green, by severity, and those nobody tested; the questions about it
--- that wait for a person, and since when the oldest waits. What they
--- add up to is its owner's to say.
+-- green, by severity, and those nobody tested; what is not green on
+-- the tables its own are built from, upstream: the checks there and the
+-- watched facts that do not hold; the questions about it that wait for
+-- a person, and since when the oldest waits. What they add up to is its
+-- owner's to say.
 CREATE VIEW gloss.contract_state AS
-WITH terms AS (
+WITH RECURSIVE built_from AS (
+  SELECT DISTINCT schema_name || '.' || object_name AS table_name,
+         source_schema || '.' || source_object AS source_table
+  FROM gloss.lineage WHERE source_kind = 'column'),
+upstream AS (
+  SELECT contract, subject AS table_name FROM gloss.contract_subject WHERE stated_on = 'table'
+  UNION
+  SELECT u.contract, b.source_table FROM upstream u JOIN built_from b USING (table_name)),
+source AS (
+  SELECT contract, table_name FROM upstream
+  WHERE table_name NOT IN (SELECT subject FROM gloss.contract_subject WHERE stated_on = 'table')),
+upstream_checks AS (
+  SELECT s.contract, count(DISTINCT k.check_view) AS red,
+         count(DISTINCT k.check_view) FILTER (k.severity = 'critical') AS red_critical
+  FROM source s JOIN built_from b ON b.source_table = s.table_name
+  JOIN gloss.check_state k ON k.check_view = b.table_name
+  WHERE (k.broken_rows > 0 OR k.error IS NOT NULL)
+    AND regexp_replace(k.check_view, '\.[^.]+$', '') <> s.contract || '._checks'
+  GROUP BY s.contract),
+upstream_facts AS (
+  SELECT s.contract, count(*) AS not_holding
+  FROM source s JOIN gloss.fact_now f
+    ON s.table_name = CASE f.key WHEN 'relationship' THEN f.subject
+                                 ELSE regexp_replace(f.subject, '\.[^.]+$', '') END
+  WHERE NOT f.holds GROUP BY s.contract),
+terms AS (
   SELECT contract, count(*) FILTER (basis = 'decided') AS terms_decided,
          count(*) FILTER (basis = 'measured') AS terms_measured,
          count(*) FILTER (basis = 'assumed') AS terms_assumed,
@@ -252,10 +279,14 @@ SELECT c.contract,
        coalesce(k.checks_red_major, 0) AS checks_red_major,
        coalesce(k.checks_red_minor, 0) AS checks_red_minor,
        coalesce(k.checks_failed, 0) AS checks_failed,
+       coalesce(uc.red, 0) AS upstream_checks_red,
+       coalesce(uc.red_critical, 0) AS upstream_checks_red_critical,
+       coalesce(uf.not_holding, 0) AS upstream_facts_not_holding,
        coalesce(a.questions_open, 0) AS questions_open, a.oldest_question_at
 FROM gloss.contract c
 LEFT JOIN terms t USING (contract) LEFT JOIN open_terms o USING (contract)
-LEFT JOIN checks k USING (contract) LEFT JOIN asked a USING (contract);
+LEFT JOIN checks k USING (contract) LEFT JOIN upstream_checks uc USING (contract)
+LEFT JOIN upstream_facts uf USING (contract) LEFT JOIN asked a USING (contract);
 
 -- a fact an agent assumed: no person decided it and nothing watches it
 -- (gloss.fact_now). With what depends on it: the columns of outputs its

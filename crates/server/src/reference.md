@@ -53,7 +53,11 @@ gloss._checks                    the checks every lake starts with
 1. **A call is one transaction and one snapshot.** Every statement of a
    call is stored, or none: one statement that fails takes the call
    with it. `BEGIN` and `COMMIT` are not written. A call holds what
-   belongs together.
+   belongs together. What a call states is recorded when its
+   statements have run: its facts, its measures and the results of its
+   checks are in the call's result and in the reads of `gloss` from
+   the next call on. A read of `gloss` in the same call shows the lake
+   as it was before.
 2. **A call that changes anything carries a `reason`.** One sentence,
    for the person who reads the history later. The lake records the
    caller and the reason with the change.
@@ -458,7 +462,7 @@ COMMENT ON COLUMN <contract>.<table>.<column> IS
 | `SELECT * FROM gloss.term` | every term as it stands, with the decision it rests on, whether it is agreed (its `basis` is `decided`) and, where the lake watches it, whether it holds |
 | `SELECT * FROM gloss._checks.item_open` | a check: the terms a contract needs and does not state, or states without a person's word on a question that names them |
 | `SELECT * FROM gloss._checks.table_not_built` | a check: the tables of a contract no view fills |
-| `SELECT * FROM gloss.contract_state` | each contract as it stands, its facts side by side: how many terms are decided, measured, assumed and open; how many watched terms do not hold; its checks, those not green by severity and those nobody tested; the questions that wait and since when. Nothing is rolled into one figure: what the facts add up to is the owner's to say |
+| `SELECT * FROM gloss.contract_state` | each contract as it stands, its facts side by side: how many terms are decided, measured, assumed and open; how many watched terms do not hold; its checks, those not green by severity and those nobody tested; what is not green upstream, on the tables its own are built from (`upstream_checks_red`, `upstream_facts_not_holding`); the questions that wait and since when. Nothing is rolled into one figure: what the facts add up to is the owner's to say |
 | `SELECT document FROM gloss.odcs WHERE contract = '<contract>'` | the contract as a document of the Open Data Contract Standard 3.2; its `status` is `draft` while a term is open |
 
 ## What the lake says about its own state

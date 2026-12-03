@@ -2209,7 +2209,15 @@ async fn a_contract_shows_its_facts_side_by_side() {
             agent(),
             None,
             r#"CREATE SCHEMA s;
+               CREATE SCHEMA s._checks;
                CREATE TABLE s.raw AS SELECT * FROM (VALUES (1, 2.0::DOUBLE), (NULL, 3.0)) v(a, n);
+               CREATE TABLE s.other AS SELECT 1 AS a;
+               COMMENT ON COLUMN s.raw.a IS '{"required": true, "reason": "w2"}';
+               COMMENT ON COLUMN s.other.a IS '{"allowed_values": ["2"], "reason": "w2"}';
+               CREATE VIEW s._checks.k AS SELECT * FROM s.raw WHERE n > 2;
+               COMMENT ON VIEW s._checks.k IS '{"check": {"rule": "k0", "severity": "critical"}, "reason": "w2"}';
+               CREATE VIEW s._checks.o AS SELECT * FROM s.other;
+               COMMENT ON VIEW s._checks.o IS '{"check": {"rule": "k9", "severity": "critical"}, "reason": "w2"}';
                COMMENT ON COLUMN c.t.a IS '{"required": true, "reason": "w2"}';
                COMMENT ON COLUMN c.t.n IS '{"unit": "x", "reason": "w2"}';
                CREATE VIEW c._build.v AS SELECT a, n FROM s.raw;
@@ -2234,6 +2242,19 @@ async fn a_contract_shows_its_facts_side_by_side() {
         vec![text(&[
             "c", "1", "1", "1", "true", "1", "1", "1", "1", "0", "0", "0", "1", "true"
         ])]
+    );
+    // what is not green on the table its own is built from is named
+    // beside it: a check there and a required column with an empty
+    // value. A table it does not read, with a red check and a broken
+    // fact of its own, is not counted
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT upstream_checks_red, upstream_checks_red_critical, upstream_facts_not_holding \
+             FROM gloss.contract_state"
+        )
+        .await,
+        vec![text(&["1", "1", "1"])]
     );
     // a person answers: nothing waits
     decided(&lake_, "q1").await;

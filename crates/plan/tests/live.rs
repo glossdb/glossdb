@@ -316,6 +316,40 @@ async fn a_query_over_a_file_is_not_planned_and_the_engine_says_so() {
     assert!(matches!(unbound, Err(Unread::Engine(_))), "{unbound:?}");
 }
 
+#[tokio::test]
+async fn a_join_on_a_function_of_both_sides_and_a_branch_without_rows_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = lake(dir.path()).await;
+    // the condition is no comparison of two sides: what it reads decides
+    // the rows, and each side's columns keep their own source
+    let read = lineage_of(
+        &plane,
+        "SELECT t.n, u.d FROM s.t JOIN s.u ON starts_with(t.c, u.d) OR t.a > u.a",
+    )
+    .await;
+    assert_eq!(read.columns[0].value, set(&[column("t", "n")]));
+    assert_eq!(read.columns[1].value, set(&[column("u", "d")]));
+    assert_eq!(
+        read.rows,
+        set(&[
+            column("t", "c"),
+            column("u", "d"),
+            column("t", "a"),
+            column("u", "a")
+        ])
+    );
+    // a count per row over a recursive read: the engine plans a branch
+    // that returns no rows, and the count still names what it counts
+    let read = lineage_of(
+        &plane,
+        "WITH RECURSIVE r AS (SELECT a, n FROM s.t UNION SELECT r.a, r.n + 1 FROM r WHERE r.n < 3)
+         SELECT t.c, (SELECT count(DISTINCT r.n) FROM r WHERE r.a = t.a) FROM s.t",
+    )
+    .await;
+    assert_eq!(read.columns[0].value, set(&[column("t", "c")]));
+    assert!(read.columns[1].value.contains(&column("t", "n")));
+}
+
 #[test]
 fn what_the_crate_does_not_know_is_refused_and_not_guessed() {
     let plan = |top: &str| format!(r#"{{"error": false, "plans": [{top}]}}"#);

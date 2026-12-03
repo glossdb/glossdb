@@ -125,19 +125,45 @@ fn constant(e: &Expression) -> Option<&str> {
     }
 }
 
+/// What decides a match of a join on conditions that each compare the
+/// two sides: the right side's rows, and what the conditions read.
+fn matched_on(
+    left: &Lineage,
+    right: &Lineage,
+    on: &[(Expression, Expression)],
+) -> Result<BTreeSet<Source>, Unread> {
+    let mut matched = right.rows.clone();
+    for (l, r) in on {
+        sources(l, left, &mut matched)?;
+        sources(r, right, &mut matched)?;
+    }
+    Ok(matched)
+}
+
+/// The same for a join on one condition over both sides: it numbers the
+/// left side's columns, then the right side's.
+fn matched_by(
+    left: &Lineage,
+    right: &Lineage,
+    condition: &Expression,
+) -> Result<BTreeSet<Source>, Unread> {
+    let both = Lineage {
+        columns: left.columns.iter().chain(&right.columns).cloned().collect(),
+        rows: BTreeSet::new(),
+    };
+    let mut matched = right.rows.clone();
+    sources(condition, &both, &mut matched)?;
+    Ok(matched)
+}
+
 fn joined(
     left: Lineage,
     right: Lineage,
     join: Join,
-    on: &[(Expression, Expression)],
+    matched: BTreeSet<Source>,
     left_kept: &[usize],
     right_kept: &[usize],
 ) -> Result<Lineage, Unread> {
-    let mut matched = right.rows.clone();
-    for (l, r) in on {
-        sources(l, &left, &mut matched)?;
-        sources(r, &right, &mut matched)?;
-    }
     let mut columns = kept(left.columns, left_kept)?;
     let mut rows = left.rows;
     match join {
@@ -375,6 +401,37 @@ impl Walk<'_> {
         }
     }
 
+    /// A join of two sides, on conditions that each compare the two or
+    /// on one condition over both.
+    fn join(&mut self, operator: &Operator) -> Result<Lineage, Unread> {
+        let (Operator::Join {
+            left,
+            right,
+            join,
+            left_kept,
+            right_kept,
+            ..
+        }
+        | Operator::JoinOn {
+            left,
+            right,
+            join,
+            left_kept,
+            right_kept,
+            ..
+        }) = operator
+        else {
+            return Err(Unread::Layout("a join that is none".into()));
+        };
+        let (left, right) = (self.of(left)?, self.of(right)?);
+        let matched = match operator {
+            Operator::JoinOn { condition, .. } => matched_by(&left, &right, condition)?,
+            Operator::Join { on, .. } => matched_on(&left, &right, on)?,
+            _ => BTreeSet::new(),
+        };
+        joined(left, right, *join, matched, left_kept, right_kept)
+    }
+
     fn of(&mut self, operator: &Operator) -> Result<Lineage, Unread> {
         match operator {
             Operator::Scan(scan) => Ok(Lineage {
@@ -464,17 +521,7 @@ impl Walk<'_> {
                 left.rows.extend(right.rows);
                 Ok(left)
             }
-            Operator::Join {
-                left,
-                right,
-                join,
-                on,
-                left_kept,
-                right_kept,
-            } => {
-                let (left, right) = (self.of(left)?, self.of(right)?);
-                joined(left, right, *join, on, left_kept, right_kept)
-            }
+            Operator::Join { .. } | Operator::JoinOn { .. } => self.join(operator),
             Operator::Union { inputs } => {
                 let branches = inputs
                     .iter()

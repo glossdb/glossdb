@@ -129,7 +129,8 @@ pub enum Operator {
     },
     /// One row with one column and no source.
     Dummy,
-    /// Rows the plan itself holds, as a `DESCRIBE` returns them: a
+    /// Rows the plan itself holds, as a `DESCRIBE` returns them, or no
+    /// rows at all, where the engine knows a branch returns none: a
     /// column of each of these types, and no source.
     Held {
         kinds: Vec<String>,
@@ -177,6 +178,17 @@ pub enum Operator {
         join: Join,
         /// Each condition: an expression over the left, one over the right.
         on: Vec<(Expression, Expression)>,
+        left_kept: Vec<usize>,
+        right_kept: Vec<usize>,
+    },
+    /// A join on a condition that compares no two sides, as a function
+    /// of both (`starts_with(a.x, b.y)`) or an `OR`: one expression over
+    /// the left side's columns followed by the right side's.
+    JoinOn {
+        left: Box<Operator>,
+        right: Box<Operator>,
+        join: Join,
+        condition: Expression,
         left_kept: Vec<usize>,
         right_kept: Vec<usize>,
     },
@@ -519,14 +531,64 @@ fn scan(node: &Value) -> Result<Scan, Unread> {
     })
 }
 
+/// What a join keeps of its two sides, by its type.
+fn join(node: &Value) -> Result<Join, Unread> {
+    Ok(match text(node, "join_type") {
+        "INNER" | "LEFT" | "RIGHT" | "OUTER" | "FULL" => Join::Both,
+        "SEMI" | "ANTI" => Join::Left,
+        "MARK" => Join::Mark,
+        "SINGLE" => Join::Single,
+        other => return Err(Unread::Operator(format!("a {other} join"))),
+    })
+}
+
+/// A join of two sides: on conditions that each compare the two, or on
+/// one condition over both.
+fn joined(node: &Value, left: Box<Operator>, right: Box<Operator>) -> Result<Operator, Unread> {
+    let join = join(node)?;
+    let left_kept = positions(node, "left_projection_map")?;
+    let right_kept = positions(node, "right_projection_map")?;
+    if text(node, "type") == "LOGICAL_ANY_JOIN" {
+        return Ok(Operator::JoinOn {
+            left,
+            right,
+            join,
+            condition: one(&node["condition"], "a join's condition")?,
+            left_kept,
+            right_kept,
+        });
+    }
+    Ok(Operator::Join {
+        left,
+        right,
+        join,
+        on: list(node, "conditions")
+            .iter()
+            .map(|c| {
+                Ok((
+                    one(&c["left"], "a join's left side")?,
+                    one(&c["right"], "a join's right side")?,
+                ))
+            })
+            .collect::<Result<_, Unread>>()?,
+        left_kept,
+        right_kept,
+    })
+}
+
 fn operator(node: &Value) -> Result<Operator, Unread> {
     let kind = text(node, "type");
     let children = list(node, "children");
     let arity = match kind {
         "LOGICAL_GET" if children.len() == 1 => Some(1),
-        "LOGICAL_GET" | "LOGICAL_DUMMY_SCAN" | "LOGICAL_CTE_REF" | "LOGICAL_CHUNK_GET" => Some(0),
+        "LOGICAL_GET"
+        | "LOGICAL_DUMMY_SCAN"
+        | "LOGICAL_CTE_REF"
+        | "LOGICAL_CHUNK_GET"
+        | "LOGICAL_EMPTY_RESULT" => Some(0),
         "LOGICAL_CROSS_PRODUCT"
         | "LOGICAL_COMPARISON_JOIN"
+        | "LOGICAL_ANY_JOIN"
         | "LOGICAL_MATERIALIZED_CTE"
         | "LOGICAL_RECURSIVE_CTE" => Some(2),
         "LOGICAL_UNION" => None,
@@ -561,6 +623,9 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
         "LOGICAL_DUMMY_SCAN" => Operator::Dummy,
         "LOGICAL_CHUNK_GET" => Operator::Held {
             kinds: kinds(node, "chunk_types"),
+        },
+        "LOGICAL_EMPTY_RESULT" => Operator::Held {
+            kinds: kinds(node, "return_types"),
         },
         "LOGICAL_EXPRESSION_GET" => Operator::Values {
             input: child(0)?,
@@ -609,31 +674,7 @@ fn operator(node: &Value) -> Result<Operator, Unread> {
             left: child(0)?,
             right: child(1)?,
         },
-        "LOGICAL_COMPARISON_JOIN" => {
-            let join = match text(node, "join_type") {
-                "INNER" | "LEFT" | "RIGHT" | "OUTER" | "FULL" => Join::Both,
-                "SEMI" | "ANTI" => Join::Left,
-                "MARK" => Join::Mark,
-                "SINGLE" => Join::Single,
-                other => return Err(Unread::Operator(format!("a {other} join"))),
-            };
-            Operator::Join {
-                left: child(0)?,
-                right: child(1)?,
-                join,
-                on: list(node, "conditions")
-                    .iter()
-                    .map(|c| {
-                        Ok((
-                            one(&c["left"], "a join's left side")?,
-                            one(&c["right"], "a join's right side")?,
-                        ))
-                    })
-                    .collect::<Result<_, Unread>>()?,
-                left_kept: positions(node, "left_projection_map")?,
-                right_kept: positions(node, "right_projection_map")?,
-            }
-        }
+        "LOGICAL_ANY_JOIN" | "LOGICAL_COMPARISON_JOIN" => joined(node, child(0)?, child(1)?)?,
         "LOGICAL_UNION" => {
             if children.is_empty() {
                 return Err(Unread::Layout("a union without children".into()));
