@@ -3336,4 +3336,60 @@ async fn a_name_written_in_another_case_is_the_name_the_catalog_holds() {
         .await,
         vec![text(&["s.raw.a", "s", "raw", "a"])]
     );
+    // a name inside a row a caller writes is kept as the catalog spells
+    // it, so the relationship is measured and its orphans are found
+    lake_
+        .call(
+            agent(),
+            None,
+            r#"CREATE TABLE s.p AS SELECT 2 AS k;
+               INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns)
+               VALUES ('"S"."RAW"', ['A'], 'S.P', ['K']);
+               INSERT INTO gloss.question (subjects, question, proposal)
+               VALUES (['S.Raw.N', '"s".p', 'not.there'], 'q1', 'S.K')"#,
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT from_table, from_columns::VARCHAR, to_table, to_columns::VARCHAR, orphan_rows              FROM gloss._checks.relationship_orphans"
+        )
+        .await,
+        vec![text(&["s.raw", "[a]", "s.p", "[k]", "1"])]
+    );
+    assert_eq!(
+        read(
+            &lake_,
+            "SELECT subjects::VARCHAR, proposal FROM gloss.question"
+        )
+        .await,
+        vec![text(&["[s.raw.n, s.p, not.there]", "s.k"])]
+    );
+    // a query that names a view of a part, in another case, reads that view
+    lake_
+        .call(
+            agent(),
+            None,
+            "CREATE VIEW s._build.w AS SELECT a FROM S._BUILD.V",
+            Some("r4"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        edges(&lake_, "s._build.w").await,
+        vec![edge("value", "view", "s._build.v", None)]
+    );
+    // what does not read as a name is refused
+    let unread = lake_
+        .call(
+            agent(),
+            None,
+            "INSERT INTO gloss.question (subjects, question) VALUES (['s.raw.a.b.c'], 'q2')",
+            Some("r5"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unread.code(), Some("not_a_name"));
 }

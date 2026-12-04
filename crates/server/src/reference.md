@@ -359,6 +359,12 @@ INSERT INTO gloss.relationship (from_table, from_columns, to_table, to_columns, 
 VALUES ('<schema>.<table>', ['<column>'], '<schema>.<table>', ['<column>'], '<what it says>');
 ```
 
+A name in such a row, here and in a question's `subjects` and
+`proposal`, is written as a statement writes it: in any case, a part
+that holds a dot in double quotes. The row is stored under the name the
+lake holds, and a text that does not read as a name is refused
+(`not_a_name`).
+
 A relationship that follows from a decision names it in `decision_id`,
 as a comment does under `decision`. It then counts as the person's: an
 agent replaces it only with a newer decision.

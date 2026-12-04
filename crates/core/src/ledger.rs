@@ -35,6 +35,35 @@ pub const KEY: &str = "key";
 pub const TABLE: &str = "table";
 pub const LOAD: &str = "load";
 
+/// How a column of a row a caller writes names what it is about.
+pub enum Named {
+    /// One subject.
+    One,
+    /// A list of subjects.
+    Many,
+    /// Columns of the table the row's column at this place names.
+    ColumnsOf(usize),
+}
+
+/// The columns of the tables a caller writes that name a subject.
+pub const NAMED: &[(&str, &[(&str, Named)])] = &[
+    (
+        "relationship",
+        &[
+            ("from_table", Named::One),
+            ("from_columns", Named::ColumnsOf(0)),
+            ("to_table", Named::One),
+            ("to_columns", Named::ColumnsOf(2)),
+        ],
+    ),
+    (
+        "question",
+        &[("subjects", Named::Many), ("proposal", Named::One)],
+    ),
+    ("approval", &[("subject", Named::One)]),
+    ("load", &[("query", Named::One)]),
+];
+
 /// The tables a caller writes and the server stamps with who and when:
 /// whether the table has an `id`, and whether it records the snapshot
 /// the caller saw.

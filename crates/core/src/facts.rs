@@ -1,14 +1,14 @@
 //! Stated facts: what a call changed in the lake's comments, checked and
 //! written to the ledger; and the rows a caller wrote there, stamped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glossdb_engine::{LAKE, Session, quote_name, quote_text};
 use serde_json::{Map, Value};
 
 use crate::actor::{Actor, ActorKind};
 use crate::catalog::{self, Object};
-use crate::ledger::{DECISION, LEDGER, REASON, STAMPED};
+use crate::ledger::{DECISION, LEDGER, NAMED, Named, REASON, STAMPED};
 use crate::refusal::{Refusal, refused};
 use crate::subject::Subject;
 
@@ -405,6 +405,117 @@ pub fn stamp(session: &Session, actor: &Actor, seen: Option<i64>) -> Result<(), 
             &format!("UPDATE {LAKE}.{LEDGER}.{table} SET {set} WHERE stated_at IS NULL"),
             &[("kind", actor.kind.as_str()), ("actor", &actor.id)],
         )?;
+    }
+    Ok(())
+}
+
+/// One subject a caller wrote, as the catalog spells it and in the one
+/// written form.
+fn spelled(session: &Session, table: &str, column: &str, name: &str) -> Result<Subject, Refusal> {
+    let Some(subject) = Subject::parse(name) else {
+        return Err(refused(
+            "not_a_name",
+            format!(
+                "gloss.{table} names `{name}` under `{column}`, which does not read as a name. \
+                 A name is `<schema>`, `<schema>.<table>` or `<schema>.<table>.<column>`; a \
+                 part that holds a dot is written in double quotes."
+            ),
+        ));
+    };
+    Ok(catalog::spelled_subject(session, &subject)?)
+}
+
+/// The names in the rows this call wrote, each as the catalog spells it
+/// and in the one written form: a row names its table as a statement
+/// would, in any case and with or without quotes, and is kept under the
+/// one name every read joins on.
+pub fn spell(session: &Session, written: &BTreeSet<Subject>) -> Result<(), Refusal> {
+    for (table, columns) in NAMED {
+        if !written.contains(&Subject::object(LEDGER, table)) {
+            continue;
+        }
+        let read: Vec<String> = columns
+            .iter()
+            .map(|(column, _)| format!("to_json({column})::VARCHAR"))
+            .collect();
+        let rows = session.texts(
+            &format!(
+                "SELECT DISTINCT {} FROM {LAKE}.{LEDGER}.{table} WHERE stated_at IS NULL",
+                read.join(", ")
+            ),
+            &[],
+        )?;
+        for row in rows {
+            let old: Vec<Value> = row
+                .iter()
+                .map(|cell| {
+                    cell.as_deref()
+                        .and_then(|json| serde_json::from_str(json).ok())
+                        .unwrap_or(Value::Null)
+                })
+                .collect();
+            let mut new = old.clone();
+            let mut subjects: Vec<Option<Subject>> = vec![None; columns.len()];
+            for (i, (column, named)) in columns.iter().enumerate() {
+                let one = |name: &Value| -> Result<Value, Refusal> {
+                    match name.as_str() {
+                        Some(name) => Ok(spelled(session, table, column, name)?.to_string().into()),
+                        None => Ok(name.clone()),
+                    }
+                };
+                new[i] = match (named, &old[i]) {
+                    (Named::One, Value::String(name)) => {
+                        let subject = spelled(session, table, column, name)?;
+                        let written = subject.to_string();
+                        subjects[i] = Some(subject);
+                        written.into()
+                    }
+                    (Named::Many, Value::Array(names)) => {
+                        names.iter().map(one).collect::<Result<Vec<_>, _>>()?.into()
+                    }
+                    (Named::ColumnsOf(of), Value::Array(names)) => match &subjects[*of] {
+                        Some(object) if object.object.is_some() && object.column.is_none() => names
+                            .iter()
+                            .map(|name| match name.as_str() {
+                                Some(name) => Ok(catalog::spelled_subject(
+                                    session,
+                                    &object.with_column(name),
+                                )?
+                                .column
+                                .into()),
+                                None => Ok(name.clone()),
+                            })
+                            .collect::<Result<Vec<Value>, Refusal>>()?
+                            .into(),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+            }
+            if new == old {
+                continue;
+            }
+            let (mut set, mut same) = (Vec::new(), Vec::new());
+            for (i, (column, named)) in columns.iter().enumerate() {
+                let shape = match named {
+                    Named::One => "\"VARCHAR\"",
+                    Named::Many | Named::ColumnsOf(_) => "[\"VARCHAR\"]",
+                };
+                set.push(format!(
+                    "{column} = from_json({}, '{shape}')",
+                    quote_text(&new[i].to_string())
+                ));
+                same.push(format!(
+                    "to_json({column})::VARCHAR IS NOT DISTINCT FROM {}",
+                    row[i].as_deref().map_or("NULL".to_string(), quote_text)
+                ));
+            }
+            session.run(&format!(
+                "UPDATE {LAKE}.{LEDGER}.{table} SET {} WHERE stated_at IS NULL AND {}",
+                set.join(", "),
+                same.join(" AND ")
+            ))?;
+        }
     }
     Ok(())
 }

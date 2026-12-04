@@ -106,6 +106,28 @@ pub fn spelled_column(session: &Session, of: &Name, column: &str) -> Result<Stri
         .unwrap_or_else(|| column.to_string()))
 }
 
+/// A subject as the catalog spells it: its schema, its table or view
+/// and its column, each where the catalog holds it.
+pub fn spelled_subject(session: &Session, subject: &Subject) -> Result<Subject, EngineError> {
+    let name = spelled(
+        session,
+        &Name {
+            catalog: LAKE.to_string(),
+            schema: subject.schema.clone(),
+            object: subject.object.clone().unwrap_or_default(),
+        },
+    )?;
+    let column = match &subject.column {
+        Some(column) => Some(spelled_column(session, &name, column)?),
+        None => None,
+    };
+    Ok(Subject {
+        schema: name.schema,
+        object: subject.object.as_ref().map(|_| name.object),
+        column,
+    })
+}
+
 /// Every table and view of the lake, the ledger's included.
 pub fn objects(session: &Session) -> Result<BTreeMap<Subject, Object>, EngineError> {
     let sql = format!(

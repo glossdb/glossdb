@@ -202,6 +202,24 @@ pub fn of_view(
     })
 }
 
+/// The table or view a query names, under the name the catalog holds:
+/// the engine reads a name in any case as the same name.
+fn held<'a>(
+    objects: &'a BTreeMap<Subject, Object>,
+    named: &Subject,
+) -> Option<(&'a Subject, &'a Object)> {
+    let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
+    };
+    objects.get_key_value(named).or_else(|| {
+        objects.iter().find(|(held, _)| {
+            held.schema.eq_ignore_ascii_case(&named.schema) && same(&held.object, &named.object)
+        })
+    })
+}
+
 /// The edges of a view from what its query names as written: the views
 /// it reads, the files, and the macros of the lake it calls. Their
 /// subject is the view.
@@ -228,16 +246,18 @@ pub fn of_names(
                 schema: in_schema,
                 name,
             } => {
-                let object = Subject::object(
-                    if in_schema.is_empty() {
-                        schema
-                    } else {
-                        in_schema
-                    },
-                    name,
-                );
-                match objects.get(&object) {
-                    Some(found) if found.view => edge(From::View(object)),
+                // the parsed tree reads the first of three parts as a
+                // database: where it is none, it is a tree and the
+                // second its part
+                let object = if in_schema.is_empty() {
+                    Subject::object(schema, name)
+                } else if catalog.is_empty() || catalog == LAKE {
+                    Subject::object(in_schema, name)
+                } else {
+                    Subject::object(&format!("{catalog}.{in_schema}"), name)
+                };
+                match held(objects, &object) {
+                    Some((held, found)) if found.view => edge(From::View(held.clone())),
                     Some(_) => {}
                     // a name the catalog does not hold, written without
                     // a schema: a file named in place of a table
@@ -264,7 +284,10 @@ pub fn of_names(
         } else {
             in_schema
         };
-        if macros.contains(&(at.to_string(), name.clone())) {
+        let called = macros
+            .iter()
+            .find(|(s, n)| s.eq_ignore_ascii_case(at) && n.eq_ignore_ascii_case(name));
+        if let Some((at, name)) = called {
             edge(From::Macro(format!("{at}.{name}")));
         }
     }

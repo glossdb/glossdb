@@ -608,6 +608,7 @@ impl Call {
         let after = catalog::comments(session)?;
         let objects = catalog::objects(session)?;
         let kept = kept::kept(&after, &objects)?;
+        facts::spell(session, &effects.written)?;
         let asked = asked(session, &kept)?;
         facts::stamp(session, &self.actor, seen)?;
         let stated = facts::changes(session, &self.actor, &comments, &after)?;
