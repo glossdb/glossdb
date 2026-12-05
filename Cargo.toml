@@ -80,7 +80,7 @@ arrow-json = "59.2"
 # files (crates/duck, `pieces`). The defaults are off: they would probe
 # pkg-config and vcpkg for a system DuckDB at whatever version stands
 # there, and the extension is built against one release exactly.
-duckdb-neo = { version = "0.20000.1", default-features = false, features = ["bundled-json", "bundled-parquet"] }
+duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet"] }
 axum = "0.8"
 rmcp = { version = "3.9", features = ["transport-streamable-http-server", "elicitation"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
