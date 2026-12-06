@@ -3,137 +3,110 @@
 glossdb is the data backend for agents whose work has to be auditable.
 It sits in front of a DuckLake. An agent writes the DuckDB SQL it
 knows; glossdb makes each change carry who and why, each assumption a
-stated fact a person can approve, knows what is in each column, and
-says after each change what it did to the data.
-`README.md` says what it does, `ARCHITECTURE.md` why it is built this
-way; this file says how we work on it.
+stated fact, and says after each change what it did to the data.
+`README.md` says what it does, `ARCHITECTURE.md` how it is built and
+what was measured; this file says how we work on it.
+
+## Where things are
+
+| Place | Holds |
+|---|---|
+| `ARCHITECTURE.md` | the design, agreed with the project lead |
+| `docs/errors.md` | what a caller receives: codes, answers, the served context |
+| `docs/telemetry.md` | logs, traces, metrics |
+| `.claude/plans/plan.md` | the order of work; the step in hand |
+| `.claude/plans/backlog.md` | known gaps and ideas for later; nothing in it gets a first step now |
+| `.claude/plans/guardrails.md` | how we keep the product small (draft) |
+| `crates/engine` | DuckDB and the lake: the session, typed reads, the error with its five codes |
+| `crates/core` | a call, writing or reading; the server's work after a writing call; the answer |
+| `crates/core/sql` | every statement of ours, in `.sql` files: our tables, the views and macros, one file per step |
+| `crates/core/tests` | the walk: one test per scenario of the design |
+| `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the page served to agents (`src/reference.md`) |
+| `skills/` | the product skills served to agents |
+| `target/spike`, `target/design` | spikes and drafts; free, not committed |
+
+A file that fits nowhere here is a question to the project lead, with
+one sentence on what it is and why the product needs it.
 
 ## What this repository holds
 
-The product and nothing else: DuckDB and the lake behind one writer
-(`crates/engine`), what a statement is and reads (`crates/plan`), the
-ledger and the stages of a call (`crates/core`), the interfaces
-(`crates/server`), the architecture (`ARCHITECTURE.md`), the page
-served to agents (`crates/server/src/reference.md`), their tests, the
-README, the licence and the CI workflow.
+The product and nothing else.
 
-- **No business meaning anywhere.** As soon as a name has one, the
-  product has a bias. The served page uses placeholders
-  (`<schema>.<table>.<column>`). Tests use names without meaning (`s`,
-  `t`, `a`, `n`, `p`).
+- **No business meaning anywhere.** The served page uses placeholders
+  (`<schema>.<table>.<column>`). Tests use names without meaning.
 - **No evaluation here.** Cases, runners, scorers and the briefings of
   test agents live in `../glossval`.
-- **No vocabulary of ours.** Five properties are declared at the
-  start, `table`, `key`, `load`, `check` and `measure`, because the
-  server reads them. Every other property is declared by whoever uses
-  the lake.
 - **Domain-specific instructions are a feature to design** with the
   project lead, not an example to slip in.
-- **Before a file goes in**, say in one sentence what it is and why the
-  product needs it.
 
-## The design
+## The design, in short
 
-`ARCHITECTURE.md` holds it, with what was measured. In short:
+`ARCHITECTURE.md` holds it. Five rules follow from it and are checked
+before a commit:
 
-1. **The truth comes from the engine and the lake**, never from a
-   statement's text: the parser's statement type, the bound plan, the
-   lake's snapshot and change feed. A rule on a statement's words is a
-   defect.
-2. A call is one transaction and one snapshot, in stages: analyse,
-   admit, execute, derive, validate, bring up to date, commit, answer.
-   Writes run one after the other on one connection; reads beside it.
-3. A write carries a reason; the caller and the reason go into the
-   lake's snapshot, and the lake refuses a commit without them.
-4. A comment is a JSON object of stated facts: each key a declared
-   property, each value in the property's shape. The ledger
-   (`gloss.statement`) keeps every stated fact with who and why. A
-   query reads a fact with `gloss.fact`. An agent does not replace what
-   a person stated.
-5. Lineage is derived from the bound plan and kept in the ledger
-   (`gloss.lineage`): for each column, the columns and facts in it.
-6. A view's comment says what the server keeps of its result: a table
-   (`table`, with `key`, and `load` for a view over a file), a check's
-   count (`check`), a measure's numbers (`measure`). The server brings
-   it up to date in the call that changed something the view reads.
-7. A call's answer says what it did: what the change feed holds for the
-   tables it touched, the checks not green, the measures that moved.
+1. We refuse nothing. Only the engine's own error stops a call. What is
+   wrong shows red.
+2. No measurement is stored. The state of a table, a view or a check is
+   computed when it is read, now or `AT (VERSION => n)`. Stored is only
+   what the lake does not show by itself: the outcome of a load.
+3. What DuckLake knows is read from DuckLake: comments, views, columns,
+   who, why and when.
+4. Stock DuckDB and DuckLake. No extension of ours, no SQL dialect.
+5. A claim about the engine is run on the pinned engine before it is
+   written down.
 
-Agents are observed, not restricted: every call is recorded, every
-change is a snapshot that can be read back. Closed are only what cannot
-be undone or leaves the lake: the engine's switches, the lake's
-maintenance, the ledger's own rows, a kept table, a file read outside
-a load, and a person's word.
-
-One crate, one responsibility; in `crates/core` one module per stage or
-thing. A file that grows with every feature is the sign to stop and
-design.
+SQL lives in `.sql` files; a step is one set-based statement; what
+steps share is in temporary tables under the prefix `_gloss_`.
 
 ## How we work
 
-- **DuckDB first.** Before building anything, check with the DuckDB CLI
-  what DuckDB and DuckLake already do on the pinned release. What they
-  do is used as it is. glossdb loads nothing into the engine and adds no
-  SQL dialect.
-- **Versions are checked, not inherited.** The toolchain, the crates and
-  DuckDB are looked up when a file that names them is written. A file
-  taken from another repository is read first, for what it assumes and
-  for whether it is current.
-- **Walk it as the agent does.** A change to what an agent reads or is
-  refused is walked on a running server over MCP before it is reported.
-- **Tests assert behaviour, not wording**: rows, a snapshot's author, the
-  code of a refusal. A test's name says what it protects.
+- **From the plan.** Product code is written for the step in hand in
+  `.claude/plans/plan.md`. A step's first commit deletes the tests of
+  what changes; it ends with the feature working as an agent or a
+  person uses it.
+- **Stuck means stop and ask.** No mechanism is added to get past a
+  finding. Say what was found and what was tried.
+- **Later goes to the backlog.** A gap or an idea the step does not
+  need is written to `.claude/plans/backlog.md`, not built.
+- **Rather an error than a more complicated core.** Where a case is not
+  designed, the engine's error or a red result stands.
+- **A spike before a structure.** A new structure is tried under
+  `target/spike` first, and its report says where it does not hold.
+- **Versions are checked, not inherited.**
+- **Walk it as the agent does** before reporting a change to what an
+  agent reads.
+- **Tests assert behaviour, not wording**: rows, values, a snapshot's
+  author, a code. A test's name says what it protects.
+- **Logs as we go.** Each step logs the call, its code and the server's
+  work after it (`tracing`).
 - **Plain language** in everything a person or an agent reads. A report
   says for whom, what it does for them, and what does not work.
-- **Small.** A change deletes what it makes unnecessary.
 - **Before a commit**: `cargo fmt --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`. Commit
   locally after a green step. Pushing is the project lead's.
 
 ## What the lake does (measured: DuckDB 2.0.1, DuckLake 1.1)
 
-- Comments on tables, columns and views are versioned per snapshot. A
-  view read `AT (VERSION => n)` runs its definition of then, on the
-  tables as of then.
-- A snapshot carries author, message and what changed. With
-  `require_commit_message` the lake refuses a commit without a message.
-- An open transaction shows its uncommitted comments in the catalog; a
-  rollback removes comment, view and rows together.
-- `CREATE OR REPLACE VIEW` and `CREATE OR REPLACE TABLE` make a new
-  object, and its comments are gone. The server puts them back within
-  the call (`carry_over`), so a stated fact lasts until it is withdrawn.
-- Every row of a table has `snapshot_id`, the snapshot that wrote it,
-  without a column for it. In the transaction that writes the row it
-  reads as NULL.
-- `json_serialize_plan` binds a statement without running it and
-  returns the plan, for every kind of statement, also on objects the
-  open transaction made. It fails for a statement that scans a file,
-  and says so by `error_type`.
-- The change feed (`ducklake_table_changes('lake', schema, table, from,
-  to)`) gives every inserted, deleted and updated row of a committed
-  snapshot; it has nothing for an open transaction.
-- A transaction writes one attached database; the temporary schema is
-  the exception, so the fresh rows of a kept query are held there.
-- A read-only transaction stops writes to lake tables, and does not
-  stop `ducklake_set_option`.
+- Comments on tables, on views and on the columns of both are versioned
+  per snapshot. A view read `AT (VERSION => n)` runs its definition of
+  then, on the tables as of then. An alias comes before `AT`.
+- A snapshot carries author, message and what changed.
+- `CREATE OR REPLACE` makes a new object without its comments. Our
+  facts are read by name, so a replaced view keeps them.
+- Every row of a table has `snapshot_id`, without a column for it.
+- A read-only transaction stops writes to lake tables; a temporary
+  table works in it. It does not stop `ducklake_set_option`.
 - `ALTER TABLE` and row changes on the same table commit in one
   snapshot.
+- `MERGE` does not refuse a key repeated in a delivery (removed in
+  2.0.1 on purpose, a fix is planned for 2.1); we raise the error.
+- Rewriting a view with the same text creates no snapshot. DuckLake
+  stores a view's text normalised.
+- `CREATE TRIGGER` is refused on DuckLake tables; there are no
+  materialized views; the SQL/PGQ community extension does not parse
+  on this release.
 - `AT (VERSION => n)` takes a literal only, and `query_table` takes no
-  `AT`: a macro cannot compare two snapshots of a table it is given.
-  `SUMMARIZE` failed with a conversion error on a view with date
+  `AT`. `SUMMARIZE` failed with a conversion error on a view with date
   columns.
-- `json_transform_strict` checks a JSON value against a structure; every
-  field of the structure is required.
 - Not there: user-defined types, primary and foreign keys, `CHECK`
-  constraints, roles, a statement that sets a tag other than the
-  comment.
-
-## Open
-
-`ARCHITECTURE.md` sections 6 and 7 hold what does not work yet and what
-is not tested. Beyond those:
-
-- Sign-in. The caller's identity and kind then come from the token.
-- Tests of the interfaces; telemetry.
-- A page for people: questions to answer, facts to approve.
-- A data contract as an export of what the lake holds.
+  constraints, roles.

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/engine", "crates/plan", "crates/server"]
+members = ["crates/engine"]
+# The interfaces are kept as they are and join the build again when the new core is there.
+exclude = ["crates/server"]
 
 [workspace.package]
 version = "0.1.0"
