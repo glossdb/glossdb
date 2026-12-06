@@ -163,13 +163,16 @@ WHERE p.schema_name <> 'gloss' GROUP BY p.schema_name, p.part, n.object_name;
 -- parser. A name without a schema is in the view's own; a first part that is no catalog is a schema with a part
 -- (`<schema>._build.<view>`). A row view of ours reads its table; its text is not parsed.
 CREATE VIEW gloss.edge AS
+FROM (
 SELECT o.schema_name, o.part, o.object_name,
        CASE WHEN n.c NOT IN ('', 'lake') THEN n.c WHEN n.s <> '' THEN n.s ELSE o.schema_name END AS in_schema,
        CASE WHEN n.c NOT IN ('', 'lake') THEN n.s WHEN n.s <> '' THEN '' ELSE o.part END AS in_part, n.n AS in_object
 FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.id AND v.end_snapshot IS NULL,
      LATERAL (SELECT t.value->>'catalog_name' AS c, t.value->>'schema_name' AS s, t.value->>'table_name' AS n
               FROM json_tree(json_serialize_sql(v.sql)::JSON) t WHERE t.type = 'OBJECT' AND t.value->>'type' = 'BASE_TABLE') n
-WHERE o.live AND o.schema_name <> 'gloss' AND NOT (o.part = '_checks' AND o.object_name LIKE '%\_checked' ESCAPE '\')
+WHERE o.live AND o.schema_name <> 'gloss' AND NOT (o.part = '_checks' AND o.object_name LIKE '%\_checked' ESCAPE '\')) e
+-- a name the parser gives that is no table or view of the lake is a name inside the query (a WITH clause)
+WHERE EXISTS (FROM gloss.object x WHERE x.live AND (x.schema_name, x.part, x.object_name) = (e.in_schema, e.in_part, e.in_object))
 UNION ALL
 SELECT schema_name, part, object_name, schema_name, '', regexp_replace(object_name, '_checked$', '')
 FROM gloss.object WHERE live AND kind = 'view' AND part = '_checks' AND object_name LIKE '%\_checked' ESCAPE '\';

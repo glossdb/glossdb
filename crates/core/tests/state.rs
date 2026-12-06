@@ -254,3 +254,19 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
     );
     assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.fact_now WHERE schema_name = 's' AND object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_of_a_with_clause_is_not_something_a_view_reads() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS WITH w AS (SELECT k FROM s.t) SELECT k FROM w",
+    )
+    .await
+    .unwrap();
+    let read = l.rows("SELECT in_schema, in_object FROM gloss.edge WHERE schema_name = 'c' AND object_name = 'o'").await;
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert_eq!(read[0]["in_object"], "t");
+}

@@ -124,17 +124,28 @@ touched:
 - `views_broken`: each view above what the call touched that the engine no longer
   accepts, with the engine's error.
 
-Read the rest when you need it:
+Read the rest when you need it. The columns of each read:
+
+| Read | Columns |
+|---|---|
+| `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
+| `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
+| `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, run` |
+| `gloss.unit`: is a source or contract up to date | `schema_name, last_run, changed, current, waits` |
+| `gloss.column_gone`: views that name a dropped or renamed column | `view_name, reads_table, column_name, renamed_to, snapshot_id, author, reason` |
+| `gloss.fact_shape`: facts that are not understood | `schema_name, part, object_name, column_name, property, value, author, problem` |
+| `gloss.contract_state`: how each contract stands | `contract, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
+| `gloss.odcs`: each contract as an Open Data Contract Standard document | `contract, document` |
+| `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
+| `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
+
+`part` is `''`, `_build` or `_checks`. A comment on a schema goes into
+`gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.
 
 ```sql read
-FROM gloss.fact_now;        -- every fact as it stands, with who stated it and why
-FROM gloss.check_state;     -- every check, its rule, and the query that gives its state
-FROM gloss.unit;            -- each source and contract: is it up to date
-FROM gloss.column_gone;     -- views that name a column that was dropped or renamed
-FROM gloss.fact_shape;      -- facts whose property or value is not understood
-FROM gloss.contract_state;  -- each contract: its terms by basis, its checks, its open questions
-FROM gloss.odcs;            -- each contract as an Open Data Contract Standard document
-FROM lake.snapshots();      -- every change: who, why, when
+FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.unit; FROM gloss.column_gone;
+FROM gloss.fact_shape; FROM gloss.contract_state; FROM gloss.odcs; FROM gloss.reads;
+SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```
 
 ## 8. What only a person knows
