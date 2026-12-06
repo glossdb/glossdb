@@ -129,7 +129,7 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
 /// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
-pub fn read(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
+fn reading(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let mut answers = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
@@ -170,7 +170,7 @@ fn again<R>(s: &Session, tries: u32, work: impl Fn() -> Result<R, Error>) -> Res
     }
 }
 
-pub fn call(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
     let rows = again(s, tries, || transact(s, c))?;
@@ -351,4 +351,67 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
     mark.written
         .fetch_add(wrote, std::sync::atomic::Ordering::SeqCst);
     Ok(true)
+}
+
+/// A writing call: the caller's statements in one transaction with who and why, the server's work after
+/// it, and the answer.
+pub fn call(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+    let start = std::time::Instant::now();
+    let done = writing(s, c, tries, mark);
+    let snapshot_id = done.as_ref().ok().and_then(|a| a.snapshot_id);
+    let passes = done.as_ref().ok().map(|a| a.passes);
+    log(
+        "write",
+        &c.actor,
+        c.statements.len(),
+        start,
+        done.as_ref().err(),
+        snapshot_id,
+        passes,
+    );
+    done
+}
+
+/// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
+pub fn read(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
+    let start = std::time::Instant::now();
+    let done = reading(s, statements);
+    log(
+        "read",
+        "",
+        statements.len(),
+        start,
+        done.as_ref().err(),
+        None,
+        None,
+    );
+    done
+}
+
+/// One line per call: no statement text and no data rows.
+fn log(
+    call_kind: &str,
+    actor: &str,
+    statement_count: usize,
+    start: std::time::Instant,
+    error: Option<&Error>,
+    snapshot_id: Option<i64>,
+    passes: Option<u32>,
+) {
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let code = error.map(|e| format!("{:?}", e.code).to_lowercase());
+    let engine_error_kind = error.and_then(|e| e.engine.clone());
+    let statement_number = error.and_then(|e| e.statement);
+    tracing::info!(
+        call_kind,
+        actor,
+        statement_count,
+        ms,
+        code,
+        engine_error_kind,
+        statement_number,
+        snapshot_id,
+        passes,
+        "call"
+    );
 }

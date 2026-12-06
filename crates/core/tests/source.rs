@@ -1,0 +1,121 @@
+//! A source: its files land in tables, on a load and when its build view changes.
+
+mod common;
+use common::lake;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_fills_the_sources_table() {
+    let l = lake();
+    l.source().await;
+    let rows = l.rows("SELECT k, n, v FROM s.t ORDER BY k").await;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["n"], "a");
+    assert!(rows[1]["v"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_delivery_updates_inserts_and_deletes_by_the_key() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
+    let rows = l.rows("SELECT k, v FROM s.t ORDER BY k").await;
+    let keys: Vec<i64> = rows.iter().map(|r| r["k"].as_i64().unwrap()).collect();
+    assert_eq!(keys, [1, 2, 4]);
+    assert_eq!(rows[1]["v"], 0.05);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_that_is_appended_keeps_the_rows_it_had() {
+    let l = lake();
+    let file = l.file("r.csv", "k,v\n1,10\n");
+    l.write("agent:a", "an appended source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
+         CREATE SCHEMA r; CREATE SCHEMA r._build;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"]}}';
+         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+    l.file("r.csv", "k,v\n2,20\n");
+    l.write(
+        "person:p",
+        "a delivery",
+        "INSERT INTO gloss.load VALUES ('r', 'second')",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("SELECT count(*) AS n FROM r.t").await[0]["n"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_that_repeats_its_key_stops_the_load_and_leaves_the_table() {
+    let l = lake();
+    l.source().await;
+    let answer = l.load("k,n,v\n1,a,0.2\n7,x,1\n7,y,2\n").await;
+    assert_eq!(answer.failed_after_call.len(), 1);
+    assert!(
+        answer.failed_after_call[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("more than once")
+    );
+    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
+    let corrected = l.load("k,n,v\n1,a,0.2\n7,x,1\n").await;
+    assert!(corrected.failed_after_call.is_empty());
+    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_with_a_new_column_adds_it_to_the_table() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v,w\n1,a,0.2,x\n2,b,,y\n3,c,0.1,x\n").await;
+    let rows = l.rows("SELECT k, w FROM s.t ORDER BY k").await;
+    assert_eq!(rows[1]["w"], "y");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_read_on_a_load_or_when_the_build_view_changes_not_on_a_comment() {
+    let l = lake();
+    l.source().await;
+    let file = l.file("t.csv", "k,n,v\n1,a,0.2\n");
+    l.write(
+        "agent:a",
+        "a fact",
+        "COMMENT ON COLUMN s.t.v IS '{\"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
+    l.write(
+        "agent:a",
+        "the view reads fewer columns",
+        &format!("CREATE OR REPLACE VIEW s._build.t AS SELECT k, n, v FROM read_csv('{file}')"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_records_a_question_starts_no_work() {
+    let l = lake();
+    l.source().await;
+    let answer = l.write("agent:a", "only a person knows", "INSERT INTO gloss.question (id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
+    assert_eq!(answer.passes, 1);
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM gloss.question_open")
+            .await[0]["n"],
+        1
+    );
+    l.write(
+        "person:p",
+        "decided",
+        "INSERT INTO gloss.decision VALUES ('q1', 'u', NULL)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM gloss.question_open")
+            .await[0]["n"],
+        0
+    );
+}

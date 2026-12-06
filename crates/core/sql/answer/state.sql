@@ -1,10 +1,11 @@
 -- Generates the reads that give a call its fresh result: for each check the call created or replaced, and
 -- each check that names a table or view the call touched, the rows it finds; for each table or output view it touched, the rows that break
--- each stated filter, from its row view. What the call touched is DuckLake's record of its snapshot.
+-- each stated filter, from its row view. What the call touched is DuckLake's record of its snapshot and of the
+-- snapshots of the server's work after it: a load's tables are filled there.
 WITH ids AS (
-  SELECT unnest(e.value)::VARCHAR AS id FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id = getvariable('since'))
+  SELECT unnest(e.value)::VARCHAR AS id FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id >= getvariable('since'))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered')),
-o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.changed = getvariable('since') OR o.id::VARCHAR IN (FROM ids)))
+o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.changed >= getvariable('since') OR o.id::VARCHAR IN (FROM ids)))
 SELECT 'checks' AS list, concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name) AS name,
        'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss.sql_name(o.schema_name, o.part, o.object_name) AS run
 FROM (SELECT schema_name, part, object_name FROM o

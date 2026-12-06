@@ -116,6 +116,10 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    checks that name it. Not timed on large tables. Views further away are only asked
    whether the engine still accepts them; their numbers are computed when read.
 2. The benchmark's call is slower on 100 tables than on 1,000; not looked into.
+3. **A row view cannot be read as of a snapshot.** A table, an output view and a check
+   can (run). The row view reads the stated filters from the lake's own record, and the
+   engine has no time travel there: it answers with an error. The rows that broke a
+   filter at a past load are not readable today. In the backlog.
 
 ## Looked at and not used
 

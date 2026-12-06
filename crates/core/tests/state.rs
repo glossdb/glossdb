@@ -1,0 +1,240 @@
+//! The answer to a writing call: the state, computed fresh, of what the call touched. Nothing is refused.
+
+mod common;
+use common::lake;
+use glossdb_engine::Row;
+
+fn number(rows: &[Row], key: &str, name: &str, value: &str) -> Option<i64> {
+    rows.iter()
+        .find(|r| r[key].as_str().is_some_and(|k| k.ends_with(name)))
+        .and_then(|r| r[value].as_i64())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_adds_them() {
+    let l = lake();
+    l.source().await;
+    let answer = l.write("agent:a", "v is needed", "
+        COMMENT ON COLUMN s.t.v IS '{\"required\": true}';
+        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
+        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+    let state = &answer.state_after_call;
+    assert_eq!(
+        number(&state.checks, "check", "v_missing", "rows_found"),
+        Some(1),
+        "{state:?}"
+    );
+    assert_eq!(state.filters_broken.len(), 1, "{state:?}");
+    assert_eq!(state.filters_broken[0]["rows"], 1);
+    // each row of the table with the filters it breaks, as a view
+    let rows = l
+        .rows("SELECT k, len(breaks) AS n FROM s._checks.t_checked ORDER BY k")
+        .await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["n"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 1, 0]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_answers_with_the_checks_that_name_its_table() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "v is needed", "
+        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
+        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+    let answer = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
+    assert_eq!(
+        number(
+            &answer.state_after_call.checks,
+            "check",
+            "v_missing",
+            "rows_found"
+        ),
+        Some(2),
+        "{:?}",
+        answer.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snapshot() {
+    let l = lake();
+    l.source().await;
+    let made = l
+        .write(
+            "agent:a",
+            "an output",
+            "
+        INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
+        CREATE SCHEMA c; CREATE SCHEMA c._checks;
+        CREATE VIEW c.out AS SELECT k, n, v FROM s.t;
+        COMMENT ON VIEW c.out IS '{\"grain\": \"one k\", \"key\": [\"k\"]}';
+        COMMENT ON COLUMN c.out.v IS '{\"required\": true}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        made.state_after_call.filters_broken[0]["rows"], 1,
+        "{:?}",
+        made.state_after_call
+    );
+    let then = made.snapshot_id.unwrap();
+    let loaded = l.load("k,n,v\n1,a,0.2\n2,b,0.3\n3,c,0.1\n").await;
+    // the load touched the source's table: the output above it is in the answer only if it broke
+    assert!(loaded.state_after_call.views_broken.is_empty());
+    assert_eq!(
+        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked")
+            .await[0]["n"],
+        0
+    );
+    let missing = "SELECT count(*) AS n FROM c.out";
+    assert_eq!(
+        l.rows(&format!("{missing} WHERE v IS NULL")).await[0]["n"],
+        0
+    );
+    assert_eq!(
+        l.rows(&format!("{missing} AT (VERSION => {then}) WHERE v IS NULL"))
+            .await[0]["n"],
+        1
+    );
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM gloss.contract_state WHERE contract = 'c'")
+            .await[0]["n"],
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_names_them() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "an output and a check on it", "
+        CREATE SCHEMA c; CREATE SCHEMA c._checks;
+        CREATE VIEW c.out AS SELECT k, v FROM s.t;
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.out WHERE v IS NULL;
+        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"minor\"}}'").await.unwrap();
+    let answer = l
+        .write(
+            "agent:a",
+            "v is no longer delivered",
+            "ALTER TABLE s.t DROP COLUMN v",
+        )
+        .await
+        .unwrap();
+    let state = &answer.state_after_call;
+    // the output, and the check that reads the output
+    let broken: Vec<&str> = state
+        .views_broken
+        .iter()
+        .filter_map(|v| v["view"].as_str())
+        .collect();
+    assert!(
+        broken.contains(&"c.out") && broken.contains(&"c._checks.v_missing"),
+        "{state:?}"
+    );
+    let alarm = l.rows("FROM gloss.column_gone").await;
+    // the alarm names the view that names the column
+    assert!(
+        alarm
+            .iter()
+            .any(|a| a["view_name"] == "c.out" && a["column_name"] == "v"),
+        "{alarm:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_refused_a_fact_the_property_list_does_not_know_is_in_the_answer() {
+    let l = lake();
+    l.source().await;
+    let words = l
+        .write(
+            "agent:a",
+            "in words",
+            "COMMENT ON TABLE s.t IS 'what it is, in plain words'",
+        )
+        .await
+        .unwrap();
+    assert!(words.state_after_call.facts_not_understood.is_empty());
+    let fact = l.rows("SELECT property FROM gloss.fact_now WHERE schema_name = 's' AND part = '' AND object_name = 't' AND column_name = ''").await;
+    assert_eq!(fact[0]["property"], "description");
+    let wrong = l
+        .write(
+            "agent:a",
+            "a misspelt property and a value of the wrong type",
+            "COMMENT ON COLUMN s.t.n IS '{\"allowed_values\": 5, \"requierd\": true}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wrong.state_after_call.facts_not_understood.len(),
+        2,
+        "{:?}",
+        wrong.state_after_call
+    );
+    assert!(wrong.snapshot_id.is_some());
+    let fixed = l
+        .write(
+            "agent:a",
+            "corrected",
+            "COMMENT ON COLUMN s.t.n IS '{\"allowed_values\": [\"a\", \"b\"], \"required\": true}'",
+        )
+        .await
+        .unwrap();
+    assert!(fixed.state_after_call.facts_not_understood.is_empty());
+    assert_eq!(
+        fixed.state_after_call.filters_broken.len(),
+        1,
+        "{:?}",
+        fixed.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filter_may_name_another_column_of_the_row() {
+    let l = lake();
+    l.file("t.csv", "k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n");
+    l.source().await;
+    l.load("k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n").await;
+    let answer = l
+        .write(
+            "person:p",
+            "w may not be above v",
+            "COMMENT ON COLUMN s.t.w IS '{\"maximum\": {\"column\": \"v\"}}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.state_after_call.filters_broken[0]["rows"], 1,
+        "{:?}",
+        answer.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "a check", "
+        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
+        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}';
+        CREATE TABLE s.x (a BIGINT); COMMENT ON TABLE s.x IS '{\"description\": \"d\"}'").await.unwrap();
+    l.write(
+        "agent:a",
+        "the check names more",
+        "CREATE OR REPLACE VIEW s._checks.v_missing AS SELECT k, n FROM s.t WHERE v IS NULL",
+    )
+    .await
+    .unwrap();
+    l.write("agent:a", "a better name", "ALTER TABLE s.x RENAME TO y")
+        .await
+        .unwrap();
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM gloss.check_state WHERE object_name = 'v_missing'")
+            .await[0]["n"],
+        1
+    );
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.fact_now WHERE schema_name = 's' AND object_name = 'y' AND property = 'description'").await[0]["n"], 1);
+}
