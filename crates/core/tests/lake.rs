@@ -11,7 +11,7 @@ async fn a_new_lake_has_the_property_list_and_nothing_else() {
     let l = lake();
     assert_eq!(
         l.rows("SELECT count(*) AS n FROM gloss.property").await[0]["n"],
-        18
+        19
     );
     assert!(l.rows("FROM gloss.unit").await.is_empty());
     assert!(l.rows("FROM gloss.fact_now").await.is_empty());

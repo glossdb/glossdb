@@ -28,12 +28,12 @@ looking for.
 
 | A column is | Look for | State |
 |---|---|---|
-| a key | every row filled, no value twice | `key` on the build view or the output |
-| a reference to another table | values the other table does not hold | a check view |
+| a key | every row filled, no value twice (`gloss.key_candidate`, `gloss.key_repeats`) | `key` on the build view or the output |
+| a reference to another table | how far the two columns hold the same values (`gloss.value_overlap`), the values the other table does not hold (`gloss.orphans`) | `references` on the column |
 | a code | the list of values, new and missing ones | `allowed_values` on the column |
 | a date | its formats, its range, gaps between periods | `minimum` and `maximum` where a date outside them cannot be right |
 | an amount or a quantity | its unit, its sign, its smallest and largest value | `unit`; `minimum` and `maximum` where a value outside them cannot be right |
-| a text with a form (an id, a code of fixed length) | the forms it takes | `pattern` |
+| a text with a form (an id, a code of fixed length) | the forms it takes (`gloss.text_shape`) | `pattern` |
 
 A date is not a code. It groups and joins rows by time; do not list its
 values as allowed values.
@@ -41,8 +41,10 @@ values as allowed values.
 ## Filters
 
 A filter is stated on a column and holds per row: `required`,
-`allowed_values`, `minimum`, `maximum`, `pattern`. `minimum` and
-`maximum` take a value or another column of the row. No view of your
+`allowed_values`, `minimum`, `maximum`, `pattern`, `references`.
+`minimum` and `maximum` take a value or another column of the row.
+`references` is a relationship: the value is a value of another
+table's column, `{"table": "<schema>.<table>", "column": "<column>"}`. No view of your
 own is needed. The table's row view gives every row with the filters it
 breaks, and the answer to a call that touched the table counts them.
 

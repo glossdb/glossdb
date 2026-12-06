@@ -40,19 +40,30 @@ Everything has its place:
    is typed in the build view, as the skill `quality` says.
 2. **Shape in the contract's views, over the sources' tables.** A view
    is not stored: it shows the sources as they stand.
-3. **Whatever shapes a value is a stated fact.** A unit, a code
-   mapping, which rows are in and which are out: what the data does not
-   show and its owner could decide otherwise. State it on the column or
-   the view it belongs to, with a property of `gloss.property`; add a
-   row there for a property of your own. What a read of the data shows
-   is not repeated as a fact.
+3. **Whatever shapes a value is a stated fact.** A unit, which rows
+   are in and which are out: what the data does not show and its owner
+   could decide otherwise. State it on the column or the view it
+   belongs to, with a property of `gloss.property`; add a row there for
+   a property of your own. What a read of the data shows is not
+   repeated as a fact.
+
+   **Measure before you join or fill.** A column of the output is
+   filled from a source column that holds its values, or through a
+   table that relates the two. Measure it:
+   `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)`
+   says how far two columns hold the same values. Where a source's
+   values are not the contract's values and no delivered table relates
+   them, the source does not deliver that column. Do not bridge the two
+   with rules of your own (keywords, patterns, a list you typed): that
+   states a link the data does not hold. Leave the column empty, say
+   what you measured, and ask the owner where the value comes from.
 4. **State the filters, and write the checks filters cannot say.** A
    list of codes is `allowed_values`, a column that is never empty is
    `required`, a smallest or largest possible value is `minimum` or
-   `maximum`, the form of a text is `pattern`: on the source's column
-   as much as on the output's. Write a check for every other rule the
-   target requires: a key that must stay unique, a reference to another
-   table, a total that must agree between two tables, a month that must
+   `maximum`, the form of a text is `pattern`, a reference to another
+   table is `references`: on the source's column as much as on the
+   output's. Write a check for every other rule the target requires: a
+   key that must stay unique, a total that must agree between two tables, a month that must
    not be missing. The skill `quality` has the forms.
 5. **Read each call's answer.** `state_after_call` is the state of what
    the call touched: the checks, the filters broken, the facts not

@@ -67,9 +67,11 @@ state everything that holds.
 COMMENT ON COLUMN <source>.<table>.<column> IS '{"description": "<what it means>", "required": true}';
 ```
 
-Five properties are filters on a column's values: `required`, `allowed_values`,
-`minimum`, `maximum`, `pattern`. `minimum` and `maximum` take a value or another column
-of the row: `{"column": "<other column>"}`. Each table and each output view with a
+Six properties are filters on a column's values: `required`, `allowed_values`,
+`minimum`, `maximum`, `pattern`, `references`. `minimum` and `maximum` take a value or
+another column of the row: `{"column": "<other column>"}`. `references` states a
+relationship: `{"table": "<schema>.<table>", "column": "<column>"}` says that a value of
+this column is a value of that one, and a row whose value finds none breaks it. Each table and each output view with a
 filter has a row view, `<schema>._checks.<table>_checked`: every row, and in `breaks` the
 filters it breaks.
 
@@ -139,6 +141,25 @@ Read the rest when you need it. The columns of each read:
 | `gloss.odcs`: each contract as an Open Data Contract Standard document | `contract, document` |
 | `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
+
+Reads on a table, for measuring before you assume. Each takes a table by its name in
+quotes and a column by its name.
+
+| Read | Gives |
+|---|---|
+| `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, and a few values of each side alone |
+| `gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the values of the first column the second does not hold, with their rows |
+| `gloss.key_candidate('<schema>.<table>')` | the columns filled in every row with no value twice |
+| `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns in brackets |
+| `gloss.text_shape('<schema>.<table>')` | per text column: how many values read as empty, as a number, as a date by family of formats, and the commonest shapes of the rest |
+| `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
+
+```sql read
+FROM gloss.key_candidate('<source>.<table>');
+FROM gloss.key_repeats('<source>.<table>', <key>);
+FROM gloss.text_shape('<source>.<table>');
+FROM gloss.value_overlap('<source>.<table>', <column>, '<source>.<table>', <column>);
+```
 
 `part` is `''`, `_build` or `_checks`. A comment on a schema goes into
 `gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.

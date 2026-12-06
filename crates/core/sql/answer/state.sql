@@ -17,7 +17,11 @@ WHERE EXISTS (FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name
 UNION ALL
 SELECT 'filters_broken', concat_ws('.', o.schema_name, o.object_name),
        'SELECT unnest(breaks) AS measure, count(*) AS value FROM ' || gloss.sql_name(o.schema_name, '_checks', o.object_name || '_checked') || ' GROUP BY 1 ORDER BY 1'
-FROM o WHERE o.part = '' AND EXISTS (FROM gloss.object v WHERE v.live AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_checks', o.object_name || '_checked'))
+FROM (SELECT schema_name, object_name FROM o WHERE part = ''
+      UNION  -- and the tables with a relationship to what the call touched
+      SELECT e.schema_name, regexp_replace(e.object_name, '_checked$', '') FROM gloss.edge e JOIN o ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name)
+      WHERE e.part = '_checks' AND e.object_name LIKE '%\_checked' ESCAPE '\') o
+WHERE EXISTS (FROM gloss.object v WHERE v.live AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_checks', o.object_name || '_checked'))
 UNION ALL
 -- a fact on what the call touched whose property or value the property list does not know
 SELECT DISTINCT 'facts_not_understood', concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name),

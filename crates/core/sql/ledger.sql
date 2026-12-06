@@ -13,7 +13,8 @@ INSERT INTO gloss.property VALUES
   ('allowed_values', 'ARRAY', 'filter: the values a column may take'),
   ('minimum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the smallest value; or {"column": c}'),
   ('maximum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the largest value; or {"column": c}'),
-  ('pattern', 'VARCHAR', 'filter: a regular expression the text matches');
+  ('pattern', 'VARCHAR', 'filter: a regular expression the text matches'),
+  ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
 -- A question shows a `form` (fields to settle) or a `proposal` (a table, column by column), or neither.
 CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
 -- `value`: the fields a person settled, or what they changed in a proposed table.

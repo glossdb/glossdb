@@ -270,3 +270,66 @@ async fn a_name_of_a_with_clause_is_not_something_a_view_reads() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!(read[0]["in_object"], "t");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side() {
+    let l = lake();
+    l.source().await;
+    let made = l
+        .write(
+            "agent:a",
+            "n refers to the codes",
+            "
+        CREATE TABLE s.c AS SELECT unnest(['a', 'b']) AS n;
+        COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"n\"}}'",
+        )
+        .await
+        .unwrap();
+    let state = &made.state_after_call;
+    assert!(state.facts_not_understood.is_empty(), "{state:?}");
+    // the source's rows hold a, b and c: one finds no code
+    assert_eq!(state.filters_broken.len(), 1, "{state:?}");
+    assert_eq!(state.filters_broken[0]["rows"], 1);
+    // the other side changes: the answer of that call gives the relationship's state
+    let fixed = l
+        .write("agent:a", "a code more", "INSERT INTO s.c VALUES ('c')")
+        .await
+        .unwrap();
+    assert!(
+        fixed.state_after_call.filters_broken.is_empty(),
+        "{:?}",
+        fixed.state_after_call
+    );
+    // and as of the snapshot before that call, the row is still marked
+    let then = fixed.snapshot_id.unwrap() - 1;
+    let was = l
+        .rows(&format!(
+            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._checks.t_checked AT (VERSION => {then})"
+        ))
+        .await;
+    assert_eq!(was[0]["n"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reads_on_a_table_measure_whether_two_columns_relate_and_what_could_be_a_key() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "codes",
+        "CREATE TABLE s.c AS SELECT unnest(['a', 'b', 'z']) AS n",
+    )
+    .await
+    .unwrap();
+    let overlap = l.rows("FROM gloss.value_overlap('s.t', n, 's.c', n)").await;
+    assert_eq!(overlap[0]["shared_values"], 2);
+    assert_eq!(overlap[0]["a_rows_outside"], 1);
+    let orphans = l.rows("FROM gloss.orphans('s.t', n, 's.c', n)").await;
+    assert_eq!(orphans.len(), 1);
+    let keys = l
+        .rows("SELECT column_name FROM gloss.key_candidate('s.t') ORDER BY 1")
+        .await;
+    assert!(keys.iter().any(|r| r["column_name"] == "k"), "{keys:?}");
+    assert!(l.rows("FROM gloss.key_repeats('s.t', k)").await.is_empty());
+    assert!(!l.rows("FROM gloss.text_shape('s.t')").await.is_empty());
+}

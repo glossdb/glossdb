@@ -18,7 +18,7 @@ pub const OWN: &str = "gloss";
 
 /// Open the lake. A new lake gets the server's own tables, views and macros.
 pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error> {
-    let files = [sql!("ledger"), sql!("views")];
+    let files = [sql!("ledger"), sql!("views"), sql!("reads")];
     Db::open(
         catalog,
         data_path,

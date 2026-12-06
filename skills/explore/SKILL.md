@@ -42,9 +42,12 @@ SELECT column_name, column_type, null_percentage, approx_unique, min, max FROM (
    `SELECT <column>, count(*) … GROUP BY 1 ORDER BY 2 DESC`.
 4. A candidate key is filled in every row and holds no value twice:
    `SELECT <key>, count(*) … GROUP BY ALL HAVING count(*) > 1` returns
-   nothing.
+   nothing. On a loaded table: `gloss.key_candidate`, `gloss.key_repeats`.
 5. Whether a column refers to another table: count its values that the
-   other table's key does not hold.
+   other table's key does not hold. On loaded tables:
+   `gloss.value_overlap` and `gloss.orphans`. Two columns that share
+   few values do not relate, whatever their names say.
+6. What a text column holds, on a loaded table: `gloss.text_shape`.
 
 A table that is already loaded is looked at the same way, by its name.
 The skill `quality` says how a finding becomes a stated fact and a

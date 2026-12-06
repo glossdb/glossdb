@@ -71,6 +71,12 @@ CREATE MACRO gloss.breaks_allowed_values(v, stated, r := NULL) AS v IS NOT NULL 
 CREATE MACRO gloss.breaks_minimum(v, stated, r := NULL) AS v < cast_to_type(gloss.bound(stated, r), v);
 CREATE MACRO gloss.breaks_maximum(v, stated, r := NULL) AS v > cast_to_type(gloss.bound(stated, r), v);
 CREATE MACRO gloss.breaks_pattern(v, stated, r := NULL) AS NOT regexp_matches(v::VARCHAR, stated->>'$');
+-- A relationship reads another table, so the row view holds it as a query of its own and no macro: the table a
+-- stated `references` names, by its parts.
+CREATE MACRO gloss.referenced(stated) AS {
+  'schema_name': string_split(stated->>'table', '.')[1],
+  'part': CASE WHEN len(string_split(stated->>'table', '.')) > 2 THEN string_split(stated->>'table', '.')[2] ELSE '' END,
+  'object_name': string_split(stated->>'table', '.')[-1]};
 
 -- For people and agents: each check with its rule, and the statement that gives its state when it is run.
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
@@ -92,7 +98,7 @@ WHERE q.id NOT IN (SELECT question_id FROM gloss.decision);
 -- row view marks the rows that break it. assumed: an agent stated it and nothing watches it.
 CREATE VIEW gloss.term AS
 SELECT f.schema_name, f.object_name, f.column_name, f.property, f.value, f.author, f.reason, d.value->>'$' AS decision,
-       CASE WHEN f.author LIKE 'person:%' OR d.value IS NOT NULL THEN 'decided' WHEN 'breaks_' || f.property IN (SELECT function_name FROM duckdb_functions() WHERE schema_name = 'gloss') AND f.column_name <> '' THEN 'measured' ELSE 'assumed' END AS basis
+       CASE WHEN f.author LIKE 'person:%' OR d.value IS NOT NULL THEN 'decided' WHEN ('breaks_' || f.property IN (SELECT function_name FROM duckdb_functions() WHERE schema_name = 'gloss') OR f.property = 'references') AND f.column_name <> '' THEN 'measured' ELSE 'assumed' END AS basis
 FROM gloss.fact_now f
 SEMI JOIN (FROM gloss.fact_now WHERE property = 'purpose' AND object_name = '') c USING (schema_name)
 LEFT JOIN gloss.fact_now d ON d.property = 'decision' AND (d.schema_name, d.part, d.object_name, d.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
@@ -161,7 +167,7 @@ WHERE p.schema_name <> 'gloss' GROUP BY p.schema_name, p.part, n.object_name;
 
 -- The graph: who reads whom. One row per live view and each table or view its text names, from the engine's
 -- parser. A name without a schema is in the view's own; a first part that is no catalog is a schema with a part
--- (`<schema>._build.<view>`). A row view of ours reads its table; its text is not parsed.
+-- (`<schema>._build.<view>`). A row view of ours reads its table and the tables of its relationships; its text is not parsed.
 CREATE VIEW gloss.edge AS
 FROM (
 SELECT o.schema_name, o.part, o.object_name,
@@ -175,7 +181,11 @@ WHERE o.live AND o.schema_name <> 'gloss' AND NOT (o.part = '_checks' AND o.obje
 WHERE EXISTS (FROM gloss.object x WHERE x.live AND (x.schema_name, x.part, x.object_name) = (e.in_schema, e.in_part, e.in_object))
 UNION ALL
 SELECT schema_name, part, object_name, schema_name, '', regexp_replace(object_name, '_checked$', '')
-FROM gloss.object WHERE live AND kind = 'view' AND part = '_checks' AND object_name LIKE '%\_checked' ESCAPE '\';
+FROM gloss.object WHERE live AND kind = 'view' AND part = '_checks' AND object_name LIKE '%\_checked' ESCAPE '\'
+UNION ALL
+-- and the tables its stated relationships name
+SELECT f.schema_name, '_checks', f.object_name || '_checked', gloss.referenced(f.value).schema_name, gloss.referenced(f.value).part, gloss.referenced(f.value).object_name
+FROM gloss.fact_now f WHERE f.property = 'references' AND f.part = '' AND f.column_name <> '' AND json_type(f.value) = 'OBJECT';
 
 -- The graph, followed to the end: everything a view reads, through every view between, and the view itself.
 -- The edges are worked out once per query; every question about what depends on what is a join on this.

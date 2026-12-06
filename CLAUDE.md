@@ -60,6 +60,11 @@ steps share is in temporary tables under the prefix `_gloss_`.
 
 ## How we work
 
+- **Nothing an agent or a person can use is deleted without an inventory.** Before a
+  simplification removes a read, a check or a function, list what each gave and put the
+  list to the project lead. Simpler means less code for the same use, not fewer uses.
+  The industry's standard tests stay: unique, not null, accepted values, relationships.
+
 - **From the plan.** Product code is written for the step in hand in
   `.claude/plans/plan.md`. A step's first commit deletes the tests of
   what changes; it ends with the feature working as an agent or a
