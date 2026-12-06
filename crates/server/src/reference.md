@@ -109,7 +109,8 @@ SELECT count(*) AS rows_found FROM <source>._checks.<check>;
 SELECT count(*) AS rows_found FROM <source>._checks.<check> AT (VERSION => <snapshot_id>);
 ```
 
-A row view (`…_checked`) is read as of now only.
+A row view (`…_checked`) as of a snapshot gives the filters stated then on the rows of
+then.
 
 The answer to a `write` is `{snapshot_id, rows_changed, state_after_call,
 failed_after_call}`. `state_after_call` is the state, computed now, of what the call

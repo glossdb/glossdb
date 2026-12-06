@@ -38,7 +38,7 @@ so.
 | Is a view built on a column that is gone? | `gloss.column_gone` |
 | Is a stated fact not understood? | `gloss.fact_shape` |
 | Who changed what, and why? | `lake.snapshots()`: author, message, what changed |
-| How was it at an earlier time? | `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` for a table, an output or a check |
+| How was it at an earlier time? | `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` for a table, an output, a check or a row view |
 
 ```sql read
 SELECT object_name, column_name, property, value, author, reason, decision, basis FROM gloss.term WHERE schema_name = '<contract>';

@@ -26,7 +26,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 |---|---|
 | A load is asked for (`INSERT INTO gloss.load`; think of a cron job) | reads the source's files into its tables (merge by the stated key, or append; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
-| An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came or went; then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
+| An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
@@ -116,10 +116,6 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    checks that name it. Not timed on large tables. Views further away are only asked
    whether the engine still accepts them; their numbers are computed when read.
 2. The benchmark's call is slower on 100 tables than on 1,000; not looked into.
-3. **A row view cannot be read as of a snapshot.** A table, an output view and a check
-   can (run). The row view reads the stated filters from the lake's own record, and the
-   engine has no time travel there: it answers with an error. The rows that broke a
-   filter at a past load are not readable today. In the backlog.
 
 ## Looked at and not used
 

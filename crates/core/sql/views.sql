@@ -137,12 +137,6 @@ SELECT c.schema_name AS contract, json_merge_patch('{}', json_object(
          'slaProperties', c.s->'sla', 'schema', tbl.schema)) AS document
 FROM said c LEFT JOIN tbl USING (schema_name) WHERE c.object_name = '';
 
--- The filters stated on a table's columns, by 'column.property'. Read when a query runs, so a filter that is
--- stated, changed or withdrawn takes effect without rewriting anything.
-CREATE MACRO gloss.stated(s, o) AS (
-  SELECT map_from_entries(list((column_name || '.' || property, value)))
-  FROM gloss.fact_now WHERE schema_name = s AND part = '' AND object_name = o AND column_name <> '');
-
 -- The snapshot that last changed what a name stands for: a table's rows, shape or comment, a view's query, the
 -- name coming or going. `own` leaves out what the server's runs wrote. Of the lake's snapshots, only those after
 -- the oldest last run are read: before it, every source and contract was up to date.

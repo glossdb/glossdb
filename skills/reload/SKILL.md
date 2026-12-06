@@ -52,8 +52,9 @@ with a key. A table of history that lost rows, or master data that was
 rewritten whole, is a finding. A check that found nothing before and
 finds rows now is new in this delivery.
 
-A row view (`…_checked`) is read as of now only; compare a filter with
-the load before by its condition on the table `AT (VERSION => …)`.
+The rows that broke a filter before this load: the row view
+(`…_checked`) `AT (VERSION => …)`. It gives the filters stated then on
+the rows of then.
 
 ## What you may change
 

@@ -90,6 +90,9 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
             .await[0]["n"],
         0
     );
+    // the row view as of the snapshot that wrote it: the filter of then on the rows of then
+    let written = l.rows("SELECT max(snapshot_id) AS n FROM lake.snapshots() WHERE snapshot_id < (SELECT max(snapshot_id) FROM lake.snapshots() WHERE author = 'person:p')").await[0]["n"].as_i64().unwrap();
+    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked AT (VERSION => {written})")).await[0]["n"], 1);
     let missing = "SELECT count(*) AS n FROM c.out";
     assert_eq!(
         l.rows(&format!("{missing} WHERE v IS NULL")).await[0]["n"],
