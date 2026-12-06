@@ -83,13 +83,31 @@ async fn answers(lake: &Lake, person: &str) -> Result<Vec<(String, Value)>, Stri
 
 /// The table as it stands in the lake, or none where no such table is.
 pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Proposal>, String> {
+    // a table or a view directly in a schema; the engine names its columns and their types
+    let Some((schema, name)) = table.split_once('.') else {
+        return Ok(None);
+    };
+    let there = rows(
+        lake,
+        person,
+        &format!(
+            "SELECT 1 AS there FROM gloss.object WHERE live AND part = '' AND schema_name = {} AND object_name = {}",
+            quoted(schema),
+            quoted(name)
+        ),
+    )
+    .await?;
+    if there.is_empty() {
+        return Ok(None);
+    }
+    let named = |part: &str| format!("\"{}\"", part.replace('"', "\"\""));
     let declared = rows(
         lake,
         person,
         &format!(
-            "SELECT column_name, column_type AS data_type FROM gloss.column_now \
-             WHERE part = '' AND schema_name || '.' || object_name = {} ORDER BY column_order",
-            quoted(table)
+            "SELECT column_name, column_type AS data_type FROM (DESCRIBE {}.{})",
+            named(schema),
+            named(name)
         ),
     )
     .await?;

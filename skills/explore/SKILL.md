@@ -1,65 +1,60 @@
 ---
 name: explore
-description: Look at sources and at what the lake already holds before anything is built - which files a source has, what a table contains, what is already stated, checked and asked. Use first in a lake you do not know, or before proposing what to build.
+description: Look at sources and at what the lake already holds before anything is built - which files a source has, what a table contains, what is already stated, checked and asked. Use first in a lake you do not know, and before you agree or build.
 ---
 
 # Explore
 
-Exploring changes nothing that others rely on. Its result is a
-proposal: what could be built, from which sources, and what is unclear.
+Exploring changes nothing that others rely on. It runs in `read` calls.
+Its result is a proposal: what could be built, from which sources, and
+what is unclear.
 
 ## What the lake already holds
 
 Read before you load. Another session may have done the work.
 
-```sql
-SELECT name, location, description FROM gloss.source;
-SELECT schema_name, table_name FROM gloss.catalog_tables WHERE schema_name NOT LIKE 'gloss%' AND schema_name <> 'main';
-SELECT subject, key, value, reason, actor_kind, decision_id FROM gloss.statement ORDER BY stated_at;
-SELECT * FROM gloss.check_state;
-SELECT * FROM gloss.output;
-SELECT * FROM gloss.question_open;
-SELECT * FROM gloss.column_without_check;
+```sql read
+SELECT schema_name, comment FROM gloss.schema_comment;
+SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND schema_name <> 'gloss';
+SELECT schema_name, part, object_name, column_name, property, value, author, reason FROM gloss.fact_now;
+FROM gloss.check_state;
+FROM gloss.question_open;
+FROM gloss.unit;
 ```
+
+`gloss.check_state` gives each check with the query that returns its
+state (`run`): run it to see the rows the check finds now.
 
 ## What a source holds
 
-A file is read by a load, never by a query (`doc://glossdb/reference.md`,
-"Loading a file").
+A `read` call may look at a file directly. Nothing is stored.
 
-1. Declare the source once (`gloss.source`) and create its schema
-   with its parts: `<source>`, `<source>._build`, `<source>._checks`.
-   A source's loads are views in `<source>._build`, and each fills a
-   table directly in `<source>`.
-2. Load the list of its files: a load over `glob('<location>/**')`.
-3. Load the texts that describe the data (`read_text`), and read them
-   before the data.
-4. Load a file only to look at it when its name and description do not
-   say enough. A load is kept and has a history; do not load what you
-   will not need.
+```sql read
+DESCRIBE FROM read_csv('<file>');
+SELECT column_name, column_type, null_percentage, approx_unique, min, max FROM (SUMMARIZE FROM read_csv('<file>'));
+```
 
-## Looking at a table
+1. List the files first (`SELECT file FROM glob('<folder>/**')`), and
+   read the texts that describe the data (`read_text`) before the data.
+2. Look at a file only when its name and description do not say enough.
+3. Counts before rows: `count(*)`, `count(DISTINCT <column>)`,
+   `count(*) FILTER (WHERE <column> IS NULL)`. For a coded column:
+   `SELECT <column>, count(*) … GROUP BY 1 ORDER BY 2 DESC`.
+4. A candidate key is filled in every row and holds no value twice:
+   `SELECT <key>, count(*) … GROUP BY ALL HAVING count(*) > 1` returns
+   nothing.
+5. Whether a column refers to another table: count its values that the
+   other table's key does not hold.
 
-- `DESCRIBE <schema>.<table>`, then counts, not rows:
-  `SELECT count(*), count(DISTINCT <column>), count(*) FILTER (WHERE <column> IS NULL)`.
-- `gloss.measurement` already holds `row_count` and, per column,
-  `null_values`, `distinct_values` and, for numbers, `sum`, `min` and
-  `max`.
-- Text columns that should be numbers or dates:
-  `SELECT * FROM gloss.text_shape('<schema>.<table>')`.
-- For a coded column: `SELECT <column>, count(*) … GROUP BY 1 ORDER BY 2 DESC`.
-- Candidate keys: `SELECT * FROM gloss.key_candidate`.
-- Whether a column refers to another table:
-  `SELECT * FROM gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)`.
-
-The skill `quality` says how a finding becomes a statement and a check.
+A table that is already loaded is looked at the same way, by its name.
+The skill `quality` says how a finding becomes a stated fact and a
+check.
 
 ## What you leave
 
 Say what you found in your answer: the sources, what each could give,
-and what only a person can settle: what neither the data nor a
-document you hold decides, and what changes a result someone relies
-on. Such a question goes into the lake (`gloss.question`), with the
-columns it concerns and what the data shows. Whatever you make while looking
-stays in the source's `_build`. Build nothing yet: building follows the
-skill `build`.
+and what only a person can settle: what neither the data nor a document
+you hold decides, and what changes a result someone relies on. Such a
+question goes into the lake (`gloss.question`), with the columns it
+concerns and what the data shows. Build nothing yet: building follows
+the skill `build`.

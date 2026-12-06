@@ -110,9 +110,9 @@ fn card_tools() -> Vec<Tool> {
          [\"<field>\"]}`, with `string`, `number`, `integer`, `boolean`, a choice (`enum`) or \
          several (`array` of `enum`); a field's `default` is what you would assume. One choice \
          field, or one `boolean` for a yes/no, is answered with one click. (2) `proposal`: the \
-         name of a table you declared, `<schema>.<table>`. The card shows it column by column \
+         name of a table or of an output view, `<schema>.<name>`. The card shows it column by column \
          with what you stated about each, and the person keeps, leaves out, renames or remarks \
-         on each column and says what is missing. Use it for a table and its columns; it needs \
+         on each column and says what is missing. Use it for an output and its columns; it needs \
          no form. (3) Neither: the person answers in their own words. Every question lets the \
          person write a remark or say that they do not know, so add no field for that. Write \
          for a person: no ids. Each answer is their decision in `gloss.decision`: `value` \

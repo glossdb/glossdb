@@ -1,6 +1,6 @@
 ---
 name: reload
-description: Load the next delivery of a source into a model that already exists and say whether it can be trusted - run each load again, read what changed, what the checks say and which measures moved. Use when new files replaced the old ones, or on a regular refresh.
+description: Load the next delivery of a source into a model that already exists and say whether it can be trusted - ask for the load, read what the answer shows, compare with the load before. Use when new files arrived for a source that is already built.
 ---
 
 # Reload
@@ -11,60 +11,58 @@ it be trusted?
 
 ## Load
 
-Every load of the lake is run again by a row in `gloss.load`
-(`doc://glossdb/reference.md`, "Loading a file"):
+A source's files are read again by a row in `gloss.load`. Several
+sources may go in one call.
 
 ```sql
-SELECT DISTINCT l.source AS load_view, l.subject AS table_kept
-FROM gloss.lineage l
-WHERE l.source_kind = 'query'
-  AND EXISTS (SELECT 1 FROM gloss.lineage f WHERE f.subject = l.source AND f.source_kind = 'file');
+INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
 ```
 
-Many loads may go in one call. The server then brings every table
-that reads them up to date and runs the checks.
+Note the `snapshot_id` of the answer: the tables as they were before
+this load are read `AT (VERSION => <that snapshot_id>)`.
 
 ## Read what the call answers
 
-- `changed`: per table the rows inserted, deleted and updated. A row
-  the source no longer delivers is deleted from a table with a key: a
-  hard delete, and the count is the only place it shows. Ask of
-  each: is this what a delivery of this kind should change? A table of
-  history that lost rows, or master data that was rewritten whole, is
-  a finding.
-- `checks_not_green`: read the rows of each
-  (`SELECT * FROM <check view>`), the `critical` ones first. One
-  marked `untested` was written in the lake and tested by nobody: say
-  so where you report it. The lake's own are among them: a
-  stated relationship with rows that find no row on the other side, a
-  required column with empty values, a code outside its stated list. Compare with the run before
-  (`gloss.check_result`): what is new in this delivery?
-- `moved`: the measures that moved furthest. `gloss.drift` has all of
-  them. A sum that jumped, a column that became empty, a count of
-  distinct codes that grew: look at the rows behind it.
+- `failed_after_call`: a load the engine stopped, with its message. The
+  table is as it was. A key that is in the file twice and a value that
+  does not convert are findings about the delivery: report them, do
+  not loosen the build view to get the file in.
+- `state_after_call.checks`: the checks that name a table the load
+  filled, with the rows each finds. Read the rows of those that find
+  any, the `critical` ones first (`severity` in `gloss.check_state`).
+- `state_after_call.filters_broken`: per table and filter, the rows
+  that break it. The row view has the rows.
+- `state_after_call.views_broken`: a view the engine no longer accepts,
+  for example because a column is gone from the delivery.
 
-## Find the cause before you report
+A check of a contract that reads the source through an output is not in
+the answer: run its query (`run` in `gloss.check_state`).
 
-For a check that is not green or a measure that moved, lineage says
-where the values come from: the loaded columns and the stated facts
-in them.
+## Compare with the load before
 
-```sql
-SELECT role, source_kind, source, source_key FROM gloss.lineage
-WHERE subject = '<schema>.<table>.<column>';
+```sql read
+SELECT count(*) AS rows_now FROM <source>.<table>;
+SELECT count(*) AS rows_before FROM <source>.<table> AT (VERSION => <snapshot_id>);
+SELECT count(*) AS rows_found_before FROM <source>._checks.<check> AT (VERSION => <snapshot_id>);
 ```
 
-Then compare the loaded table with itself before the load:
-`SELECT … FROM <table> AT (VERSION => <snapshot before>)`.
+Ask of each difference: is this what a delivery of this kind should
+change? A row the source no longer delivers is deleted from a table
+with a key. A table of history that lost rows, or master data that was
+rewritten whole, is a finding. A check that found nothing before and
+finds rows now is new in this delivery.
+
+A row view (`…_checked`) is read as of now only; compare a filter with
+the load before by its condition on the table `AT (VERSION => …)`.
 
 ## What you may change
 
-- Add a check where the delivery shows something no check covers
-  (the skill `quality`).
-- A loaded column that changed its type, or a new text in a column of
-  numbers: `gloss.text_shape('<source>.<table>')` shows what it holds.
-- A value that belongs to the delivery, such as the date it runs up
-  to, is a stated fact; state the new value with its reason.
+- Add a filter or a check where the delivery shows something nothing
+  covers (the skill `quality`).
+- A column that is new in the file is added to the table. Say what it
+  means, or ask.
+- A value that belongs to the delivery, such as the date it runs up to,
+  is a stated fact; state the new value with its reason.
 - Change no rule of the model to make a check green. A rule changes
   when a person decides it: put the question (`gloss.question`).
 

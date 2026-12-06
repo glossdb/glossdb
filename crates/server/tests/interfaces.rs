@@ -196,3 +196,26 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .await;
     assert_eq!(read["results"][0][0]["n"], 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_shows_an_output_view_column_by_column_with_what_is_stated() {
+    let s = served();
+    let made = "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT, n VARCHAR); CREATE SCHEMA c; \
+                CREATE VIEW c.o AS SELECT a, n FROM s.t; COMMENT ON COLUMN c.o.n IS '{\"description\": \"d\"}'; \
+                INSERT INTO gloss.question (id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
+    assert_eq!(
+        s.post("/write?reason=proposed", made).await.0,
+        StatusCode::OK
+    );
+    let card = Request::post("/card/tool")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"name": "card", "arguments": {"path": "ask", "method": "GET"}}).to_string(),
+        ));
+    let (_, shown) = s.send(card.unwrap()).await;
+    let html = shown["structuredContent"]["html"].as_str().unwrap();
+    assert!(
+        html.contains("data-column=\"a\"") && html.contains("data-column=\"n\""),
+        "{html}"
+    );
+}
