@@ -1,4 +1,4 @@
--- Generates the reads that give a call its fresh result: for each check the call created or replaced, and
+-- Generates the reads that give a call its fresh result: for each table and output it touched, its rows; for each check the call created or replaced, and
 -- each check that names a table or view the call touched, the rows it finds; for each table or output view it touched, the rows that break
 -- each stated filter, from its row view. What the call touched is DuckLake's record of its snapshot and of the
 -- snapshots of the server's work after it: a load's tables are filled there.
@@ -14,6 +14,15 @@ FROM (SELECT schema_name, part, object_name FROM o
       UNION  -- and the views that name what the call touched
       SELECT e.schema_name, e.part, e.object_name FROM gloss.edge e JOIN o ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name)) o
 WHERE EXISTS (FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND (f.schema_name, f.part, f.object_name) = (o.schema_name, o.part, o.object_name))
+UNION ALL
+-- each table and output the call touched: its rows, read to the end, and the filters stated on it
+SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
+       -- a view is read with every column, so that a value the engine cannot compute shows; a table is counted
+       'SELECT ''rows'' AS measure, count(*)' || CASE WHEN o.kind = 'view' THEN ' FILTER (WHERE hash(_gloss_t) IS NOT NULL)' ELSE '' END || ' AS value FROM '
+       || gloss.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t UNION ALL SELECT ''filters_stated'', '
+       || (SELECT count(*) FROM gloss.fact_now f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
+             AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
+FROM o WHERE o.part = ''
 UNION ALL
 SELECT 'filters_broken', concat_ws('.', o.schema_name, o.object_name),
        'SELECT unnest(breaks) AS measure, count(*) AS value FROM ' || gloss.sql_name(o.schema_name, '_checks', o.object_name || '_checked') || ' GROUP BY 1 ORDER BY 1'

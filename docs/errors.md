@@ -31,8 +31,9 @@ is a field beside the code.
 | A committed writing call | |
 |---|---|
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
-| `rows_changed` | per statement, the rows the engine changed |
-| `state_after_call` | computed now, not stored, for what the call touched. Four lists: |
+| `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
+| `state_after_call` | computed now, not stored, for what the call touched. Five lists: |
+| `.tables` | each table and output the call touched, a load's tables among them: `table`, `rows`, `filters_stated`, or `error` when the engine cannot read it to the end |
 | `.checks` | each check the call created or that names what it touched: `check`, `rows_found` or `error` |
 | `.filters_broken` | per touched table and stated filter that rows break: `table`, `filter`, `rows` |
 | `.facts_not_understood` | a stated fact whose property is not in the property list or whose value has the wrong type: `on`, `problem` |

@@ -11,6 +11,7 @@ pub fn answer(a: &Answer) -> Value {
         "snapshot_id": a.snapshot_id,
         "rows_changed": a.rows_changed,
         "state_after_call": {
+            "tables": a.state_after_call.tables,
             "checks": a.state_after_call.checks,
             "filters_broken": a.state_after_call.filters_broken,
             "facts_not_understood": a.state_after_call.facts_not_understood,

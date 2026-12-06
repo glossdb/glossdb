@@ -66,8 +66,10 @@ fn sql_tools() -> Vec<Tool> {
         "Run DuckDB SQL that changes the lake. The call is one transaction, stored whole or not at \
          all, with who called and `reason` in the lake's history. The answer is `{snapshot_id, \
          rows_changed, state_after_call, failed_after_call}`. `state_after_call` is the state, \
-         computed now, of what the call touched: `checks` (rows each check finds, or the engine's \
-         error), `filters_broken` (rows that break a stated filter), `facts_not_understood` (a \
+         computed now, of what the call touched: `tables` (the rows of each table and output, and \
+         how many filters are stated on it), `checks` (rows each check finds, or the engine's \
+         error), `filters_broken` (rows that break a stated filter; a table with filters stated \
+         and none here holds them all), `facts_not_understood` (a \
          comment's property or value the property list does not know), `views_broken` (views the \
          engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
          answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \

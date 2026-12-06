@@ -116,12 +116,18 @@ A row view (`…_checked`) as of a snapshot gives the filters stated then on the
 then.
 
 The answer to a `write` is `{snapshot_id, rows_changed, state_after_call,
-failed_after_call}`. `state_after_call` is the state, computed now, of what the call
+failed_after_call}`. `rows_changed` names each statement that changed rows, by its number
+from 1. The server's work after a call (a load, a row view) commits snapshots of its own,
+author `server`, so the ids of your calls are not consecutive. `state_after_call` is the state, computed now, of what the call
 touched:
 
+- `tables`: for each table and output the call touched, its `rows` and how many
+  `filters_stated` it has, or the engine's error when it cannot be read to the end. A
+  load's tables are here with the rows it loaded.
 - `checks`: for each check the call made or that names a table it touched, the rows it
   finds, or the engine's error.
-- `filters_broken`: per table and filter, the rows that break it.
+- `filters_broken`: per table and filter, the rows that break it. A table with filters
+  stated and no entry here holds them all.
 - `facts_not_understood`: a property that is not in `gloss.property`, or a value of
   another type than the property takes.
 - `views_broken`: each view above what the call touched that the engine no longer

@@ -42,8 +42,8 @@ pub struct Call {
 pub struct Answer {
     /// The snapshot the call committed. None: the call changed nothing.
     pub snapshot_id: Option<i64>,
-    /// Per statement, the rows the engine says it changed.
-    pub rows_changed: Vec<usize>,
+    /// Each statement that changed rows, by its number from 1, with the rows the engine says it changed.
+    pub rows_changed: Vec<Row>,
     /// The state, computed now and not stored, of what this call touched.
     pub state_after_call: State,
     /// What the server could not do after the call: a load the engine stopped, a row view it refused.
@@ -54,6 +54,9 @@ pub struct Answer {
 }
 #[derive(Debug, Default)]
 pub struct State {
+    /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
+    /// are stated on it, or the engine's error when it cannot be read to the end.
+    pub tables: Vec<Row>,
     /// Each check the call created, replaced or whose tables it touched: the rows it finds, or the engine's error.
     pub checks: Vec<Row>,
     /// Per table the call touched and stated filter: the rows that break it.
@@ -196,6 +199,17 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
             .map_err(|e| serde_json::Value::from(e.message));
         let got = |r: &Row, k: &str| r.get(k).cloned().unwrap_or_default();
         match (f.list.as_str(), read) {
+            ("tables", Ok(rows)) => state.tables.push(row(std::iter::once(("table", name))
+                .chain(rows.iter().filter_map(|r| {
+                    let value = got(r, "value");
+                    match got(r, "measure").as_str() {
+                        Some("rows") => Some(("rows", value)),
+                        Some("filters_stated") => Some(("filters_stated", value)),
+                        _ => None,
+                    }
+                }))
+                .collect())),
+            ("tables", Err(e)) => state.tables.push(row(vec![("table", name), ("error", e)])),
             ("checks", Ok(rows)) => state.checks.extend(rows.iter().map(|r| {
                 row(vec![
                     ("check", name.clone()),
@@ -226,7 +240,12 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
     }
     Ok(Answer {
         snapshot_id: snapshot,
-        rows_changed: rows,
+        rows_changed: rows
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(i, n)| row(vec![("statement", (i + 1).into()), ("rows", (*n).into())]))
+            .collect(),
         state_after_call: state,
         failed_after_call: s.rows(sql!("answer/failed"), &[])?,
         passes,

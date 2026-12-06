@@ -119,3 +119,25 @@ async fn a_call_that_records_a_question_starts_no_work() {
         0
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_answers_with_the_rows_of_its_tables_and_an_output_that_cannot_be_read_with_the_error()
+ {
+    let l = lake();
+    l.source().await;
+    let loaded = l.load("k,n,v\n1,a,0.2\n2,b,0.3\n").await;
+    let tables = &loaded.state_after_call.tables;
+    assert_eq!(tables.len(), 1, "{tables:?}");
+    assert_eq!(tables[0]["rows"], 2);
+    // a view the engine accepts and cannot read to the end: the answer carries the engine's error
+    let made = l
+        .write(
+            "agent:a",
+            "an output",
+            "CREATE SCHEMA c; CREATE VIEW c.out AS SELECT k, n::BIGINT AS n FROM s.t",
+        )
+        .await
+        .unwrap();
+    let out = &made.state_after_call.tables;
+    assert!(out.iter().any(|t| t.contains_key("error")), "{out:?}");
+}

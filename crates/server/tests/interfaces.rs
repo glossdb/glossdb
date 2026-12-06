@@ -77,7 +77,9 @@ async fn an_agent_writes_with_a_reason_and_reads_what_it_wrote() {
     let (failed, answer) = s.tool("write", json!({"statements": "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT); INSERT INTO s.t VALUES (1)", "reason": "a table"})).await;
     assert!(!failed, "{answer}");
     assert!(answer["snapshot_id"].is_i64());
-    assert_eq!(answer["rows_changed"][2], 1);
+    // only the statement that changed rows is named, by its number
+    assert_eq!(answer["rows_changed"], json!([{"statement": 3, "rows": 1}]));
+    assert_eq!(answer["state_after_call"]["tables"][0]["rows"], 1);
     assert!(answer["state_after_call"]["checks"].is_array());
     let of_call = format!(
         "SELECT author FROM lake.snapshots() WHERE snapshot_id = {}; FROM s.t",

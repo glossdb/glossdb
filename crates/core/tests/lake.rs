@@ -22,7 +22,15 @@ async fn a_new_lake_has_the_property_list_and_nothing_else() {
 async fn a_writing_call_is_one_snapshot_with_who_and_why() {
     let l = lake();
     let answer = l.write("agent:a", "why it was done", "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT, n VARCHAR); INSERT INTO s.t VALUES (1, 'x'), (2, NULL); COMMENT ON COLUMN s.t.n IS '{\"required\": true}'").await.unwrap();
-    assert_eq!(answer.rows_changed[2], 2);
+    assert_eq!(answer.rows_changed.len(), 1);
+    assert_eq!(answer.rows_changed[0]["statement"], 3);
+    assert_eq!(answer.rows_changed[0]["rows"], 2);
+    // the table the call touched: its rows and the filters stated on it
+    let table = &answer.state_after_call.tables[0];
+    assert_eq!(
+        (&table["rows"], &table["filters_stated"]),
+        (&2.into(), &1.into())
+    );
     let snapshot = answer.snapshot_id.unwrap();
     let commit = l
         .rows(
