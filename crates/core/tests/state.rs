@@ -46,6 +46,19 @@ async fn a_load_answers_with_the_checks_that_name_its_table() {
         CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
         COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
     let answer = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
+    let same = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
+    // a delivery that changed no row still answers with the state of the source's tables
+    assert_eq!(
+        number(
+            &same.state_after_call.checks,
+            "check",
+            "v_missing",
+            "rows_found"
+        ),
+        Some(2),
+        "{:?}",
+        same.state_after_call
+    );
     assert_eq!(
         number(
             &answer.state_after_call.checks,
