@@ -415,3 +415,65 @@ fn log(
         "call"
     );
 }
+
+/// The lake as an interface uses it: a writing call and a reading call.
+pub struct Lake {
+    db: Db,
+    mark: std::sync::Arc<Mark>,
+    calls: std::sync::atomic::AtomicU64,
+}
+
+impl Lake {
+    /// `catalog`: a `.ducklake` file or `postgres:…`; `data_path`: where the lake's files are.
+    pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Lake, Error> {
+        Ok(Lake {
+            db: open(catalog, data_path, limits)?,
+            mark: std::sync::Arc::new(Mark::new(1000)),
+            calls: 0.into(),
+        })
+    }
+
+    /// The caller's statements in one transaction with who and why; the answer says what the call left.
+    pub async fn write(
+        &self,
+        actor: &str,
+        reason: &str,
+        statements: &str,
+    ) -> Result<Answer, Error> {
+        let statements = self
+            .db
+            .pieces(statements)?
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        let number = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let c = Call {
+            actor: actor.to_string(),
+            reason: reason.to_string(),
+            id: format!("{}-{number}", std::process::id()),
+            statements,
+        };
+        let (mark, tries) = (std::sync::Arc::clone(&self.mark), self.db.limits.tries);
+        self.db.write(move |s| call(s, &c, tries, &mark)).await
+    }
+
+    /// The caller's statements in a read-only transaction: the rows of each. It ends when `caller` goes.
+    pub async fn read(
+        &self,
+        caller: glossdb_engine::Caller,
+        statements: &str,
+    ) -> Result<Vec<Vec<Row>>, Error> {
+        let statements: Vec<String> = self
+            .db
+            .pieces(statements)?
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        self.db.read(caller, move |s| read(s, &statements)).await
+    }
+
+    /// Take on no further call and wait for those that run.
+    pub async fn close(&self) {
+        self.db.close().await;
+    }
+}

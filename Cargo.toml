@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/engine"]
-# The interfaces are kept as they are and join the build again when the new core is there.
-exclude = ["crates/server"]
+members = ["crates/core", "crates/engine", "crates/server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -43,7 +41,6 @@ opt-level = 3
 # `preserve_order`: a JSON object keeps its authored key order, so a
 # comment reads back as it was written.
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
-serde_stacker = "0.1"
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json, parquet and icu (time zones) extensions. The lake extension
 # (ducklake) is DuckDB's own loadable file. Nothing of ours is loaded

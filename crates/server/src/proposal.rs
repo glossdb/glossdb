@@ -6,9 +6,8 @@
 
 use serde_json::{Map, Value, json};
 
-use glossdb_core::{Actor, Lake};
+use glossdb_core::Lake;
 
-use crate::CallLog;
 use crate::card::{quoted, rows};
 
 /// One column as declared and stated.
@@ -63,16 +62,11 @@ fn plain(value: &Value) -> String {
 /// What a person answered on each table put before them, the newest
 /// answer of each: its table and its value, which holds what they were
 /// shown.
-async fn answers(
-    lake: &Lake,
-    log: &CallLog,
-    person: &Actor,
-) -> Result<Vec<(String, Value)>, String> {
+async fn answers(lake: &Lake, person: &str) -> Result<Vec<(String, Value)>, String> {
     let decided = rows(
         lake,
-        log,
         person,
-        "SELECT q.proposal AS tbl, arg_max(d.value, d.stated_at) AS value \
+        "SELECT q.proposal AS tbl, arg_max(d.value, d.snapshot_id) AS value \
          FROM gloss.question q JOIN gloss.decision d ON d.question_id = q.id \
          WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
          GROUP BY q.proposal",
@@ -88,20 +82,13 @@ async fn answers(
 }
 
 /// The table as it stands in the lake, or none where no such table is.
-pub async fn read(
-    lake: &Lake,
-    log: &CallLog,
-    person: &Actor,
-    table: &str,
-) -> Result<Option<Proposal>, String> {
+pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Proposal>, String> {
     let declared = rows(
         lake,
-        log,
         person,
         &format!(
-            "SELECT column_name, data_type FROM gloss.catalog_columns \
-             WHERE database_name = current_database() \
-               AND gloss.subject(schema_name, table_name, NULL) = {} ORDER BY column_index",
+            "SELECT column_name, column_type AS data_type FROM gloss.column_now \
+             WHERE part = '' AND schema_name || '.' || object_name = {} ORDER BY column_order",
             quoted(table)
         ),
     )
@@ -111,13 +98,11 @@ pub async fn read(
     }
     let stated = rows(
         lake,
-        log,
         person,
         &format!(
-            "SELECT subject, key, value FROM (SELECT * FROM gloss.statement \
-               QUALIFY row_number() OVER (PARTITION BY subject, key ORDER BY stated_at DESC) = 1) \
-             WHERE value IS NOT NULL AND (subject = {0} OR starts_with(subject, {0} || '.')) \
-             ORDER BY subject, key",
+            "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
+               property AS key, value::VARCHAR AS value FROM gloss.fact_now \
+             WHERE part = '' AND schema_name || '.' || object_name = {0} ORDER BY 1, 2",
             quoted(table)
         ),
     )
@@ -132,7 +117,7 @@ pub async fn read(
             })
             .collect()
     };
-    let answers = answers(lake, log, person).await?;
+    let answers = answers(lake, person).await?;
     // a column is seen where a person was shown one of this name, type
     // and facts, in this table or another, and left it as it was
     let seen_in = |name: &str, data_type: &str, facts: &Map<String, Value>| -> Option<String> {

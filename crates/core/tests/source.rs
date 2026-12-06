@@ -109,7 +109,7 @@ async fn a_call_that_records_a_question_starts_no_work() {
     l.write(
         "person:p",
         "decided",
-        "INSERT INTO gloss.decision VALUES ('q1', 'u', NULL)",
+        "INSERT INTO gloss.decision (question_id, answer) VALUES ('q1', 'u')",
     )
     .await
     .unwrap();

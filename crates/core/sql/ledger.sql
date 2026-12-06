@@ -14,8 +14,10 @@ INSERT INTO gloss.property VALUES
   ('minimum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the smallest value; or {"column": c}'),
   ('maximum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the largest value; or {"column": c}'),
   ('pattern', 'VARCHAR', 'filter: a regular expression the text matches');
-CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON);
-CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR);
+-- A question shows a `form` (fields to settle) or a `proposal` (a table, column by column), or neither.
+CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
+-- `value`: the fields a person settled, or what they changed in a proposed table.
+CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR, value JSON);
 CREATE TABLE gloss.load (schema_name VARCHAR, note VARCHAR);                 -- "read this source's files again"
 -- Written by the loop: what was computed, and the snapshot it read (base).
 CREATE TABLE gloss.result (kind VARCHAR, schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR,

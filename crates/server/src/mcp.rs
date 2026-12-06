@@ -1,6 +1,5 @@
-//! The agent's interface: one tool, `sql`, one page that says how the lake
-//! works, and the skills, each saying how to do one job in it. Everything
-//! else an agent reads through SQL.
+//! The agent's interface: two tools, `read` and `write`, one page that says how the lake works, and the
+//! skills, each saying how to do one job in it. Everything else an agent reads through SQL.
 
 use std::sync::Arc;
 
@@ -16,76 +15,76 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler};
 
-use glossdb_core::{Actor, Caller, Lake};
+use glossdb_core::Lake;
 
-use crate::{CallLog, card, wire};
+use crate::{Caller, card, wire};
 
 /// The page an agent reads first.
 pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
 pub const REFERENCE: &str = include_str!("reference.md");
 
-const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind one tool, `sql`. Write DuckDB SQL as you \
-know it. Four things differ from a plain database: a call is one transaction, and one that changes \
-anything carries a `reason`; a comment is a JSON object of stated facts, each key a declared \
-property; a file is read by a load, not by a query; a view whose comment carries `table`, `check` \
-or `measure` has its result kept by the server and brought up to date when something it reads \
-changes. A top-level schema is a source or a data contract; its steps live in its part \
-`_build` and its checks in `_checks`. Read `doc://glossdb/reference.md` before the first write: it is short, and the lake \
-refuses what breaks its rules. The server's skills say how to do one job here: `explore` (look before building), `agree` (a data contract with the owner, before the build), `build` (an output table a person can sign), `reload` (the next delivery: what changed, can it be trusted), `quality` (what a table must hold, stated and checked at every load), `audit` (how a value came about, from the lake alone). Use the one that fits \
-the task; where your client does not list them as skills, read `skill://<name>/SKILL.md` as a \
-resource.";
+const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind two tools: `read` and `write`. Write DuckDB \
+SQL as you know it. A `write` is one transaction and says why; who and why go into the lake's history. \
+Nothing is refused but what the engine itself refuses: what is wrong shows in the answer, as the state \
+of what the call touched. A comment is a JSON object of stated facts. A top-level schema is a source \
+or a data contract; a source's files are read on a load. Read `doc://glossdb/reference.md` before the \
+first write: it is short. The server's skills say how to do one job here; where your client does not \
+list them as skills, read `skill://<name>/SKILL.md` as a resource.";
 
 pub struct LakeMcp {
     lake: Arc<Lake>,
-    log: Arc<CallLog>,
     skills: Arc<SkillCatalog>,
 }
 
 impl LakeMcp {
-    pub fn new(lake: Arc<Lake>, log: Arc<CallLog>, skills: Arc<SkillCatalog>) -> Self {
-        LakeMcp { lake, log, skills }
+    pub fn new(lake: Arc<Lake>, skills: Arc<SkillCatalog>) -> Self {
+        LakeMcp { lake, skills }
     }
+}
 
-    fn tool(&self, bound: Option<&str>) -> Tool {
-        let opens = match bound {
-            Some(schema) => format!("Every call opens on the schema `{schema}`."),
-            None => "A call opens on no schema: name tables as `<schema>.<table>`, or begin the \
-                     call with `USE <schema>;`."
-                .to_string(),
-        };
-        let serde_json::Value::Object(schema) = serde_json::json!({
+/// The two tools every call goes through.
+fn sql_tools() -> Vec<Tool> {
+    let statements = serde_json::json!({
+        "type": "string",
+        "description": "DuckDB SQL statements, `;`-separated. Name tables as `<schema>.<table>`."
+    });
+    let read = Tool::new(
+        "read",
+        "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
+         temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
+         The answer is `{results}`: the rows of each statement. A table, a view or a check as of an \
+         earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
+         answers `{code, engine_error_kind, message, statement_number}`.",
+        object(serde_json::json!({
+            "type": "object",
+            "properties": { "statements": statements },
+            "required": ["statements"]
+        })),
+    );
+    let write = Tool::new(
+        "write",
+        "Run DuckDB SQL that changes the lake. The call is one transaction, stored whole or not at \
+         all, with who called and `reason` in the lake's history. The answer is `{snapshot_id, \
+         rows_changed, state_after_call, failed_after_call}`. `state_after_call` is the state, \
+         computed now, of what the call touched: `checks` (rows each check finds, or the engine's \
+         error), `filters_broken` (rows that break a stated filter), `facts_not_understood` (a \
+         comment's property or value the property list does not know), `views_broken` (views the \
+         engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
+         answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \
+         `statement`: change the statement; `busy`: send it again.",
+        object(serde_json::json!({
             "type": "object",
             "properties": {
-                "statements": {
-                    "type": "string",
-                    "description": "DuckDB SQL statements, `;`-separated. One call is one transaction."
-                },
+                "statements": statements,
                 "reason": {
                     "type": "string",
-                    "description": "Why this call changes the lake, in one sentence for the person \
-                                    who reads the history. Required when a statement changes \
-                                    anything; left out for a read."
+                    "description": "Why this call changes the lake, in one sentence for the person who reads the history."
                 }
             },
-            "required": ["statements"]
-        }) else {
-            unreachable!("literal object")
-        };
-        Tool::new(
-            "sql",
-            format!(
-                "Run DuckDB SQL on the lake. {opens} One outcome per statement: a read is \
-                 `{{columns, rows, row_count, truncated}}` with rows capped at {}; anything else is \
-                 `{{done}}`. A call that changes the lake needs `reason` and is stored whole or not \
-                 at all; a refusal says what to change. The result closes with the snapshot, the \
-                 facts stated, what changed table by table, the checks that are not green and the \
-                 measures that moved. How the lake works: \
-                 `doc://glossdb/reference.md`.",
-                self.lake.row_cap()
-            ),
-            schema,
-        )
-    }
+            "required": ["statements", "reason"]
+        })),
+    );
+    vec![read, write]
 }
 
 /// A JSON object literal, as the library takes one.
@@ -152,18 +151,18 @@ impl LakeMcp {
     async fn card_call(
         &self,
         request: &CallToolRequestParams,
-        caller: &Actor,
+        caller: &str,
     ) -> Option<CallToolResult> {
         let person = card::person(caller);
         let none = serde_json::Map::new();
         let arguments = request.arguments.as_ref().unwrap_or(&none);
         let name: &str = &request.name;
         Some(match name {
-            card::ASK => match card::open_count(&self.lake, &self.log, &person).await {
+            card::ASK => match card::open_count(&self.lake, &person).await {
                 Ok(0) => CallToolResult::success(vec![ContentBlock::text(
                     "No question is open. Write the questions into gloss.question first.",
                 )]),
-                Ok(open) => match card::unreadable(&self.lake, &self.log, &person).await {
+                Ok(open) => match card::unreadable(&self.lake, &person).await {
                     Ok(unreadable) if !unreadable.is_empty() => {
                         CallToolResult::error(vec![ContentBlock::text(format!(
                             "The card cannot show these as written. Write them again:\n{}",
@@ -180,7 +179,7 @@ impl LakeMcp {
                 Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
             },
             card::CARD => {
-                let html = card::fragment(&self.lake, &self.log, &person, arguments).await;
+                let html = card::fragment(&self.lake, &person, arguments).await;
                 let mut result = CallToolResult::success(vec![ContentBlock::text("shown")]);
                 result.structured_content = Some(card::html(html));
                 result
@@ -225,9 +224,9 @@ impl ServerHandler for LakeMcp {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        context: RequestContext<RoleServer>,
+        _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let mut tools = vec![self.tool(bound(&context).as_deref())];
+        let mut tools = sql_tools();
         tools.extend(card_tools());
         Ok(ListToolsResult {
             tools,
@@ -317,78 +316,59 @@ impl ServerHandler for LakeMcp {
         if let Some(result) = self.card_call(&request, &caller(&context)?).await {
             return Ok(result.into());
         }
-        if request.name != "sql" {
-            return Err(McpError::invalid_params(
-                format!("unknown tool `{}`", request.name),
-                None,
-            ));
-        }
         let argument = |name: &str| {
             request
                 .arguments
                 .as_ref()
                 .and_then(|arguments| arguments.get(name))
                 .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
         };
-        let statements = argument("statements")
-            .ok_or_else(|| McpError::invalid_params("`statements` (string) is required", None))?;
-        let reason = argument("reason");
-        let actor = caller(&context)?;
-        let bound = bound(&context);
-        let called = crate::call(
-            &self.lake,
-            &self.log,
-            "mcp",
-            actor,
-            bound.as_deref(),
-            statements,
-            reason,
-        )
-        .await;
-        // A refused call is the agent's business, not the transport's:
-        // an error result with what to change, never a protocol error.
-        Ok(match called {
-            Ok(called) => match wire::outcomes_json(&called.outcomes) {
-                Ok(outcomes) => CallToolResult::success(vec![
-                    ContentBlock::text(outcomes.to_string()),
-                    ContentBlock::text(wire::closing(&called).to_string()),
-                ]),
-                Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+        let needs =
+            |name: &str| McpError::invalid_params(format!("`{name}` (string) is required"), None);
+        let statements = argument("statements").ok_or_else(|| needs("statements"))?;
+        let name: &str = &request.name;
+        // A failed call is the agent's business, not the transport's: an error result with its code.
+        let failed = |e: &glossdb_engine::Error| {
+            CallToolResult::error(vec![ContentBlock::text(wire::error(e).to_string())])
+        };
+        let done =
+            |v: serde_json::Value| CallToolResult::success(vec![ContentBlock::text(v.to_string())]);
+        Ok(match name {
+            "read" => match self
+                .lake
+                .read(glossdb_engine::Caller::new(), statements)
+                .await
+            {
+                Ok(results) => done(serde_json::json!({ "results": results })),
+                Err(e) => failed(&e),
             },
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("refused: {e}"))]),
+            "write" => {
+                let reason = argument("reason").ok_or_else(|| needs("reason"))?;
+                let actor = caller(&context)?;
+                match self.lake.write(&actor, reason, statements).await {
+                    Ok(answer) => done(wire::answer(&answer)),
+                    Err(e) => failed(&e),
+                }
+            }
+            other => {
+                return Err(McpError::invalid_params(
+                    format!("unknown tool `{other}`"),
+                    None,
+                ));
+            }
         }
         .into())
     }
 }
 
 /// The caller the interface stamped on the request.
-fn caller(context: &RequestContext<RoleServer>) -> Result<Actor, McpError> {
+fn caller(context: &RequestContext<RoleServer>) -> Result<String, McpError> {
     context
         .extensions
         .get::<axum::http::request::Parts>()
         .and_then(|parts| parts.extensions.get::<Caller>())
         .map(|caller| caller.0.clone())
         .ok_or_else(|| McpError::internal_error("the interface stamped no caller", None))
-}
-
-/// The schema a bound interface was opened on, `/{schema}/mcp`.
-#[derive(Clone)]
-pub struct Bound(pub String);
-
-fn bound(context: &RequestContext<RoleServer>) -> Option<String> {
-    context
-        .extensions
-        .get::<axum::http::request::Parts>()
-        .and_then(|parts| parts.extensions.get::<Bound>())
-        .map(|bound| bound.0.clone())
-}
-
-/// The bound interface's way in: the URL's first segment names the schema.
-pub async fn bind(
-    axum::extract::Path(schema): axum::extract::Path<String>,
-    mut request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    request.extensions_mut().insert(Bound(schema));
-    next.run(request).await
 }

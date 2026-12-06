@@ -4,30 +4,32 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use glossdb_core::{Config, Lake};
-use glossdb_server::{CallLog, router};
+use glossdb_core::Lake;
+use glossdb_engine::Limits;
+use glossdb_server::router;
 
-const USAGE: &str = "usage: glossdb --workspace <dir> [--addr <ip:port>] [--row-cap <n>] [--memory-limit <megabytes>] [--skills <dir>]... | glossdb --version | glossdb --help
---workspace is the directory that holds the lake's catalog (catalog.ducklake), its files (warehouse/) and the record of every call (calls.jsonl); all are created if missing.
---addr, --row-cap and --memory-limit also read GLOSSDB_ADDR, GLOSSDB_ROW_CAP and GLOSSDB_MEMORY_LIMIT, the flag winning.
---skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS names such folders too, comma-separated.
-GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, else as insecure_dev_mode; nothing is verified. This build has no other arrangement.
-GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.";
+const USAGE: &str = "usage: glossdb --workspace <dir> [--catalog <catalog>] [--addr <ip:port>] [--skills <dir>]... | --version
+--workspace is the directory that holds the lake's files (warehouse/) and, without --catalog, its catalog (catalog.ducklake).
+--catalog names the lake's catalog where it is not a file in the workspace, as DuckLake takes it: postgres:dbname=... for several processes on one lake.
+--addr and --catalog also read GLOSSDB_ADDR and GLOSSDB_CATALOG, the flag winning.
+--skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS holds the folders comma-separated.
+GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, unverified.
+GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.
+GLOSSDB_LOG sets what is logged (default info); the log is JSON lines on standard output.";
 
 struct Flags {
     workspace: PathBuf,
+    catalog: Option<String>,
     addr: String,
-    row_cap: Option<usize>,
-    memory_limit_mb: Option<u64>,
     skills: Vec<PathBuf>,
 }
 
 fn flags() -> Result<Flags, String> {
     let mut workspace = None;
     let mut addr = std::env::var("GLOSSDB_ADDR").ok();
-    let mut row_cap = std::env::var("GLOSSDB_ROW_CAP").ok();
-    let mut memory = std::env::var("GLOSSDB_MEMORY_LIMIT").ok();
+    let mut catalog = std::env::var("GLOSSDB_CATALOG").ok();
     let mut skills: Vec<PathBuf> = std::env::var("GLOSSDB_SKILLS")
         .map(|folders| {
             folders
@@ -43,28 +45,16 @@ fn flags() -> Result<Flags, String> {
         let mut value = || args.next().ok_or_else(|| format!("{flag} takes a value"));
         match flag.as_str() {
             "--workspace" => workspace = Some(PathBuf::from(value()?)),
+            "--catalog" => catalog = Some(value()?),
             "--addr" => addr = Some(value()?),
-            "--row-cap" => row_cap = Some(value()?),
-            "--memory-limit" => memory = Some(value()?),
             "--skills" => skills.push(PathBuf::from(value()?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
     Ok(Flags {
         workspace: workspace.ok_or("--workspace is required")?,
+        catalog,
         addr: addr.unwrap_or_else(|| "127.0.0.1:8080".to_string()),
-        row_cap: row_cap
-            .map(|n| {
-                n.parse()
-                    .map_err(|_| format!("--row-cap is a number, not `{n}`"))
-            })
-            .transpose()?,
-        memory_limit_mb: memory
-            .map(|n| {
-                n.parse()
-                    .map_err(|_| format!("--memory-limit is megabytes, not `{n}`"))
-            })
-            .transpose()?,
         skills,
     })
 }
@@ -112,13 +102,21 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
     }
     tracing::warn!("GLOSSDB_INSECURE_OPEN: the interfaces are open, nobody is verified");
     std::fs::create_dir_all(&flags.workspace)?;
-    let mut config = Config::directory(&flags.workspace);
-    if let Some(cap) = flags.row_cap {
-        config.row_cap = cap;
-    }
-    config.engine.memory_limit_mb = flags.memory_limit_mb;
-    let lake = Arc::new(Lake::open(config).await?);
-    let log = Arc::new(CallLog::open(&flags.workspace)?);
+    let catalog = flags.catalog.unwrap_or_else(|| {
+        flags
+            .workspace
+            .join("catalog.ducklake")
+            .display()
+            .to_string()
+    });
+    let data_path = format!("{}/", flags.workspace.join("warehouse").display());
+    let limits = Limits {
+        readers: 64,
+        queue_wait: Duration::from_secs(30),
+        deadline: Duration::from_secs(600),
+        tries: 4,
+    };
+    let lake = Arc::new(Lake::open(&catalog, &data_path, limits)?);
     let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {
         hosts
             .split(',')
@@ -130,9 +128,9 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         .join("glossdb")
         .join(format!("skills-{}", std::process::id()));
     let skills = Arc::new(glossdb_server::skills::catalog(&laid_out, &flags.skills)?);
-    let app = router(Arc::clone(&lake), log, skills, allowed_hosts);
+    let app = router(Arc::clone(&lake), skills, allowed_hosts);
     let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
-    tracing::info!(addr = %flags.addr, "glossdb listening: / (schemas), /mcp, /<schema>/mcp, /query, /<schema>/query");
+    tracing::info!(addr = %flags.addr, "glossdb listening: /mcp, /read, /write, /card/ask");
     axum::serve(listener, app)
         .with_graceful_shutdown(asked_to_stop())
         .await?;
