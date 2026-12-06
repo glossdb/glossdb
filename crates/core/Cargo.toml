@@ -1,0 +1,22 @@
+[package]
+name = "glossdb-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What glossdb adds to the lake: a call that writes with who and why or reads, the server's work after a writing call, and the answer"
+
+[dependencies]
+glossdb-engine = { path = "../engine" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

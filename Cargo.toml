@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine"]
+members = ["crates/core", "crates/engine"]
 # The interfaces are kept as they are and join the build again when the new core is there.
 exclude = ["crates/server"]
 
@@ -53,6 +53,7 @@ axum = "0.8"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
 minijinja = { version = "3.1", features = ["fuel", "serde"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"

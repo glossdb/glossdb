@@ -1,0 +1,31 @@
+-- Generates the reads that give a call its fresh result: for each check the call created or replaced, and
+-- each check that names a table or view the call touched, the rows it finds; for each table or output view it touched, the rows that break
+-- each stated filter, from its row view. What the call touched is DuckLake's record of its snapshot.
+WITH ids AS (
+  SELECT unnest(e.value)::VARCHAR AS id FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id = getvariable('since'))
+  WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered')),
+o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.changed = getvariable('since') OR o.id::VARCHAR IN (FROM ids)))
+SELECT 'checks' AS list, concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name) AS name,
+       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss.sql_name(o.schema_name, o.part, o.object_name) AS run
+FROM (SELECT schema_name, part, object_name FROM o
+      UNION  -- and the views that name what the call touched
+      SELECT e.schema_name, e.part, e.object_name FROM gloss.edge e JOIN o ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name)) o
+WHERE EXISTS (FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND (f.schema_name, f.part, f.object_name) = (o.schema_name, o.part, o.object_name))
+UNION ALL
+SELECT 'filters_broken', concat_ws('.', o.schema_name, o.object_name),
+       'SELECT unnest(breaks) AS measure, count(*) AS value FROM ' || gloss.sql_name(o.schema_name, '_checks', o.object_name || '_checked') || ' GROUP BY 1 ORDER BY 1'
+FROM o WHERE o.part = '' AND EXISTS (FROM gloss.object v WHERE v.live AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_checks', o.object_name || '_checked'))
+UNION ALL
+-- a fact on what the call touched whose property or value the property list does not know
+SELECT DISTINCT 'facts_not_understood', concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name),
+       'SELECT concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM gloss.fact_shape WHERE [schema_name, part, object_name] = ['
+       || gloss.lit(o.schema_name) || ', ' || gloss.lit(o.part) || ', ' || gloss.lit(o.object_name) || '] ORDER BY 1'
+FROM o
+UNION ALL
+-- every view that reads what the call touched, through any view between: does the engine still accept it?
+-- No row is read; only a view it no longer accepts is reported.
+SELECT 'views_broken', concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name),
+       'SELECT ''accepted'' AS measure, count(*) AS value FROM (DESCRIBE FROM ' || gloss.sql_name(r.schema_name, r.part, r.object_name) || ')'
+FROM (SELECT DISTINCT r.schema_name, r.part, r.object_name FROM gloss.reads r JOIN o ON (r.in_schema, r.in_part, r.in_object) = (o.schema_name, o.part, o.object_name)
+      WHERE (r.schema_name, r.part, r.object_name) <> (r.in_schema, r.in_part, r.in_object)) r
+ORDER BY 1, 2;

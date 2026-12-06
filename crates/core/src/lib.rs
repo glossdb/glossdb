@@ -1,0 +1,354 @@
+//! The core: a call that writes with who and why, or reads; the server's work after a writing call; the
+//! answer. The SQL is in `sql/`; this puts the files in order and says what an error means.
+
+#![warn(clippy::unwrap_used)]
+
+use serde::Deserialize;
+
+use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
+
+macro_rules! sql {
+    ($file:literal) => {
+        include_str!(concat!("../sql/", $file, ".sql"))
+    };
+}
+
+/// The schema the server keeps in the lake for itself.
+pub const OWN: &str = "gloss";
+
+/// Open the lake. A new lake gets the server's own tables, views and macros.
+pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error> {
+    let files = [sql!("ledger"), sql!("views")];
+    Db::open(
+        catalog,
+        data_path,
+        limits,
+        &Own {
+            schema: OWN,
+            files: &files,
+        },
+    )
+}
+
+pub struct Call {
+    pub actor: String,
+    pub reason: String,
+    pub id: String,
+    /// The caller's statements, as the engine's parser split them.
+    pub statements: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    /// The snapshot the call committed. None: the call changed nothing.
+    pub snapshot_id: Option<i64>,
+    /// Per statement, the rows the engine says it changed.
+    pub rows_changed: Vec<usize>,
+    /// The state, computed now and not stored, of what this call touched.
+    pub state_after_call: State,
+    /// What the server could not do after the call: a load the engine stopped, a row view it refused.
+    pub failed_after_call: Vec<Row>,
+    pub passes: u32,
+    /// Milliseconds: the caller's transaction, and the loop after it.
+    pub ms: (f64, f64),
+}
+#[derive(Debug, Default)]
+pub struct State {
+    /// Each check the call created, replaced or whose tables it touched: the rows it finds, or the engine's error.
+    pub checks: Vec<Row>,
+    /// Per table the call touched and stated filter: the rows that break it.
+    pub filters_broken: Vec<Row>,
+    /// A fact on what the call touched whose property or value the property list does not know.
+    pub facts_not_understood: Vec<Row>,
+    /// Every view above what the call touched that the engine no longer accepts.
+    pub views_broken: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    snapshot: Option<i64>,
+}
+#[derive(Deserialize)]
+struct Base {
+    base: i64,
+}
+
+/// What the process remembers between calls: the snapshot of its last finished loop. Everything was up to
+/// date then, so the loop reads only what is newer. A new process starts at -1 and looks at everything once.
+pub struct Mark {
+    snapshot: std::sync::atomic::AtomicI64,
+    /// Rows the loop wrote since the ledger's inlined rows last went to files.
+    written: std::sync::atomic::AtomicUsize,
+    flush_at: usize,
+}
+impl Mark {
+    pub fn new(flush_at: usize) -> Self {
+        Mark {
+            snapshot: (-1).into(),
+            written: 0.into(),
+            flush_at,
+        }
+    }
+}
+#[derive(Deserialize)]
+struct Fresh {
+    list: String,
+    name: String,
+    run: String,
+}
+#[derive(Deserialize)]
+struct Step {
+    kind: String,
+    schema_name: String,
+    part: String,
+    object_name: String,
+    run: String,
+}
+
+fn begin(s: &Session, actor: &str, reason: &str, call: &str) -> Result<(), Error> {
+    s.run("BEGIN", &[])?;
+    s.set("actor", &actor)?;
+    s.set("reason", &reason)?;
+    s.set("call", &call)?;
+    s.run(sql!("tx/message"), &[]).map(|_| ())
+}
+
+/// The caller's statements in one transaction, with who and why. Only the engine stops it.
+fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
+    begin(s, &c.actor, &c.reason, &c.id)?;
+    let mut rows = Vec::new();
+    for (i, statement) in c.statements.iter().enumerate() {
+        rows.push(s.run(statement, &[]).map_err(|mut e| {
+            e.statement = Some(i + 1);
+            e
+        })?);
+    }
+    s.run("COMMIT", &[])?;
+    Ok(rows)
+}
+
+/// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
+/// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
+pub fn read(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
+    s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+    let mut answers = Vec::new();
+    for (i, statement) in statements.iter().enumerate() {
+        match s.rows(statement, &[]) {
+            Ok(rows) => answers.push(rows),
+            Err(mut e) => {
+                let _ = s.run("ROLLBACK", &[]);
+                e.statement = Some(i + 1);
+                // a reading call writes nothing, so a transaction error in it is no conflict to send again:
+                // it is the engine stopping a write, and the caller sends another statement
+                if e.code == Code::Busy {
+                    e.code = Code::Statement;
+                }
+                return Err(e);
+            }
+        }
+    }
+    s.run("ROLLBACK", &[])?;
+    Ok(answers)
+}
+
+/// A conflict with another process is answered by running the same thing again, a few times.
+fn again<R>(s: &Session, tries: u32, work: impl Fn() -> Result<R, Error>) -> Result<R, Error> {
+    let mut tried = 1;
+    loop {
+        match work() {
+            Err(e) if e.code == Code::Busy && tried < tries => {
+                let _ = s.run("ROLLBACK", &[]);
+                std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(tried)));
+                tried += 1;
+            }
+            Err(e) => {
+                let _ = s.run("ROLLBACK", &[]);
+                return Err(e);
+            }
+            Ok(done) => return Ok(done),
+        }
+    }
+}
+
+pub fn call(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+    let start = std::time::Instant::now();
+    let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
+    let rows = again(s, tries, || transact(s, c))?;
+    // a call that changed nothing commits no snapshot
+    let snapshot = s
+        .one::<Snapshot>(sql!("tx/committed"), &[])?
+        .snapshot
+        .filter(|after| Some(*after) != before);
+    let ms_call = start.elapsed().as_secs_f64() * 1000.0;
+    let passes = up_to_date(s, tries, mark)?;
+    let ms_loop = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
+    s.set("since", &snapshot.unwrap_or(i64::MAX))?;
+    let mut state = State::default();
+    let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
+        pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    };
+    for f in s.read::<Fresh>(sql!("answer/state"), &[])? {
+        let t = std::time::Instant::now();
+        let name = serde_json::Value::from(f.name.clone());
+        // a read the engine cannot run is part of the state, with the engine's words
+        let read = s
+            .rows(&f.run, &[])
+            .map_err(|e| serde_json::Value::from(e.message));
+        let got = |r: &Row, k: &str| r.get(k).cloned().unwrap_or_default();
+        match (f.list.as_str(), read) {
+            ("checks", Ok(rows)) => state.checks.extend(rows.iter().map(|r| {
+                row(vec![
+                    ("check", name.clone()),
+                    ("rows_found", got(r, "value")),
+                ])
+            })),
+            ("checks", Err(e)) => state.checks.push(row(vec![("check", name), ("error", e)])),
+            ("filters_broken", Ok(rows)) => state.filters_broken.extend(rows.iter().map(|r| {
+                row(vec![
+                    ("table", name.clone()),
+                    ("filter", got(r, "measure")),
+                    ("rows", got(r, "value")),
+                ])
+            })),
+            ("filters_broken", Err(e)) => state
+                .filters_broken
+                .push(row(vec![("table", name), ("error", e)])),
+            ("facts_not_understood", Ok(rows)) => state.facts_not_understood.extend(
+                rows.iter()
+                    .map(|r| row(vec![("on", name.clone()), ("problem", got(r, "measure"))])),
+            ),
+            ("views_broken", Err(e)) => state
+                .views_broken
+                .push(row(vec![("view", name), ("error", e)])),
+            _ => {}
+        }
+        note(t, &f.run);
+    }
+    Ok(Answer {
+        snapshot_id: snapshot,
+        rows_changed: rows,
+        state_after_call: state,
+        failed_after_call: s.rows(sql!("answer/failed"), &[])?,
+        passes,
+        ms: (ms_call, ms_loop),
+    })
+}
+
+/// The loop: pass after pass until nothing is outdated. Returns the passes it took.
+pub fn up_to_date(s: &Session, tries: u32, mark: &Mark) -> Result<u32, Error> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut passes = 1;
+    while again(s, tries, || pass(s, mark))? {
+        passes += 1;
+    }
+    // the last pass left nothing outdated at the snapshot it read
+    mark.snapshot.store(
+        s.one::<Base>("SELECT getvariable('base')::BIGINT AS base", &[])?
+            .base,
+        SeqCst,
+    );
+    if mark.written.load(SeqCst) >= mark.flush_at {
+        timed(s, sql!("after/flush"))?;
+        mark.written.store(0, SeqCst);
+    }
+    Ok(passes)
+}
+
+/// A step, logged with its time.
+fn timed(s: &Session, file: &str) -> Result<(), Error> {
+    let start = std::time::Instant::now();
+    s.run(file, &[])?;
+    note(start, file);
+    Ok(())
+}
+fn note(start: std::time::Instant, what: &str) {
+    let step = what.lines().next().unwrap_or("");
+    tracing::debug!(ms = start.elapsed().as_secs_f64() * 1000.0, step, "step");
+}
+
+/// Runs generated steps in the open transaction. False: the engine refused one; the transaction is rolled back
+/// and the refusal is stored as that thing's result.
+fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Error> {
+    for step in steps {
+        let t = std::time::Instant::now();
+        let ran = s.run(&step.run, &[]);
+        note(t, &step.run);
+        if let Ok(rows) = ran {
+            *wrote += rows;
+        }
+        if let Err(e) = ran {
+            if e.code != Code::Statement {
+                return Err(e);
+            }
+            // an error ends the transaction: what could not run is stored on its own
+            let _ = s.run("ROLLBACK", &[]);
+            begin(s, "server", "could not be brought up to date", "")?;
+            s.set("kind", &step.kind.as_str())?;
+            s.set("schema_name", &step.schema_name.as_str())?;
+            s.set("part", &step.part.as_str())?;
+            s.set("object_name", &step.object_name.as_str())?;
+            s.set(
+                "error",
+                &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
+            )?;
+            s.run(sql!("after/failed"), &[])?;
+            s.run("COMMIT", &[])?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// One pass, one transaction: the kept tables that are
+/// outdated; or, when none is, the measurements and checks that are. A step that cannot run is stored
+/// as its result with the engine's error, and the pass starts again without it. True: another pass follows.
+fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
+    let t = std::time::Instant::now();
+    begin(s, "server", "brought up to date", "")?;
+    note(t, "-- pass: begin and message");
+    for file in [sql!("after/base"), sql!("after/unit")] {
+        timed(s, file)?;
+    }
+    if s.one::<Base>("SELECT count(*) AS base FROM _gloss_unit", &[])?
+        .base
+        == 0
+    {
+        s.run("ROLLBACK", &[])?;
+        return Ok(false);
+    }
+    for file in [
+        sql!("after/fact"),
+        sql!("after/reads"),
+        sql!("after/kept"),
+        sql!("after/build_due"),
+    ] {
+        timed(s, file)?;
+    }
+    let t = std::time::Instant::now();
+    let mut steps = s.read::<Step>(sql!("after/filters"), &[])?;
+    note(t, "generator: filters");
+    if steps.is_empty() {
+        // what each due view delivers is read first: the statements after it depend on its columns
+        let delivered = s.read::<Step>(sql!("after/build_in"), &[])?;
+        let mut none = 0;
+        if !steps_run(s, &delivered, &mut none)? {
+            return Ok(true);
+        }
+        steps = s.read::<Step>(sql!("after/build"), &[])?;
+    }
+    if steps.is_empty() {
+        let t = std::time::Instant::now();
+        steps = s.read::<Step>(sql!("after/results"), &[])?;
+        note(t, "generator: results");
+    }
+    let mut wrote = 0;
+    if !steps.is_empty() && !steps_run(s, &steps, &mut wrote)? {
+        return Ok(true);
+    }
+    let t = std::time::Instant::now();
+    s.run("COMMIT", &[])?;
+    note(t, "COMMIT");
+    mark.written
+        .fetch_add(wrote, std::sync::atomic::Ordering::SeqCst);
+    Ok(true)
+}
