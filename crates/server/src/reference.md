@@ -6,8 +6,9 @@ page again.
 
 ## 1. Two kinds of call
 
-- `read`: statements in one read-only transaction. A temporary table works. The engine
-  stops a change to the lake. Nothing is stored.
+- `read`: statements in one read-only transaction. A temporary table works inside
+  the call and is gone after it: each call is its own session. The engine stops a change
+  to the lake. Nothing is stored.
 - `write`: statements in one transaction, with a `reason`. Who called and why go into the
   lake's history. An engine error stops the whole call and nothing of it is stored.
 
@@ -154,9 +155,15 @@ Do not guess what only a person knows. Write a question, state what you assume
 meanwhile, and go on. The `ask` tool puts the open questions before the person.
 
 ```sql
-INSERT INTO gloss.question (id, subjects, question, evidence)
-VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, for a person>', '<what you saw in the data>');
+INSERT INTO gloss.question (id, subjects, question, evidence, form)
+VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, for a person>', '<what you saw in the data>',
+  '{"type": "object", "properties": {"<column>": {"type": "string", "title": "<what to settle>", "enum": ["a", "b"], "default": "a"}}}');
 ```
+
+`form` is optional: the fields to settle as a flat JSON Schema (`string` with or without
+`enum`, `number`, `integer`, `boolean`), each `default` being what you assume. The
+person's values come back in `gloss.decision.value`. A form in another shape is shown
+as a question without one, and the answer is then text in `note` only.
 
 A person's answer is a row in `gloss.decision`. A fact that rests on it names it:
 `"decision": "<question id>"`.
