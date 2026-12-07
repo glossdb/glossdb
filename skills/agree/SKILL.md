@@ -10,6 +10,17 @@ gets, in terms they agreed. The sources, the mapping and the checks
 follow from it. The owner knows what they need; the data shows what can
 be had. Bring the two together before you build.
 
+## Who you work with
+
+**The owner of the output.** They know what they need and what it is used for, and
+they agree the contract by looking at it. Their time is what this costs.
+
+## What is yours
+
+Bringing together what the owner needs and what the sources can give: the proposal,
+shown on the real data, with every term stated and what it rests on. What a term
+means for the owner's business is theirs to confirm or change.
+
 Read `doc://glossdb/reference.md`, "A contract", before the first write.
 
 ## What a contract is here
@@ -113,13 +124,14 @@ the owner says which. When they accept the rows, state the term as they
 now decided it. A check that is red on rows the owner accepted tells
 its reader of a fault that is none.
 
-## Done
+## What you leave
 
-An agreed contract is not the output. Where an output was asked for, go
-on to the build in the same piece of work.
+A contract in the lake that its owner has looked at, or that says their look is
+outstanding. Each term says what it rests on. An agreed contract is not the output:
+where an output was asked for, go on to the build in the same piece of work.
 
-Close with the contract in five lines and what a person still has to
-decide. The contract as a document of the Open Data Contract Standard:
+Close with the contract in five lines and what a person still has to decide. The
+contract as a document of the Open Data Contract Standard:
 
 ```sql read
 SELECT document FROM gloss.odcs WHERE schema_name = '<contract>';

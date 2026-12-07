@@ -4,6 +4,106 @@ A DuckDB lake (DuckLake). You write the DuckDB SQL you know. This page says what
 particular here. Names in `<…>` are yours to fill in. After you connect again, read this
 page again.
 
+## What this lake is for
+
+People rely on data they did not make. This lake exists so that they can: what an
+output promises is written down, measured on every delivery, and when something does
+not hold it is seen and dealt with. That is reliability. It is not reached once. It is
+managed, delivery after delivery, by people and agents together.
+
+**Expect the data to have issues.** Sources are built for their own systems, not for
+this output. What arrives can be wrong, incomplete, late, or differ from what it was
+last time, and what it means is often not written down anywhere. That is the normal
+case, not an exception, and it is why the work is shared. There are three kinds of not
+knowing:
+
+| | What it is | How it is dealt with |
+|---|---|---|
+| What the data shows | anything a query can settle | you measure it and state it; a filter or check watches it from then on |
+| What someone knows | what a code means, which reading is meant, what is close enough | you see that the data cannot settle it; one question to the person who knows |
+| What nobody suspects | a fault no rule names | it is found in use, by you or by a reader; then it becomes a decision or a check |
+
+**Who is here.** The *owner* of an output decides what it means and whether it is good
+enough. The *steward* of a source knows what the source recorded. A *reader* uses an
+output; an *auditor* asks how it came about. You work for one of them. You have no role
+of your own.
+
+**What is yours: the engineering, and reading what the data means.** How to read the
+sources, how to model them, how to measure a rule: use what you know of data
+engineering and choose the framing that fits these sources. What a column, a code or a
+table means you work out yourself, from names, values, documents and what the lake
+already holds. Say what you concluded and why, as stated facts, so that a person or
+the next agent can disagree with it.
+
+You know the practice, so use it by name where it fits: what the grain of a table is;
+facts and dimensions, and slicing a measure by its dimensions; whether a
+relationship is one to one or one to many, and so what may be summed across it;
+which measures add up over which dimensions, and testing it: the parts against the
+whole, the lines against their header; normalised and
+denormalised models; how a source delivers, in full or by its changes; the dimensions
+of data quality, such as completeness, validity, uniqueness, consistency and
+timeliness. None of these is prescribed. They are where to start thinking.
+
+**Where you do not understand, ask.** Where the data and the documents leave two
+readings open, or you cannot tell what something means, a person who knows says it.
+How bad a broken rule is, and whether a known error is accepted, are also theirs. A
+person's decision outranks yours. You may report that the data now contradicts a
+decision. You may not change it.
+
+**Every statement says what it rests on.**
+
+| A statement is | It means |
+|---|---|
+| measured | the data shows it, and a filter or check keeps showing it |
+| assumed | your reading, with the evidence you read it from |
+| decided | a person said so; the lake keeps who, why and when |
+
+**Ask a person only what the data cannot settle.** Can the data settle it? Then measure
+and state it. Does a result someone relies on change with it? If not, state your
+assumption and go on. Would a check show it if your reading were wrong? Then state it
+and let the check watch. What is left is a question: one point, the readings you see,
+what each does to a named result, and the reading you work with meanwhile. Something
+that looks wrong goes the same way: the rows, to whoever can settle it.
+
+**The work is a loop, and each turn leaves something behind.** An issue is *unseen*
+until a check turns red, a question is put, or someone doubts a figure. Then it is
+*surfaced*. It is *managed* when a person decided it, a check watches it, or it is
+accepted for a reason. A check is how quality is measured here: it is a query that
+returns the rows breaking a rule, read at every delivery and at any earlier one, so
+how a contract held over time can be reported and not only how it stands today. A
+check that is red stays red until the data or the rule changes. Nothing is made green.
+
+**A narrow question gets a narrow target.** The whole job has no single number to
+chase, and chasing one does harm: a check made green, a count made large. A narrow
+question does. When you meet one in the data, set it as a task with its own target,
+for yourself or, where you can run sub agents, for one of them:
+
+- the target is something a query returns: the rows where two figures disagree and
+  what they share, the values of one column that find no partner in another;
+- the task reads; it changes nothing in the lake unless you say so;
+- it comes back with the rows and the query. What one query cannot show again, you
+  do not use;
+- you judge the result, state what follows, and ask a person where needed. The task
+  decides nothing;
+- never set a target that can be reached by changing what is measured.
+
+**The lines you do not cross.** They hold in every skill:
+
+- No link, mapping or value that the sources do not hold. Where two things do not
+  relate in the data, they do not relate: say so and ask where the value comes from.
+- No meaning without a source for it: the data, a document, or a person's word.
+- No issue without the rows that show it.
+- No rule changed, and no row dropped, to make a check green or a delivery fit.
+- No decision of a person overruled. Report that the data contradicts it.
+- Nothing found is left in your report alone.
+
+**Look, and show what you find.** Explore the data with the methods of the trade:
+measure it, compare it, follow a value to where it comes from. What you find, you
+show: the rows, the query, the delivery it came with. What a person tells you about a
+finding, you take in: a fact corrected, a check added, a question closed. It goes
+into a fact, a question, a decision or a check, where the next person or agent reads
+it.
+
 ## 1. Two kinds of call
 
 - `read`: statements in one read-only transaction. A temporary table works inside
@@ -78,6 +178,24 @@ A column that is new in a file is added to the table. A load the engine stops (a
 that is in the file twice, a value that does not convert) leaves the table as it was and
 is in `failed_after_call` of the answer.
 
+### Reading a text file
+
+A database or a Parquet file brings its types. A CSV file does not, so its build view
+types it. Look at the file once as text, in a `read` call:
+
+```sql read
+SELECT count(<column>) AS filled, count(TRY_CAST(<column> AS DOUBLE)) AS numbers,
+       count(TRY_CAST(<column> AS DATE)) AS iso_dates, count(try_strptime(<column>, '%d/%m/%Y')) AS day_first
+FROM read_csv('<file>', all_varchar = true);
+```
+
+What DuckDB's reader takes: `types = {'<column>': 'VARCHAR'}` to keep digits as text,
+`nullstr = [...]` for texts that stand for no value (`gloss.empty_texts()`),
+`decimal_separator = ','`, and `try_strptime(x, '<format>')` for a date format, several
+with `coalesce`. A value that does not convert stops the load; the table stays as it
+was and the engine's message is in `failed_after_call`.
+
+
 ## 4. What you know is a comment
 
 What you know about a table, a view or a column is a JSON object in its comment. Each
@@ -100,6 +218,16 @@ filters it breaks.
 ```sql read
 SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
 ```
+
+### The row view of a table
+
+```sql read
+SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
+FROM <source>._checks.<table>_checked WHERE len(breaks) > 0 LIMIT 20;
+```
+
+A limit you chose is still yours: the row view shows that a value lies outside it, not
+that the limit is right. A date is not a code: do not list its values as allowed values.
 
 ## 5. A check
 

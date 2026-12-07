@@ -1,111 +1,107 @@
 ---
 name: reload
-description: Load the next delivery of a source into a model that already exists and say whether it can be trusted - ask for the load, read what the answer shows, compare with the load before. Use when new files arrived for a source that is already built.
+description: A new delivery of a source has arrived in a lake where a contract already stands. Load it, say how the contract stands on it, and bring what no longer holds to the person who can settle it. Use when new files arrive for a source that is already loaded.
 ---
 
 # Reload
 
-Another session built the model. You have the lake and nothing else of
-that session. The question is: what did this delivery change, and can
-it be trusted?
+Data does not wait. The next delivery arrives whether or not the last one passed, so
+there is no gate to hold it at. What can be said is how the contract stands on this
+delivery, and that is what the people who rely on it need from you.
 
-## Load
+## Who you work with
 
-A source's files are read again by a row in `gloss.load`. Several
-sources may go in one call.
+- **The steward of the source**: what arrived, and what the source meant to record.
+- **The owner of the output**: what the delivery does to the output, how bad a broken
+  rule is, and whether to go on relying on it.
+
+They stated, agreed and decided things before you came. Those are the measure for
+this delivery, not your own first impression of the data. Read them first:
+
+```sql read
+FROM gloss.contract_state; FROM gloss.check_state; FROM gloss.question_open;
+SELECT schema_name, object_name, column_name, property, value, decision, basis FROM gloss.term;
+```
+
+## What is yours
+
+Loading the delivery, reading what the lake shows about it, and judging as an engineer
+whether the delivery is what a delivery of this source should be. Where it is not, you
+make that visible and measurable, say what you take it to mean, and ask where you do
+not understand it.
+
+## Load, and read the answer
 
 ```sql
 INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
 ```
 
-Note the `snapshot_id` of the answer: the tables as they were before
-this load are read `AT (VERSION => <that snapshot_id>)`.
+The answer is the state of the contract on this delivery, computed now:
 
-## Read what the call answers
+- `failed_after_call`: the engine stopped a load. The table is as it was. That is a
+  finding about the delivery; do not loosen the build view to get the file in.
+- `load_changed`: per table, the rows that came, went and changed.
+- `checks`, `filters_broken`: what was promised and does not hold in this delivery.
+- `views_broken`: an output the engine no longer accepts.
 
-- `state_after_call.load_changed`: per table of the source, the rows
-  that came, went and changed, and the columns in which the changed
-  rows differ. Read it first: it says what this delivery did.
-- `failed_after_call`: a load the engine stopped, with its message. The
-  table is as it was. A key that is in the file twice and a value that
-  does not convert are findings about the delivery: report them, do
-  not loosen the build view to get the file in.
-- `state_after_call.checks`: the checks that name a table the load
-  filled, with the rows each finds. Read the rows of those that find
-  any, the `critical` ones first (`severity` in `gloss.check_state`).
-- `state_after_call.filters_broken`: per table and filter, the rows
-  that break it. The row view has the rows.
-- `state_after_call.views_broken`: a view the engine no longer accepts,
-  for example because a column is gone from the delivery.
+## What was promised and does not hold
 
-A check of a contract that reads the source through an output is not in
-the answer: run its query (`sql` in `gloss.check_state`).
+A red check or a broken filter measures a rule someone stated. What it rests on says
+what to do with it:
 
-## What the delivery changed
+- on a **decided** rule: the data breaks what a person decided. Report it to them
+  with the rows. The rule stands.
+- on an **assumed** rule or limit: it may be the data, it may be the assumption. Say
+  so, with the rows; the first move may be to correct the assumption, and that is a
+  person's to make where a result they rely on changes with it.
+- **measured** before and not now: something changed in the source. Its steward can
+  say what.
 
-Go through `load_changed` table by table and ask of each line: is this
-what a delivery of this kind should do?
+## What changed that no rule names
 
-- **Nothing came** for a table that gets rows every time: the delivery
-  is stale or incomplete. A finding.
-- **Rows went**: a row the source no longer delivers is removed from a
-  table that is delivered in full. A table of history that lost rows
-  is a finding.
-- **Rows changed**: `columns_changed` names the columns. History that
-  was rewritten, or master data that changed in most rows at once, is
-  a finding. Look at a few rows before and after:
-  `FROM <source>.<table> AT (VERSION => <snapshot_id>)`.
-- **Rows came**: run the statement in `read`. It sets the rows that
-  came against the rows that stood, column by column, the biggest
-  differences first within each kind of line:
+`load_changed` says what the delivery did to each table. For a table that got rows,
+its `read` sets the rows that came against the rows that stood, column by column: how
+often a column is empty, the share of each value, the typical value, the range.
 
-  | Line | A finding when |
-  |---|---|
-  | `empty` | a column that was filled is empty in what came, or the reverse |
-  | `share of a value` | a code is gone, new, or takes over from another |
-  | `typical value` | an amount is of another size: a unit, a scale, a rate applied twice |
-  | `range` | dates after today or long ago, an amount outside what was seen |
+Nothing in it is marked as wrong. Whether a difference is what this source does from
+one delivery to the next, or a change in it, is your judgement as an engineer, from
+how the sources were framed when they were loaded (the stated facts on them say). The
+read sees one table as a whole: not rows that should have come and did not, not one
+part of a table, not what needs two columns or two tables. For a part of a table,
+slice it as you would in any analysis: the same measure by the table's dimensions and
+by its periods, now and at the snapshot before.
 
-  No line is marked as wrong. Read the first lines of each kind and
-  decide. A difference that the calendar explains (a season, a new
-  year) is none.
+What a table was before this delivery: `FROM <source>.<table> AT (VERSION => <snapshot_id>)`,
+with the `snapshot_id` of your call.
 
-The read looks at one table as a whole. It does not show:
+## Make it managed
 
-- rows that should have come and did not. Count the rows per period,
-  by the column that holds it, or by the month of a date
-  (`date_trunc('month', "<date column>")`):
-  ```sql read
-  SELECT <column> AS period, count(*) AS rows FROM <source>.<table> GROUP BY 1 ORDER BY 1;
-  ```
-  A period with far fewer rows than the same period a year before, or
-  than its neighbours, is a finding.
-- a change in one part of the table, such as one site or one code.
-  Where a table mixes several senders, compare by sender:
-  `SELECT <sender>, <measure> ... AT (VERSION => <snapshot_id>)` beside
-  the same read now.
-- what needs two columns or two tables: a total that no longer agrees
-  with its parts, a key that no longer finds its row. Those are the
-  checks and the stated relationships; the answer has them.
+For each thing that does not hold, leave it where it cannot get lost:
 
-A check that found nothing before and finds rows now is new in this
-delivery: `SELECT count(*) FROM <source>._checks.<check> AT (VERSION => <snapshot_id>)`.
-The rows that broke a filter before this load: the row view
-(`…_checked`) `AT (VERSION => …)`.
+1. **A check**, where the data can show it: a view that returns the rows. From now on
+   it is measured at every delivery and can be read at any earlier one, so the owner
+   sees how often and since when. Its severity is your assumption until the owner
+   grades it.
+2. **A question**, where a person has to decide: to the steward for what the source
+   recorded, to the owner for what it means for the output. One point, the rows, the
+   readings you see, what each does to a named result.
+3. **A stated fact**, where you go on with an assumption meanwhile.
 
-## What you may change
+```sql
+CREATE OR REPLACE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
+COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<what must hold>", "severity": "major"}}';
+```
 
-- Add a filter or a check where the delivery shows something nothing
-  covers (the skill `quality`).
-- A column that is new in the file is added to the table. Say what it
-  means, or ask.
-- A value that belongs to the delivery, such as the date it runs up to,
-  is a stated fact; state the new value with its reason.
-- Change no rule of the model to make a check green. A rule changes
-  when a person decides it: put the question (`gloss.question`).
+What you may not do: change a rule so that a check turns green, overrule a decision,
+or drop rows to make a delivery fit.
 
-## Done
+## What you leave
 
-Close with a report. For each thing that does not hold in this
-delivery: the source, the table, the columns, what is wrong and the
-evidence. Then what holds, and what a person must decide.
+A report for the owner, short, in this order: what does not hold on this delivery and
+since when, each with who has to settle it; what you assumed meanwhile; what holds.
+Everything in it is also in the lake. A reader who asks tomorrow whether to rely on
+the output finds the answer there, not in your report:
+
+```sql read
+FROM gloss.contract_state; FROM gloss.question_open;
+```

@@ -8,6 +8,12 @@ description: Answer from the lake alone how an output's values came about - whic
 Change nothing: use `read` calls only. Answer from what the lake holds,
 and say for every statement where you took it from.
 
+## Who you work with
+
+**A reader** who wants to know whether to rely on an output, or **an auditor** who asks
+how a value came about. They decide what is good enough for their use. You give them
+the record, and say where it ends.
+
 ## Start from what the output reads
 
 `gloss.reads` gives, for a view, every table and view it reads, through
