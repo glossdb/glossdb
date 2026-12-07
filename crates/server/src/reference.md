@@ -27,8 +27,9 @@ things fail with a syntax error that points beside the cause and does not name i
   a file or from someone else's model: `"<column>"`.
 - A column alias without `AS`: write `count(*) AS days`, not `count(*) days`.
 
-The engine's own catalog has its own names: a schema is `table_schema` in
-`information_schema` and `schema_name` in the views of `gloss`.
+For what the engine itself knows of tables, views and columns, read DuckDB's own
+catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
+and `column_name`, as the views of `gloss` do. `information_schema` says `table_schema`.
 
 ## 2. Sources and contracts
 
