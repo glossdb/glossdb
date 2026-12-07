@@ -56,7 +56,7 @@ impl Scratch {
     pub async fn source(&self) -> Answer {
         let file = self.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
         self.write("agent:a", "a source is set up", &format!(
-            "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"merge\"}}, \"owner\": \"p\"}}');
+            "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
              CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
              CREATE VIEW s._build.t AS FROM read_csv('{file}');
              COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\"]}}';

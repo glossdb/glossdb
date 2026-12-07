@@ -14,7 +14,7 @@ async fn a_load_fills_the_sources_table() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_delivery_updates_inserts_and_deletes_by_the_key() {
+async fn a_full_delivery_updates_inserts_and_deletes_by_the_key() {
     let l = lake();
     l.source().await;
     l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
@@ -43,6 +43,47 @@ async fn a_source_that_is_appended_keeps_the_rows_it_had() {
     .await
     .unwrap();
     assert_eq!(l.rows("SELECT count(*) AS n FROM r.t").await[0]["n"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_patch_changes_and_adds_rows_and_keeps_the_rows_its_file_does_not_hold() {
+    let l = lake();
+    let file = l.file("r.csv", "k,v\n1,10\n2,20\n");
+    l.write("agent:a", "a patched source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"patch\"}}}}');
+         CREATE SCHEMA r; CREATE SCHEMA r._build;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+    l.file("r.csv", "k,v\n2,25\n3,30\n");
+    l.write(
+        "person:p",
+        "a delivery",
+        "INSERT INTO gloss.load VALUES ('r', 'second')",
+    )
+    .await
+    .unwrap();
+    let rows = l.rows("SELECT k, v FROM r.t ORDER BY k").await;
+    let values: Vec<i64> = rows.iter().map(|r| r["v"].as_i64().unwrap()).collect();
+    assert_eq!(values, [10, 25, 30]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
+    let l = lake();
+    let file = l.file("r.csv", "k,v\n7,1\n7,2\n");
+    let answer = l.write("agent:a", "a source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
+         CREATE SCHEMA r; CREATE SCHEMA r._build;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+    assert_eq!(answer.failed_after_call.len(), 1);
+    assert!(
+        l.rows("SELECT 1 AS x FROM gloss.object WHERE live AND schema_name = 'r' AND part = '' AND object_name = 't'")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,5 +1,6 @@
 -- Generates the statements that bring each due kept table up to date from what its view delivered: a column that
--- is new is added, then the rows are re-imported by the key, or appended.
+-- is new is added, then the rows are merged by the key (`full`, `patch`) or inserted (`append`). Only `full` removes
+-- the rows its delivery does not hold.
 WITH b AS (
   SELECT d.*, gloss.sql_name(schema_name, part, object_name) AS v, gloss.sql_name(target[1], target[2], target[3]) AS t,
          EXISTS (FROM gloss.object o WHERE o.live AND [o.schema_name, o.part, o.object_name] = d.target) AS there,
@@ -15,18 +16,20 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
   -- a source's table takes a column its delivery brings for the first time
   CASE WHEN there THEN list_transform(coalesce(added, []), lambda a: 'ALTER TABLE ' || t || ' ' || a) ELSE [] END, [
   -- DuckDB documents that MERGE refuses to change one row twice; the DuckLake build pinned here (08089b16dc on
-  -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does.
-  CASE WHEN there AND delivery <> 'append' AND key IS NOT NULL THEN
+  -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does, on the first
+  -- delivery as on every later one: two delivered rows cannot both stand for one row.
+  CASE WHEN delivery <> 'append' AND key IS NOT NULL THEN
        'SELECT error(''MERGE INTO command cannot affect the same target row more than once: the delivery repeats its key'') FROM (SELECT 1 FROM ' || delivered || ' GROUP BY '
        || list_transform(key, lambda k: gloss.ident(k)).list_aggr('string_agg', ', ') || ' HAVING count(*) > 1 LIMIT 1)' END,
-  CASE WHEN NOT there THEN 'CREATE TABLE ' || t || ' AS FROM ' || delivered
+  CASE WHEN delivery NOT IN ('full', 'patch', 'append') THEN 'SELECT error(''a delivery is full, patch or append; stated is '' || ' || gloss.lit(delivery) || ')'
+       WHEN NOT there THEN 'CREATE TABLE ' || t || ' AS FROM ' || delivered
        WHEN delivery = 'append' THEN 'INSERT INTO ' || t || ' BY NAME FROM ' || delivered
        WHEN key IS NULL THEN 'SELECT error(''no key is stated on '' || ' || gloss.lit(v) || ' || '': its table cannot be re-imported'')'
        ELSE 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match
             || ' WHEN MATCHED AND (' || list_transform(others, lambda c: 't.' || gloss.ident(c) || ' IS DISTINCT FROM s.' || gloss.ident(c)).list_aggr('string_agg', ' OR ')
             || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss.ident(c) || ' = s.' || gloss.ident(c)).list_aggr('string_agg', ', ')
             || ' WHEN NOT MATCHED THEN INSERT BY NAME' END,
-  CASE WHEN there AND delivery <> 'append' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
+  CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
   'INSERT INTO gloss.result VALUES (''build'', ' || gloss.lit(schema_name) || ', ' || gloss.lit(part) || ', ' || gloss.lit(object_name)
      || ', '''', ''rows'', (SELECT count(*) FROM ' || delivered || '), NULL, getvariable(''base''))']), lambda x: x IS NOT NULL)) AS run
 FROM b;

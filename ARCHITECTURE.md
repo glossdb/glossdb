@@ -24,7 +24,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 
 | Event | What the server does after the call |
 |---|---|
-| A load is asked for (`INSERT INTO gloss.load`; think of a cron job) | reads the source's files into its tables (merge by the stated key, or append; a new column is added), then stores the outcome of the load |
+| A load is asked for (`INSERT INTO gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
 | A question or a decision is recorded | nothing |
@@ -102,7 +102,7 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    everyone who reads it. That is the red contract. The call that dropped the column
    gets every view above it back as broken, without a row being read (walk 8), and
    `gloss.column_gone` lists such views with who dropped the column and why.
-2. **A delivery that repeats its key stops the load.** DuckDB removed that check from
+2. **A `full` or `patch` delivery that repeats its key stops the load, the first as every later one.** DuckDB removed that check from
    `MERGE` in 2.0.1 on purpose, for speed (duckdb/duckdb#28701: "trades correctness for
    performance", a proper fix planned for 2.1; our report is #29861). Until then one
    generated statement before the `MERGE` raises the error.
@@ -143,7 +143,7 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    of the load.
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing.
-5. A source states how it is delivered, merge or append. Loads arrive in batches; a
+5. A source states what a delivery is: `full`, `patch` or `append`. The key is the stated identity of a row. Loads arrive in batches; a
    source is read only on a load; a contract states freshness.
 6. A contract is a view. Tables are where sources land. State is computed when asked;
    no measurement is stored. Filters are per row of one table.

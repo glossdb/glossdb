@@ -44,15 +44,25 @@ A source, with one file that fills one table by its key:
 
 ```sql
 INSERT INTO gloss.schema_comment VALUES
-  ('<source>', '{"source": {"location": "<where the files come from>", "delivery": "merge"}, "owner": "<owner>"}');
+  ('<source>', '{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
 CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._checks;
 CREATE VIEW <source>._build.<table> AS FROM read_csv('<file>');
 COMMENT ON VIEW <source>._build.<table> IS '{"table": ["<source>", "<table>"], "key": ["<key>"]}';
 INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
 ```
 
-`delivery` is `merge` (a file holds the whole table or its changed rows: rows are
-updated, added and removed by the key) or `append` (a file holds new rows; no key).
+`delivery` says what a file is:
+
+| `delivery` | A file holds | Rows already in the table | `key` |
+|---|---|---|---|
+| `full` | the whole table | changed where the file differs, removed where the file no longer has them | needed |
+| `patch` | only new and changed rows | changed where the file has them, the others kept; a patch cannot say that a row is gone | needed |
+| `append` | new rows, as in a log | never touched | not used by the load |
+
+The `key` is the stated identity of a row: the columns that say which thing a row is
+about. It is a fact you state, and it can be wrong. A `full` or `patch` file that holds
+a key twice is not loaded, the first time as later: either the file has a duplicate or
+the key names too few columns.
 
 ## 3. A load
 
