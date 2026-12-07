@@ -7,7 +7,7 @@ WITH f AS (
   FROM gloss.fact_now
   WHERE part = '' AND column_name <> '' AND property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')),
 g AS (
-  SELECT o.schema_name, o.object_name, o.changed,
+  SELECT o.schema_name, o.object_name, o.snapshot_id,
          'SELECT _gloss_t.*, list_filter([' || coalesce(string_agg(
              'CASE WHEN ' || CASE WHEN f.property = 'references' THEN
                -- a relationship: the value is filled and the other table's column does not hold it
@@ -23,13 +23,13 @@ g AS (
   WHERE o.live AND o.part = '' AND o.schema_name <> 'gloss'
     AND EXISTS (FROM gloss.schema_path p WHERE p.schema_name = o.schema_name AND p.part = '_checks')
     AND o.schema_name IN (SELECT schema_name FROM _gloss_unit)
-  GROUP BY o.schema_name, o.object_name, o.changed)
+  GROUP BY o.schema_name, o.object_name, o.snapshot_id)
 SELECT 'filters' AS kind, g.schema_name, '_checks' AS part, g.object_name || '_checked' AS object_name,
        'CREATE OR REPLACE VIEW ' || gloss.sql_name(g.schema_name, '_checks', g.object_name || '_checked') || ' AS ' || g.body AS run
 FROM g
-WHERE coalesce((SELECT w.sql FROM gloss.object v JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = v.id AND w.end_snapshot IS NULL
+WHERE coalesce((SELECT w.sql FROM gloss.object v JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = v.object_id AND w.end_snapshot IS NULL
                 WHERE v.live AND v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (g.schema_name, '_checks', g.object_name || '_checked')), '')
       <> json_deserialize_sql(json_serialize_sql(g.body))
   -- a view the engine refused is tried again when the table changes, not in every pass
-  AND NOT EXISTS (FROM gloss.result_now r WHERE r.kind = 'filters' AND r.error IS NOT NULL AND r.base >= (SELECT u.changed FROM _gloss_unit u WHERE u.schema_name = g.schema_name)
+  AND NOT EXISTS (FROM gloss.result_now r WHERE r.kind = 'filters' AND r.error IS NOT NULL AND r.built_snapshot_id >= (SELECT u.changed_snapshot_id FROM _gloss_unit u WHERE u.schema_name = g.schema_name)
                   AND (r.schema_name, r.part, r.object_name) = (g.schema_name, '_checks', g.object_name || '_checked'));

@@ -12,9 +12,10 @@ WITH s AS (SELECT schema_id, arg_max(schema_name, begin_snapshot) AS name, arg_m
 SELECT s.schema_id, coalesce(p.name, s.name) AS schema_name, CASE WHEN p.name IS NULL THEN '' ELSE s.name END AS part
 FROM s LEFT JOIN s p ON p.schema_id = s.parent;
 
--- Every table and view the lake ever held, under its newest name; `live` while it exists.
+-- Every table and view the lake ever held, under its newest name; `live` while it exists. `snapshot_id`: the
+-- snapshot that created it or last redefined it, not a change of its rows.
 CREATE VIEW gloss.object AS
-SELECT o.id, o.kind, p.schema_name, p.part, o.object_name, o.changed, o.live
+SELECT o.id AS object_id, o.kind, p.schema_name, p.part, o.object_name, o.changed AS snapshot_id, o.live
 FROM (SELECT table_id AS id, 'table' AS kind, arg_max(schema_id, begin_snapshot) AS schema_id,
              arg_max(table_name, begin_snapshot) AS object_name, max(begin_snapshot) AS changed, bool_or(end_snapshot IS NULL) AS live
       FROM __ducklake_metadata_lake.ducklake_table GROUP BY 1
@@ -26,22 +27,22 @@ JOIN gloss.schema_path p USING (schema_id);
 -- The columns of each live table, in order.
 CREATE VIEW gloss.column_now AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type
-FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.id = c.table_id
+FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live;
 
 -- Every comment ever stated, by name: on a table or view, on a column of either, on a schema (the one table of ours).
 CREATE VIEW gloss.comment AS
 SELECT o.schema_name, o.part, o.object_name, '' AS column_name, t.begin_snapshot AS snapshot_id, t.value AS comment
-FROM __ducklake_metadata_lake.ducklake_tag t JOIN gloss.object o ON o.id = t.object_id WHERE t.key = 'comment'
+FROM __ducklake_metadata_lake.ducklake_tag t JOIN gloss.object o ON o.object_id = t.object_id WHERE t.key = 'comment'
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, t.begin_snapshot, t.value
-FROM __ducklake_metadata_lake.ducklake_column_tag t JOIN gloss.object o ON o.id = t.table_id
+FROM __ducklake_metadata_lake.ducklake_column_tag t JOIN gloss.object o ON o.object_id = t.table_id
 JOIN (SELECT table_id, column_id, arg_max(column_name, begin_snapshot) AS column_name
       FROM __ducklake_metadata_lake.ducklake_column GROUP BY 1, 2) c USING (table_id, column_id)
 WHERE t.key = 'comment'
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, t.column_name, t.begin_snapshot, t.value
-FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN gloss.object o ON o.id = t.view_id WHERE t.key = 'comment'
+FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN gloss.object o ON o.object_id = t.view_id WHERE t.key = 'comment'
 UNION ALL
 SELECT schema_name, '', '', '', snapshot_id, comment::VARCHAR FROM gloss.schema_comment;
 
@@ -59,7 +60,7 @@ WHERE c.object_name = '' OR EXISTS (FROM gloss.object o WHERE o.live AND (o.sche
 -- Not the row stored last: another process may store an older outcome later.
 CREATE VIEW gloss.result_now AS
 SELECT kind, schema_name, part, object_name, column_name, measure,
-       arg_max_null(value, base) AS value, arg_max_null(error, base) AS error, max(base) AS base
+       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
 FROM gloss.result GROUP BY ALL;
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
@@ -144,23 +145,23 @@ SELECT c.schema_name, json_merge_patch('{}', json_object(
 FROM said c LEFT JOIN tbl USING (schema_name) WHERE c.object_name = '';
 
 -- The snapshot that last changed what a name stands for: a table's rows, shape or comment, a view's query, the
--- name coming or going. `own` leaves out what the server's runs wrote. Of the lake's snapshots, only those after
+-- name coming or going. `caller_snapshot_id` leaves out what the server's runs wrote. Of the lake's snapshots, only those after
 -- the oldest last run are read: before it, every source and contract was up to date.
-CREATE VIEW gloss.changed AS
-WITH since AS (SELECT coalesce(min(base), -1) AS s FROM (SELECT max(base) AS base FROM gloss.run GROUP BY schema_name)),
+CREATE VIEW gloss.last_change AS
+WITH since AS (SELECT coalesce(min(b), -1) AS s FROM (SELECT max(built_snapshot_id) AS b FROM gloss.run GROUP BY schema_name)),
 who AS (SELECT snapshot_id, author FROM __ducklake_metadata_lake.ducklake_snapshot_changes),
 named AS (
   SELECT schema_id, table_name AS object_name, 'table' AS kind, table_id AS id, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_table
   UNION ALL SELECT schema_id, view_name, 'view', view_id, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_view),
 touched AS (
-  SELECT unnest(e.value)::BIGINT AS id, max(snapshot_id) AS snapshot_id, max(snapshot_id) FILTER (author IS DISTINCT FROM 'server') AS own
+  SELECT unnest(e.value)::BIGINT AS id, max(snapshot_id) AS snapshot_id, max(snapshot_id) FILTER (author IS DISTINCT FROM 'server') AS caller_snapshot_id
   FROM (SELECT snapshot_id, author, unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id > (SELECT s FROM since))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered') GROUP BY 1)
 SELECT p.schema_name, p.part, n.object_name, arg_max(n.kind, n.begin_snapshot) AS kind, bool_or(n.end_snapshot IS NULL) AS live,
        max(greatest(n.begin_snapshot, coalesce(n.end_snapshot, 0), CASE WHEN n.end_snapshot IS NULL THEN coalesce(t.snapshot_id, 0) ELSE 0 END)) AS snapshot_id,
        max(greatest(CASE WHEN b.author IS DISTINCT FROM 'server' THEN n.begin_snapshot ELSE 0 END,
                     CASE WHEN n.end_snapshot IS NOT NULL AND e.author IS DISTINCT FROM 'server' THEN n.end_snapshot ELSE 0 END,
-                    CASE WHEN n.end_snapshot IS NULL THEN coalesce(t.own, 0) ELSE 0 END)) AS own
+                    CASE WHEN n.end_snapshot IS NULL THEN coalesce(t.caller_snapshot_id, 0) ELSE 0 END)) AS caller_snapshot_id
 FROM named n JOIN gloss.schema_path p USING (schema_id) LEFT JOIN touched t USING (id)
 LEFT JOIN who b ON b.snapshot_id = n.begin_snapshot LEFT JOIN who e ON e.snapshot_id = n.end_snapshot
 WHERE p.schema_name <> 'gloss' GROUP BY p.schema_name, p.part, n.object_name;
@@ -173,7 +174,7 @@ FROM (
 SELECT o.schema_name, o.part, o.object_name,
        CASE WHEN n.c NOT IN ('', 'lake') THEN n.c WHEN n.s <> '' THEN n.s ELSE o.schema_name END AS in_schema,
        CASE WHEN n.c NOT IN ('', 'lake') THEN n.s WHEN n.s <> '' THEN '' ELSE o.part END AS in_part, n.n AS in_object
-FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.id AND v.end_snapshot IS NULL,
+FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL,
      LATERAL (SELECT t.value->>'catalog_name' AS c, t.value->>'schema_name' AS s, t.value->>'table_name' AS n
               FROM json_tree(json_serialize_sql(v.sql)::JSON) t WHERE t.type = 'OBJECT' AND t.value->>'type' = 'BASE_TABLE') n
 WHERE o.live AND o.schema_name <> 'gloss' AND NOT (o.part = '_checks' AND o.object_name LIKE '%\_checked' ESCAPE '\')) e
@@ -199,23 +200,23 @@ FROM r
 UNION ALL
 SELECT schema_name, part, object_name, schema_name, part, object_name FROM gloss.object WHERE live AND kind = 'view' AND schema_name <> 'gloss';
 
--- A source or a contract, and whether what is stored for it is current: its last run read a snapshot that is not
+-- A source or a contract, and whether what is stored for it is up to date: its last run read a snapshot that is not
 -- older than the last change in its own schema (by a person or an agent) and in what its views read elsewhere.
--- `waits`: something it reads is itself not current.
-CREATE VIEW gloss.unit AS
+-- `reads_out_of_date`: something it reads is itself not up to date.
+CREATE VIEW gloss.build_state AS
 WITH own AS (
-  SELECT schema_name, max(own) AS s FROM gloss.changed GROUP BY 1
+  SELECT schema_name, max(caller_snapshot_id) AS s FROM gloss.last_change GROUP BY 1
   UNION ALL SELECT schema_name, max(snapshot_id) FROM gloss.schema_comment GROUP BY 1
   UNION ALL SELECT schema_name, max(snapshot_id) FROM gloss.load GROUP BY 1),
-rd AS (SELECT r.schema_name, r.in_schema, max(c.snapshot_id) AS s FROM gloss.reads r JOIN gloss.changed c ON (c.schema_name, c.part, c.object_name) = (r.in_schema, r.in_part, r.in_object)
+rd AS (SELECT r.schema_name, r.in_schema, max(c.snapshot_id) AS s FROM gloss.reads r JOIN gloss.last_change c ON (c.schema_name, c.part, c.object_name) = (r.in_schema, r.in_part, r.in_object)
        WHERE r.in_schema <> r.schema_name GROUP BY 1, 2),
 x AS (
-  SELECT u.schema_name, (SELECT max(base) FROM gloss.run r WHERE r.schema_name = u.schema_name) AS last_run,
+  SELECT u.schema_name, (SELECT max(built_snapshot_id) FROM gloss.run r WHERE r.schema_name = u.schema_name) AS built_snapshot_id,
          greatest(coalesce((SELECT max(s) FROM own WHERE own.schema_name = u.schema_name), 0),
-                  coalesce((SELECT max(s) FROM rd WHERE rd.schema_name = u.schema_name), 0)) AS changed
+                  coalesce((SELECT max(s) FROM rd WHERE rd.schema_name = u.schema_name), 0)) AS changed_snapshot_id
   FROM (SELECT DISTINCT schema_name FROM gloss.schema_path WHERE schema_name NOT IN ('gloss', 'main')) u)
-SELECT x.schema_name, x.last_run, x.changed, coalesce(x.last_run >= x.changed, false) AS current,
-       EXISTS (FROM rd JOIN x y ON y.schema_name = rd.in_schema WHERE rd.schema_name = x.schema_name AND NOT coalesce(y.last_run >= y.changed, false)) AS waits
+SELECT x.schema_name, x.built_snapshot_id, x.changed_snapshot_id, coalesce(x.built_snapshot_id >= x.changed_snapshot_id, false) AS up_to_date,
+       EXISTS (FROM rd JOIN x y ON y.schema_name = rd.in_schema WHERE rd.schema_name = x.schema_name AND NOT coalesce(y.built_snapshot_id >= y.changed_snapshot_id, false)) AS reads_out_of_date
 FROM x;
 
 -- A built-in alarm, computed when read: a view whose text names a column that a table it reads no longer has
@@ -226,12 +227,12 @@ WITH gone AS (
   SELECT o.schema_name, o.part, o.object_name, c.column_name, c.end_snapshot AS snapshot_id,
          (SELECT n.column_name FROM __ducklake_metadata_lake.ducklake_column n
           WHERE n.table_id = c.table_id AND n.column_id = c.column_id AND n.begin_snapshot = c.end_snapshot) AS renamed_to
-  FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.id = c.table_id
+  FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
   WHERE c.end_snapshot IS NOT NULL AND c.parent_column IS NULL AND o.live
     AND NOT EXISTS (FROM __ducklake_metadata_lake.ducklake_column l WHERE l.table_id = c.table_id AND l.end_snapshot IS NULL AND l.column_name = c.column_name)),
 names AS (
-  SELECT o.schema_name, o.part, o.object_name, o.changed, list(DISTINCT t.value->'column_names'->>-1) AS names
-  FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.id AND v.end_snapshot IS NULL,
+  SELECT o.schema_name, o.part, o.object_name, o.snapshot_id AS view_snapshot_id, list(DISTINCT t.value->'column_names'->>-1) AS names
+  FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL,
        json_tree(json_serialize_sql(v.sql)::JSON) t
   WHERE o.live AND t.type = 'OBJECT' AND t.value->>'type' = 'COLUMN_REF' GROUP BY ALL)
 SELECT v.schema_name, v.part, v.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
@@ -239,7 +240,7 @@ SELECT v.schema_name, v.part, v.object_name, g.schema_name AS in_schema, g.part 
 FROM gone g JOIN gloss.edge e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
 JOIN names v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name)
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)
-WHERE list_contains(v.names, g.column_name) AND v.changed < g.snapshot_id;
+WHERE list_contains(v.names, g.column_name) AND v.view_snapshot_id < g.snapshot_id;
 
 -- A built-in alarm, computed when read: a stated fact whose property is not in the property list (a misspelt
 -- name, or one to declare with a row in gloss.property), or whose value is not of a JSON type the list gives it.

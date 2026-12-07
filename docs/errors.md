@@ -71,7 +71,7 @@ A reading call answers with `results`: per statement, its rows.
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
 7. The reads: `gloss.fact_now` (facts with who and why), `gloss.check_state` (each check
-   and its query), `gloss.unit`, `gloss.column_gone`, `gloss.fact_shape`, `gloss.question_open`,
+   and its query), `gloss.build_state`, `gloss.column_gone`, `gloss.fact_shape`, `gloss.question_open`,
    `gloss.term`, `gloss.contract_state`, `gloss.odcs`, `lake.snapshots()`.
 8. What only a person knows is a question (`gloss.question`); their answer a decision.
 9. After you connect again, read this page again.

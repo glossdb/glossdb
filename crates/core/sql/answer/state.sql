@@ -5,7 +5,7 @@
 WITH ids AS (
   SELECT unnest(e.value)::VARCHAR AS id FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id >= getvariable('since'))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered')),
-o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.changed >= getvariable('since') OR o.id::VARCHAR IN (FROM ids)
+o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.snapshot_id >= getvariable('since') OR o.object_id::VARCHAR IN (FROM ids)
        -- a load touches its source's tables, also where the delivery changed no row
        OR (o.kind = 'table' AND o.part = '' AND o.schema_name IN (SELECT schema_name FROM gloss.load WHERE snapshot_id >= getvariable('since')))))
 SELECT 'checks' AS list, concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name) AS name,

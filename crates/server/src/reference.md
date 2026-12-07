@@ -152,7 +152,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
 | `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
 | `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.unit`: is a source or contract up to date | `schema_name, last_run, changed, current, waits` |
+| `gloss.build_state`: is what the server built for a source or contract up to date | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date, reads_out_of_date` |
 | `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.fact_shape`: facts that are not understood | `schema_name, part, object_name, column_name, property, value, author, problem` |
 | `gloss.contract_state`: how each contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
@@ -183,7 +183,7 @@ FROM gloss.value_overlap('<source>.<table>', <column>, '<source>.<table>', <colu
 `gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.
 
 ```sql read
-FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.unit; FROM gloss.column_gone;
+FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.build_state; FROM gloss.column_gone;
 FROM gloss.fact_shape; FROM gloss.contract_state; FROM gloss.odcs; FROM gloss.reads;
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```

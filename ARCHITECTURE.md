@@ -30,7 +30,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
-"Is it current" is one comparison per source and contract (`gloss.unit`): its last run is
+"Is it current" is one comparison per source and contract (`gloss.build_state`): its last run is
 not older than the last change in its own schema and in what its views read elsewhere.
 It decides whether the server looks at it at all after a call.
 
@@ -60,7 +60,7 @@ table elsewhere; the served context says where it belongs.
 | Schema comment, question, decision, load request, result, run | | 6 insert-only tables |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
-| Is it current | `snapshots().changes`, the graph, `gloss.run` | `gloss.unit` |
+| Is it current | `snapshots().changes`, the graph, `gloss.run` | `gloss.build_state` |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |
 
 The graph is worked out whole, once per question, from the views as they stand; nothing

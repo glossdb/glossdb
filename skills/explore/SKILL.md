@@ -19,7 +19,7 @@ SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND sch
 SELECT schema_name, part, object_name, column_name, property, value, author, reason FROM gloss.fact_now;
 FROM gloss.check_state;
 FROM gloss.question_open;
-FROM gloss.unit;
+FROM gloss.build_state;
 ```
 
 `gloss.check_state` gives each check with the query that returns its

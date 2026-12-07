@@ -20,8 +20,8 @@ CREATE TABLE gloss.question (question_id VARCHAR, subjects VARCHAR[][], question
 -- `value`: the fields a person settled, or what they changed in a proposed table.
 CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR, value JSON);
 CREATE TABLE gloss.load (schema_name VARCHAR, note VARCHAR);                 -- "read this source's files again"
--- Written by the loop: what was computed, and the snapshot it read (base).
+-- Written by the loop: what was computed, and the snapshot it read (built_snapshot_id).
 CREATE TABLE gloss.result (kind VARCHAR, schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR,
-                           measure VARCHAR, value DOUBLE, error VARCHAR, base BIGINT);
--- A run of one source or contract: everything stated for it was built and computed at the snapshot it read (base).
-CREATE TABLE gloss.run (schema_name VARCHAR, base BIGINT);
+                           measure VARCHAR, value DOUBLE, error VARCHAR, built_snapshot_id BIGINT);
+-- A run of one source or contract: everything stated for it was built and computed at the snapshot it read (built_snapshot_id).
+CREATE TABLE gloss.run (schema_name VARCHAR, built_snapshot_id BIGINT);
