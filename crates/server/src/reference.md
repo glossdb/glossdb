@@ -19,6 +19,17 @@ A failed call answers `{code, engine_error_kind, message, statement_number}`.
 `statement`: change the statement, the message is the engine's. `busy`: send the call
 again. `deadline`: the call ran too long; make it smaller. `internal`: report it.
 
+The SQL is DuckDB's and no other engine's: its syntax, its functions, its catalog. Two
+things fail with a syntax error that points beside the cause and does not name it:
+
+- A name that is also a word of the engine, such as a column called `asof`. Write a
+  name in double quotes when you are not sure of it, and always a name that comes from
+  a file or from someone else's model: `"<column>"`.
+- A column alias without `AS`: write `count(*) AS days`, not `count(*) days`.
+
+The engine's own catalog has its own names: a schema is `table_schema` in
+`information_schema` and `schema_name` in the views of `gloss`.
+
 ## 2. Sources and contracts
 
 A top-level schema is a source or a data contract. Say which in `gloss.schema_comment`.
