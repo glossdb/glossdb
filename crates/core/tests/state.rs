@@ -317,13 +317,15 @@ async fn the_reads_on_a_table_measure_whether_two_columns_relate_and_what_could_
     l.write(
         "agent:a",
         "codes",
-        "CREATE TABLE s.c AS SELECT unnest(['a', 'b', 'z']) AS n",
+        "CREATE TABLE s.c AS SELECT unnest(['a', 'a', 'b', 'z']) AS n",
     )
     .await
     .unwrap();
     let overlap = l.rows("FROM gloss.value_overlap('s.t', n, 's.c', n)").await;
     assert_eq!(overlap[0]["shared_values"], 2);
     assert_eq!(overlap[0]["a_rows_outside"], 1);
+    assert_eq!(overlap[0]["a_most_rows_per_value"], 1);
+    assert_eq!(overlap[0]["b_most_rows_per_value"], 2);
     let orphans = l.rows("FROM gloss.orphans('s.t', n, 's.c', n)").await;
     assert_eq!(orphans.len(), 1);
     let keys = l

@@ -179,7 +179,7 @@ quotes and a column by its name.
 
 | Read | Gives |
 |---|---|
-| `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, and a few values of each side alone |
+| `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, a few values of each side alone, and the most rows one value has on each side (`a_most_rows_per_value`, `b_most_rows_per_value`): 1 and 1 is one to one, 1 and more is one to many, more on both is many to many |
 | `gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the values of the first column the second does not hold, with their rows |
 | `gloss.key_candidate('<schema>.<table>')` | the columns filled in every row with no value twice |
 | `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns in brackets |

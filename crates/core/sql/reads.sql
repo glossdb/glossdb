@@ -45,14 +45,16 @@ SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS commonest_value
 FROM o GROUP BY o.column_name, o.position ORDER BY o.position;
 
 -- How far the values of two columns are the same set: whether one can refer to the other, or two sources
--- share their codes. Where few values are shared, the two columns do not relate.
+-- share their codes. Where few values are shared, the two columns do not relate. The most rows one value
+-- has on each side says whether the two relate one to one, one to many or many to many.
 CREATE MACRO gloss.value_overlap(a, ak, b, bk) AS TABLE
 WITH l AS (SELECT ak AS v, count(*) AS n FROM query_table(a) WHERE ak IS NOT NULL GROUP BY ALL),
-     r AS (SELECT DISTINCT bk AS v FROM query_table(b) WHERE bk IS NOT NULL)
+     r AS (SELECT bk AS v, count(*) AS n FROM query_table(b) WHERE bk IS NOT NULL GROUP BY ALL)
 SELECT (SELECT count(*) FROM l) AS a_values, (SELECT count(*) FROM r) AS b_values,
-       (SELECT count(*) FROM l WHERE v IN (FROM r)) AS shared_values,
-       (SELECT coalesce(sum(n), 0)::BIGINT FROM l WHERE v NOT IN (FROM r)) AS a_rows_outside,
-       (SELECT list(v::VARCHAR ORDER BY n DESC)[:5] FROM l WHERE v NOT IN (FROM r)) AS a_only,
+       (SELECT count(*) FROM l WHERE v IN (SELECT v FROM r)) AS shared_values,
+       (SELECT max(n) FROM l) AS a_most_rows_per_value, (SELECT max(n) FROM r) AS b_most_rows_per_value,
+       (SELECT coalesce(sum(n), 0)::BIGINT FROM l WHERE v NOT IN (SELECT v FROM r)) AS a_rows_outside,
+       (SELECT list(v::VARCHAR ORDER BY n DESC)[:5] FROM l WHERE v NOT IN (SELECT v FROM r)) AS a_only,
        (SELECT list(v::VARCHAR ORDER BY v)[:5] FROM r WHERE v NOT IN (SELECT v FROM l)) AS b_only;
 
 -- The keys that repeat: `k` is a column, or several in brackets.
