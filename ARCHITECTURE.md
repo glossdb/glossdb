@@ -60,6 +60,7 @@ table elsewhere; the served context says where it belongs.
 | Schema comment, question, decision, load request, result, run | | 6 insert-only tables |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
+| What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
 | Is it current | `snapshots().changes`, the graph, `gloss.run` | `gloss.build_state` |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |
 

@@ -54,6 +54,9 @@ pub struct Answer {
 }
 #[derive(Debug, Default)]
 pub struct State {
+    /// Each table of a source the call asked a load for: the rows that came, went and changed (DuckLake's change
+    /// feed), the columns of the changed rows, and the read that sets what came against what stood.
+    pub load_changed: Vec<Row>,
     /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
     /// are stated on it, or the engine's error when it cannot be read to the end.
     pub tables: Vec<Row>,
@@ -210,6 +213,40 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
                 }))
                 .collect())),
             ("tables", Err(e)) => state.tables.push(row(vec![("table", name), ("error", e)])),
+            ("load_changed", Ok(rows)) => {
+                let count = |measure: &str| {
+                    rows.iter()
+                        .find(|r| got(r, "measure").as_str() == Some(measure))
+                        .map_or(0.into(), |r| got(r, "value"))
+                };
+                let columns: serde_json::Map<String, serde_json::Value> = rows
+                    .iter()
+                    .filter(|r| got(r, "measure").as_str() == Some("column"))
+                    .filter_map(|r| Some((got(r, "note").as_str()?.to_string(), got(r, "value"))))
+                    .collect();
+                let came = count("rows_came");
+                let mut entry = vec![
+                    ("table", name),
+                    ("rows_came", came.clone()),
+                    ("rows_went", count("rows_went")),
+                    ("rows_changed", count("rows_changed")),
+                ];
+                if !columns.is_empty() {
+                    entry.push(("columns_changed", columns.into()));
+                }
+                // what came against what stood is a read of its own, where rows came
+                if came != 0
+                    && let Some(read) = rows
+                        .iter()
+                        .find(|r| got(r, "measure").as_str() == Some("read"))
+                {
+                    entry.push(("read", got(read, "note")));
+                }
+                state.load_changed.push(row(entry));
+            }
+            ("load_changed", Err(e)) => state
+                .load_changed
+                .push(row(vec![("table", name), ("error", e)])),
             ("checks", Ok(rows)) => state.checks.extend(rows.iter().map(|r| {
                 row(vec![
                     ("check", name.clone()),

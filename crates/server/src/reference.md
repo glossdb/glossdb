@@ -143,13 +143,17 @@ from 1. The server's work after a call (a load, a row view) commits snapshots of
 author `server`, so the ids of your calls are not consecutive. `state_after_call` is the state, computed now, of what the call
 touched:
 
+- `load_changed`: for each table of a source you asked a load for, the rows that came,
+  went and changed, the columns in which the changed rows differ, and `read`: the
+  statement that sets the rows that came against the rows that stood (below).
 - `tables`: for each table and output the call touched, its `rows` and how many
   `filters_stated` it has, or the engine's error when it cannot be read to the end. A
   load's tables are here with the rows it loaded.
 - `checks`: for each check the call made or that names a table it touched, the rows it
   finds, or the engine's error.
 - `filters_broken`: per table and filter, the rows that break it. A table with filters
-  stated and no entry here holds them all.
+  stated and no entry here holds them all. A stated `key` is watched like a filter, on
+  a table and on an output: `key: repeats` counts the rows whose key another row has.
 - `facts_not_understood`: a property that is not in `gloss.property`, or a value of
   another type than the property takes.
 - `views_broken`: each view above what the call touched that the engine no longer
@@ -162,7 +166,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
 | `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
 | `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.build_state`: is what the server built for a source or contract up to date | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date, reads_out_of_date` |
+| `gloss.build_state`: is what the server built for a source or contract up to date (`changed_snapshot_id` is the last change only while it is not) | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date, reads_out_of_date` |
 | `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.fact_shape`: facts that are not understood | `schema_name, part, object_name, column_name, property, value, author, problem` |
 | `gloss.contract_state`: how each contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
@@ -179,6 +183,7 @@ quotes and a column by its name.
 | `gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the values of the first column the second does not hold, with their rows |
 | `gloss.key_candidate('<schema>.<table>')` | the columns filled in every row with no value twice |
 | `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns in brackets |
+| `gloss.load_change('<schema>.<table>', <from snapshot>, <to snapshot>)` | what a load brought, against what stood: see below |
 | `gloss.text_shape('<schema>.<table>')` | per text column: how many values read as empty, as a number, as a date by family of formats, and the commonest shapes of the rest |
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
 
@@ -188,6 +193,26 @@ FROM gloss.key_repeats('<source>.<table>', <key>);
 FROM gloss.text_shape('<source>.<table>');
 FROM gloss.value_overlap('<source>.<table>', <column>, '<source>.<table>', <column>);
 ```
+
+`gloss.load_change` compares the rows a table got between two snapshots with the rows
+it had, column by column. The answer to a load gives the statement with its snapshots
+filled in. One line per column and kind:
+
+| `line` | Says | For |
+|---|---|---|
+| `empty` | the share of rows where the column is empty | every column |
+| `share of a value` | how often each value occurs | a column with at most 30 values |
+| `typical value` | the median | a number |
+| `range` | lowest to highest | a number, a date |
+
+What you stated decides: a column with a `unit` is an amount (typical value, range), a
+column with `allowed_values` or `references`, or in the stated `key`, is a code (shares).
+Without either, the
+column's type decides, so a code stored as a number gets a typical value that means
+nothing: state what the column is. `before` and `in_what_came` hold the two sides,
+`difference` is between 0 and 1, and within each kind of line the biggest comes first.
+No line is marked as wrong: you judge. It does not show rows that should have come
+and did not, a change in one part of a table, or what needs two columns or two tables.
 
 `part` is `''`, `_build` or `_checks`. A comment on a schema goes into
 `gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.

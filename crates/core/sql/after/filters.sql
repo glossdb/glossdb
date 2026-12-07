@@ -1,4 +1,5 @@
--- Generates the row view of a table or of a view that is an output, <schema>._checks.<table>_checked: every row with the stated filters it breaks.
+-- Generates the row view of a table or of a view that is an output, <schema>._checks.<table>_checked: every row with the stated filters it breaks,
+-- and `key: repeats` where another row has the same stated key.
 -- The text holds each stated filter with its value, so the view read AT (VERSION => n) gives the filters of
 -- then on the rows of then. Written in a run, when a table has no such view or the view's stored text is not
 -- this text: a filter stated, changed or withdrawn rewrites it.
@@ -8,7 +9,7 @@ WITH f AS (
   WHERE part = '' AND column_name <> '' AND property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')),
 g AS (
   SELECT o.schema_name, o.object_name, o.snapshot_id,
-         'SELECT _gloss_t.*, list_filter([' || coalesce(string_agg(
+         'SELECT _gloss_t.*, list_filter([' || concat_ws(', ', string_agg(
              'CASE WHEN ' || CASE WHEN f.property = 'references' THEN
                -- a relationship: the value is filled and the other table's column does not hold it
                '_gloss_t.' || gloss.ident(f.column_name) || ' IS NOT NULL AND _gloss_t.' || gloss.ident(f.column_name) || ' NOT IN (SELECT ' || gloss.ident(f.value->>'column')
@@ -16,7 +17,9 @@ g AS (
                || ' WHERE ' || gloss.ident(f.value->>'column') || ' IS NOT NULL)'
              ELSE 'gloss.breaks_' || f.property || '(_gloss_t.' || gloss.ident(f.column_name) || ', ' || gloss.lit(f.value::VARCHAR) || '::JSON'
              || CASE WHEN f.other IS NOT NULL THEN ', r := {' || gloss.lit(f.other) || ': _gloss_t.' || gloss.ident(f.other) || '}' ELSE '' END
-             || ')' END || ' THEN ' || gloss.lit(f.column_name || ': ' || f.property) || ' END', ', ' ORDER BY f.column_name, f.property), '')
+             || ')' END || ' THEN ' || gloss.lit(f.column_name || ': ' || f.property) || ' END', ', ' ORDER BY f.column_name, f.property),
+             (SELECT 'CASE WHEN count(*) OVER (PARTITION BY ' || list_transform(k.key, lambda c: '_gloss_t.' || gloss.ident(c)).list_aggr('string_agg', ', ') || ') > 1 THEN ''key: repeats'' END'
+              FROM gloss.key_now k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name) LIMIT 1))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS breaks FROM ' || gloss.sql_name(o.schema_name, '', o.object_name)
          || ' _gloss_t' AS body
   FROM gloss.object o LEFT JOIN f ON (f.schema_name, f.object_name) = (o.schema_name, o.object_name)

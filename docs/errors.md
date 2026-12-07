@@ -32,7 +32,8 @@ is a field beside the code.
 |---|---|
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
-| `state_after_call` | computed now, not stored, for what the call touched. Five lists: |
+| `state_after_call` | computed now, not stored, for what the call touched. Six lists: |
+| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), and `read` where rows came: the statement that sets them against the rows that stood |
 | `.tables` | each table and output the call touched, a load's tables among them: `table`, `rows`, `filters_stated`, or `error` when the engine cannot read it to the end |
 | `.checks` | each check the call created or that names what it touched: `check`, `rows_found` or `error` |
 | `.filters_broken` | per touched table and stated filter that rows break: `table`, `filter`, `rows` |

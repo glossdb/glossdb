@@ -4,7 +4,8 @@
 WITH b AS (
   SELECT d.*, gloss.sql_name(schema_name, part, object_name) AS v, gloss.sql_name(target[1], target[2], target[3]) AS t,
          EXISTS (FROM gloss.object o WHERE o.live AND [o.schema_name, o.part, o.object_name] = d.target) AS there,
-         list_transform(key, lambda k: 't.' || gloss.ident(k) || ' = s.' || gloss.ident(k)).list_aggr('string_agg', ' AND ') AS match,
+         -- an empty part of a key is a value: such a row is matched, not added again at each delivery
+         list_transform(key, lambda k: 't.' || gloss.ident(k) || ' IS NOT DISTINCT FROM s.' || gloss.ident(k)).list_aggr('string_agg', ' AND ') AS match,
          -- the delivery's columns beside the key, and those of them the table does not have yet
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND NOT list_contains(coalesce(d.key, []), c.column_name)) AS others,

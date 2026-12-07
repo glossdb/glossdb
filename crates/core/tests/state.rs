@@ -333,3 +333,27 @@ async fn the_reads_on_a_table_measure_whether_two_columns_relate_and_what_could_
     assert!(l.rows("FROM gloss.key_repeats('s.t', k)").await.is_empty());
     assert!(!l.rows("FROM gloss.text_shape('s.t')").await.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_output_whose_stated_key_repeats_breaks_it_in_the_answer() {
+    let l = lake();
+    l.source().await;
+    let answer = l
+        .write(
+            "agent:a",
+            "an output by n",
+            "CREATE SCHEMA c; CREATE SCHEMA c._checks;
+             CREATE VIEW c.out AS SELECT 1 AS one, k FROM s.t;
+             COMMENT ON VIEW c.out IS '{\"key\": [\"one\"]}'",
+        )
+        .await
+        .unwrap();
+    let broken = &answer.state_after_call.filters_broken;
+    assert!(
+        broken
+            .iter()
+            .any(|r| r["table"] == "c.out" && r["filter"] == "key: repeats" && r["rows"] == 3),
+        "{:?}",
+        answer.state_after_call
+    );
+}

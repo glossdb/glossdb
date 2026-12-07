@@ -56,6 +56,17 @@ JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id),
      json_each(CASE WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
 WHERE c.object_name = '' OR EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name));
 
+-- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
+-- on itself; a table has the key of the view that fills it.
+CREATE VIEW gloss.key_now AS
+SELECT schema_name, object_name, value::VARCHAR[] AS key FROM gloss.fact_now
+WHERE part = '' AND column_name = '' AND object_name <> '' AND property = 'key'
+UNION
+SELECT t.value->>0, t.value->>-1, k.value::VARCHAR[]
+FROM gloss.fact_now t JOIN gloss.fact_now k USING (schema_name, part, object_name, column_name)
+WHERE t.property = 'table' AND k.property = 'key' AND t.column_name = '' AND t.object_name <> ''
+  AND (json_array_length(t.value) = 2 OR t.value->>1 = '');
+
 -- The newest outcome of each thing the server did that the lake does not show by itself: a load, a row view.
 -- Not the row stored last: another process may store an older outcome later.
 CREATE VIEW gloss.result_now AS

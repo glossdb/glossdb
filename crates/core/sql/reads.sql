@@ -71,3 +71,51 @@ d AS (UNPIVOT (SELECT count(DISTINCT COLUMNS(*)) FROM query_table(t)) ON COLUMNS
 f AS (UNPIVOT (SELECT count(COLUMNS(*)) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE filled)
 SELECT d.column_name, n.row_count FROM d JOIN f USING (column_name), n
 WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_count;
+
+-- What a load brought to a table, against what stood: the rows that came between two snapshots (DuckLake's
+-- change feed) and the rows of the table that did not, column by column. Per column: how often it is empty; the
+-- share of each value where it has at most 30; the typical value (the median) and the range of a number; the range
+-- of a date. A stated fact decides which lines a column gets: with a `unit` it is an amount (typical value and
+-- range), with `allowed_values` or `references`, or as a part of the stated key, a code (shares); without one the
+-- engine's type decides. No
+-- threshold: within each kind of line the biggest difference comes first, and the reader judges.
+-- The engine gives a macro no table as of a snapshot: the rows that stood are the table now without the rows
+-- that came, so a row the load changed counts as it is now.
+CREATE MACRO gloss.load_change(t, from_snapshot, to_snapshot) AS TABLE
+WITH came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type)
+              FROM ducklake_table_changes('lake', string_split(t, '.')[1], string_split(t, '.')[2], from_snapshot, to_snapshot) WHERE change_type = 'insert'),
+stood AS (FROM query_table(t) EXCEPT ALL FROM came),
+ty AS (SELECT c.column_name AS col,
+              coalesce(bool_or(f.property = 'unit'), false) AS amount, -- a code, or a part of the stated key: its size says nothing
+              coalesce(bool_or(f.property IN ('allowed_values', 'references')), false)
+                OR EXISTS (FROM gloss.key_now k WHERE k.schema_name = string_split(t, '.')[1] AND k.object_name = string_split(t, '.')[2] AND list_contains(k.key, c.column_name)) AS code,
+              any_value(c.column_type) IN ('date') OR any_value(c.column_type) LIKE 'timestamp%' AS date,
+              any_value(c.column_type) NOT IN ('varchar', 'boolean', 'date', 'blob', 'uuid') AND any_value(c.column_type) NOT LIKE 'timestamp%' AS number
+       FROM gloss.column_now c LEFT JOIN gloss.fact_now f
+         ON (f.schema_name, f.part, f.object_name, f.column_name) = (c.schema_name, c.part, c.object_name, c.column_name) AND f.property IN ('unit', 'allowed_values', 'references')
+       WHERE c.part = '' AND c.schema_name = string_split(t, '.')[1] AND c.object_name = string_split(t, '.')[2] GROUP BY 1),
+u AS (SELECT 'came' AS side, col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM came) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))
+      UNION ALL SELECT 'stood', col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM stood) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))),
+n AS (SELECT side, col, count(*) AS n, count(*) FILTER (v IS NULL) / count(*) AS empty, count(DISTINCT v) AS vals,
+             median(TRY_CAST(v AS DOUBLE)) AS typical, min(TRY_CAST(v AS DOUBLE)) AS lowest, max(TRY_CAST(v AS DOUBLE)) AS highest, min(v) AS first, max(v) AS last
+      FROM u GROUP BY ALL),
+few AS (SELECT col FROM n JOIN ty USING (col) WHERE NOT ty.amount AND NOT ty.date GROUP BY 1 HAVING max(vals) <= 30),
+sh AS (SELECT side, col, v, count(*) / any_value(n.n) AS share FROM u JOIN n USING (side, col) SEMI JOIN few USING (col) WHERE v IS NOT NULL GROUP BY ALL),
+ab AS (SELECT col, a.n AS came, a.empty AS a_empty, b.empty AS b_empty, a.typical AS a_typical, b.typical AS b_typical, a.lowest AS a_lowest, b.lowest AS b_lowest,
+              a.highest AS a_highest, b.highest AS b_highest, a.first AS a_first, b.first AS b_first, a.last AS a_last, b.last AS b_last, a.vals AS a_vals,
+              ty.date, (ty.amount OR ty.number) AND NOT ty.code AS sized
+       FROM (FROM n WHERE side = 'came') a JOIN (FROM n WHERE side = 'stood') b USING (col) JOIN ty USING (col)),
+lines AS (
+  SELECT 1 AS o, col, 'empty' AS line, NULL AS value, round(b_empty, 3)::VARCHAR AS before, round(a_empty, 3)::VARCHAR AS in_what_came, abs(a_empty - b_empty) AS difference FROM ab
+  UNION ALL
+  SELECT 2, col, 'share of a value', v, round(coalesce(b.share, 0), 3)::VARCHAR, round(coalesce(a.share, 0), 3)::VARCHAR, abs(coalesce(a.share, 0) - coalesce(b.share, 0))
+  FROM (FROM sh WHERE side = 'came') a FULL JOIN (FROM sh WHERE side = 'stood') b USING (col, v)
+  UNION ALL
+  SELECT 3, col, 'typical value', NULL, b_typical::VARCHAR, a_typical::VARCHAR, abs(a_typical - b_typical) / nullif(greatest(abs(a_typical), abs(b_typical)), 0) FROM ab WHERE sized
+  UNION ALL
+  SELECT 4, col, 'range', NULL, b_lowest::VARCHAR || ' to ' || b_highest::VARCHAR, a_lowest::VARCHAR || ' to ' || a_highest::VARCHAR,
+         least(greatest(b_lowest - a_lowest, a_highest - b_highest, 0) / nullif(b_highest - b_lowest, 0), 1) FROM ab WHERE sized
+  UNION ALL
+  SELECT 4, col, 'range', NULL, b_first || ' to ' || b_last, a_first || ' to ' || a_last, (a_first < b_first OR a_last > b_last)::INTEGER FROM ab WHERE date)
+SELECT col AS column_name, line, value, before, in_what_came, round(difference, 3) AS difference
+FROM lines ORDER BY o, difference DESC NULLS LAST, col, value;

@@ -1,4 +1,4 @@
--- Generates the reads that give a call its fresh result: for each table and output it touched, its rows; for each check the call created or replaced, and
+-- Generates the reads that give a call its fresh result: for each table of a source it loaded, what the load changed; for each table and output it touched, its rows; for each check the call created or replaced, and
 -- each check that names a table or view the call touched, the rows it finds; for each table or output view it touched, the rows that break
 -- each stated filter, from its row view. What the call touched is DuckLake's record of its snapshot and of the
 -- snapshots of the server's work after it: a load's tables are filled there.
@@ -22,6 +22,7 @@ SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
        || gloss.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t UNION ALL SELECT ''filters_stated'', '
        || (SELECT count(*) FROM gloss.fact_now f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
              AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
+       || ' + ' || (SELECT count(*) FROM gloss.key_now k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name))
 FROM o WHERE o.part = ''
 UNION ALL
 SELECT 'filters_broken', concat_ws('.', o.schema_name, o.object_name),
@@ -31,6 +32,17 @@ FROM (SELECT schema_name, object_name FROM o WHERE part = ''
       SELECT e.schema_name, regexp_replace(e.object_name, '_checked$', '') FROM gloss.edge e JOIN o ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name)
       WHERE e.part = '_checks' AND e.object_name LIKE '%\_checked' ESCAPE '\') o
 WHERE EXISTS (FROM gloss.object v WHERE v.live AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_checks', o.object_name || '_checked'))
+UNION ALL
+-- each table of a source the call asked a load for: what DuckLake's change feed holds between the call and now.
+-- Rows that came, went and changed, the columns of the changed rows, and the read that sets what came against what stood.
+SELECT 'load_changed', concat_ws('.', o.schema_name, o.object_name),
+       'WITH c AS (FROM ducklake_table_changes(''lake'', ' || gloss.lit(o.schema_name) || ', ' || gloss.lit(o.object_name) || ', ' || getvariable('since') || ', ' || (SELECT id FROM lake.current_snapshot()) || ')), '
+       || 'p AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_preimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))), '
+       || 'q AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_postimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))) '
+       || 'SELECT CASE change_type WHEN ''insert'' THEN ''rows_came'' WHEN ''delete'' THEN ''rows_went'' ELSE ''rows_changed'' END AS measure, count(*) AS value, NULL AS note FROM c WHERE change_type <> ''update_preimage'' GROUP BY 1 '
+       || 'UNION ALL SELECT ''column'', count(*), col FROM p JOIN q USING (_gloss_r, _gloss_s, col) WHERE p.v IS DISTINCT FROM q.v GROUP BY col '
+       || 'UNION ALL SELECT ''read'', 0, ' || gloss.lit('FROM gloss.load_change(' || gloss.lit(o.schema_name || '.' || o.object_name) || ', ' || getvariable('since') || ', ' || (SELECT id FROM lake.current_snapshot()) || ')')
+FROM o WHERE o.kind = 'table' AND o.part = '' AND o.schema_name IN (SELECT schema_name FROM gloss.load WHERE snapshot_id >= getvariable('since'))
 UNION ALL
 -- a fact on what the call touched whose property or value the property list does not know
 SELECT DISTINCT 'facts_not_understood', concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name),

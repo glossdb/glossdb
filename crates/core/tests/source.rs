@@ -182,3 +182,76 @@ async fn a_load_answers_with_the_rows_of_its_tables_and_an_output_that_cannot_be
     let out = &made.state_after_call.tables;
     assert!(out.iter().any(|t| t.contains_key("error")), "{out:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_answers_which_rows_came_went_and_changed_and_in_which_columns() {
+    let l = lake();
+    l.source().await;
+    let answer = l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["table"], "s.t");
+    assert_eq!(changed[0]["rows_came"], 1);
+    assert_eq!(changed[0]["rows_went"], 1);
+    assert_eq!(changed[0]["rows_changed"], 1);
+    assert_eq!(changed[0]["columns_changed"]["v"], 1);
+    // the read the answer names sets what came against what stood
+    let read = changed[0]["read"].as_str().unwrap();
+    let lines = l.rows(read).await;
+    assert!(
+        lines.iter().any(|r| r["column_name"] == "n"
+            && r["line"] == "share of a value"
+            && r["value"] == "d"),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_that_changes_no_row_answers_that_nothing_came() {
+    let l = lake();
+    l.source().await;
+    let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n").await;
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["rows_came"], 0);
+    assert!(changed[0].get("read").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_with_an_empty_key_is_matched_and_not_added_again() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n,x,1\n").await;
+    l.load("k,n,v\n1,a,0.2\n,x,2\n").await;
+    let rows = l.rows("SELECT v FROM s.t WHERE k IS NULL").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["v"], 2.0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_appended_source_shows_a_key_that_repeats_in_its_row_view() {
+    let l = lake();
+    let file = l.file("r.csv", "k,v\n1,10\n");
+    l.write("agent:a", "an appended source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
+         CREATE SCHEMA r; CREATE SCHEMA r._build; CREATE SCHEMA r._checks;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+    let again = l
+        .write(
+            "person:p",
+            "the same file once more",
+            "INSERT INTO gloss.load VALUES ('r', 'second')",
+        )
+        .await
+        .unwrap();
+    let broken = &again.state_after_call.filters_broken;
+    assert!(
+        broken
+            .iter()
+            .any(|r| r["table"] == "r.t" && r["filter"] == "key: repeats" && r["rows"] == 2),
+        "{:?}",
+        again.state_after_call
+    );
+}
