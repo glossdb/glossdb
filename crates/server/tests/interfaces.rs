@@ -151,7 +151,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     let s = served();
     let form = r#"{"properties": {"u": {"type": "string", "enum": ["x", "y"], "default": "x"}}, "required": ["u"]}"#;
     let asked = format!(
-        "INSERT INTO gloss.question (id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}')"
+        "INSERT INTO gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}')"
     );
     assert_eq!(
         s.post("/write?reason=asked", &asked).await.0,
@@ -204,7 +204,7 @@ async fn a_proposal_shows_an_output_view_column_by_column_with_what_is_stated() 
     let s = served();
     let made = "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT, n VARCHAR); CREATE SCHEMA c; \
                 CREATE VIEW c.o AS SELECT a, n FROM s.t; COMMENT ON COLUMN c.o.n IS '{\"description\": \"d\"}'; \
-                INSERT INTO gloss.question (id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
+                INSERT INTO gloss.question (question_id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
     assert_eq!(
         s.post("/write?reason=proposed", made).await.0,
         StatusCode::OK

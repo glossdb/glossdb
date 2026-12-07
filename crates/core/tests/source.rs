@@ -99,7 +99,7 @@ async fn a_file_is_read_on_a_load_or_when_the_build_view_changes_not_on_a_commen
 async fn a_call_that_records_a_question_starts_no_work() {
     let l = lake();
     l.source().await;
-    let answer = l.write("agent:a", "only a person knows", "INSERT INTO gloss.question (id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
+    let answer = l.write("agent:a", "only a person knows", "INSERT INTO gloss.question (question_id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
     assert_eq!(answer.passes, 1);
     assert_eq!(
         l.rows("SELECT count(*) AS n FROM gloss.question_open")

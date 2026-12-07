@@ -23,7 +23,7 @@ FROM gloss.unit;
 ```
 
 `gloss.check_state` gives each check with the query that returns its
-state (`run`): run it to see the rows the check finds now.
+state (`sql`): run it to see the rows the check finds now.
 
 ## What a source holds
 

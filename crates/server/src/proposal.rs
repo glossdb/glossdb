@@ -67,7 +67,7 @@ async fn answers(lake: &Lake, person: &str) -> Result<Vec<(String, Value)>, Stri
         lake,
         person,
         "SELECT q.proposal AS tbl, arg_max(d.value, d.snapshot_id) AS value \
-         FROM gloss.question q JOIN gloss.decision d ON d.question_id = q.id \
+         FROM gloss.question q JOIN gloss.decision d ON d.question_id = q.question_id \
          WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
          GROUP BY q.proposal",
     )

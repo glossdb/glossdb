@@ -16,7 +16,7 @@ INSERT INTO gloss.property VALUES
   ('pattern', 'VARCHAR', 'filter: a regular expression the text matches'),
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
 -- A question shows a `form` (fields to settle) or a `proposal` (a table, column by column), or neither.
-CREATE TABLE gloss.question (id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
+CREATE TABLE gloss.question (question_id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
 -- `value`: the fields a person settled, or what they changed in a proposed table.
 CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR, value JSON);
 CREATE TABLE gloss.load (schema_name VARCHAR, note VARCHAR);                 -- "read this source's files again"

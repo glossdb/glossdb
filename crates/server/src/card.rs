@@ -175,14 +175,14 @@ async fn refs(lake: &Lake, person: &str) -> Result<Refs, String> {
     let named = rows(
         lake,
         person,
-        "SELECT q.id, q.question FROM gloss.question q",
+        "SELECT q.question_id, q.question FROM gloss.question q",
     )
     .await?;
     Ok(named
         .iter()
         .filter_map(|row| {
             Some((
-                text(row, "id")?.to_string(),
+                text(row, "question_id")?.to_string(),
                 text(row, "question")?.to_string(),
             ))
         })
@@ -214,9 +214,9 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-const QUESTIONS: &str = "SELECT q.id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
+const QUESTIONS: &str = "SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
      d.value \
-     FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.id";
+     FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.question_id";
 
 /// One question as its template takes it.
 fn view(
@@ -225,7 +225,7 @@ fn view(
     problem: Option<&str>,
     table: Option<&proposal::Proposal>,
 ) -> Value {
-    let id = text(row, "id").unwrap_or_default();
+    let id = text(row, "question_id").unwrap_or_default();
     let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
@@ -316,7 +316,7 @@ pub async fn answer(
     if id.is_empty() || field("token") != token(id) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let one = format!("{QUESTIONS} WHERE q.id = {}", quoted(id));
+    let one = format!("{QUESTIONS} WHERE q.question_id = {}", quoted(id));
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
@@ -394,7 +394,7 @@ pub async fn unreadable(lake: &Lake, person: &str) -> Result<Vec<String>, String
     .await?;
     let mut problems = Vec::new();
     for row in &open {
-        let id = text(row, "id").unwrap_or_default();
+        let id = text(row, "question_id").unwrap_or_default();
         let form = text(row, "form");
         if let Some(problem) = form.and_then(|written| form::parse(written).err()) {
             problems.push(format!("question {id}: {problem}"));

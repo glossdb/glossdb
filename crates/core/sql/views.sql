@@ -82,16 +82,16 @@ CREATE MACRO gloss.referenced(stated) AS {
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
 CREATE VIEW gloss.check_state AS
 SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity,
-       'SELECT count(*) AS rows_found FROM ' || gloss.sql_name(f.schema_name, f.part, f.object_name) AS run
+       'SELECT count(*) AS rows_found FROM ' || gloss.sql_name(f.schema_name, f.part, f.object_name) AS sql
 FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
 
 -- The owner's side. All of it is read; nothing is stored for it.
 
--- A question nobody has decided yet.
+-- A question nobody has decided yet: every column of gloss.question, with who asked and when.
 CREATE VIEW gloss.question_open AS
-SELECT q.id, q.subjects, q.question, q.evidence, n.author AS asked_by, n.snapshot_id
+SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.author AS asked_by, n.snapshot_id
 FROM gloss.question q JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = q.snapshot_id
-WHERE q.id NOT IN (SELECT question_id FROM gloss.decision);
+WHERE q.question_id NOT IN (SELECT question_id FROM gloss.decision);
 
 -- A term of a contract: a stated fact about a contract, one of its tables or columns, with what it rests on.
 -- decided: a person stated it, or its comment names a person's decision. measured: it is a stated filter, so the
@@ -106,7 +106,7 @@ WHERE f.part = '' AND f.property NOT IN ('decision', 'reason');
 
 -- A contract as it stands, its facts side by side. Nothing is rolled into one figure: that is the owner's to say.
 CREATE VIEW gloss.contract_state AS
-SELECT t.schema_name AS contract,
+SELECT t.schema_name,
        count(*) FILTER (basis = 'decided') AS terms_decided, count(*) FILTER (basis = 'measured') AS terms_measured,
        count(*) FILTER (basis = 'assumed') AS terms_assumed,
        (SELECT count(*) FROM gloss.check_state c WHERE c.schema_name = t.schema_name) AS checks,
@@ -131,11 +131,11 @@ col AS (
 tbl AS (
   SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', 'table',
            'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
-           'quality', (SELECT json_group_array(json_object('rule', k.rule, 'severity', k.severity, 'query', k.run))
+           'quality', (SELECT json_group_array(json_object('rule', k.rule, 'severity', k.severity, 'query', k.sql))
                        FROM gloss.check_state k WHERE k.schema_name = col.schema_name))) ORDER BY col.object_name) AS schema,
          bool_or(col.open OR coalesce(t.open, true)) AS open
   FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
-SELECT c.schema_name AS contract, json_merge_patch('{}', json_object(
+SELECT c.schema_name, json_merge_patch('{}', json_object(
          'apiVersion', 'v3.2.0', 'kind', 'DataContract', 'id', c.schema_name, 'name', c.schema_name, 'version', '1.0.0',
          'status', CASE WHEN c.open OR tbl.open THEN 'draft' ELSE 'active' END,
          'description', json_object('purpose', c.s->>'purpose', 'usage', c.s->>'usage', 'limitations', c.s->>'limitations'),
@@ -234,7 +234,7 @@ names AS (
   FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.id AND v.end_snapshot IS NULL,
        json_tree(json_serialize_sql(v.sql)::JSON) t
   WHERE o.live AND t.type = 'OBJECT' AND t.value->>'type' = 'COLUMN_REF' GROUP BY ALL)
-SELECT concat_ws('.', v.schema_name, nullif(v.part, ''), v.object_name) AS view_name, concat_ws('.', g.schema_name, g.object_name) AS reads_table,
+SELECT v.schema_name, v.part, v.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
        g.column_name, g.renamed_to, g.snapshot_id, n.author, n.commit_message AS reason
 FROM gone g JOIN gloss.edge e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
 JOIN names v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name)

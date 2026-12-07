@@ -100,8 +100,8 @@ Everything has its place:
 ## When a person has answered
 
 ```sql read
-SELECT q.id, q.subjects, q.question, d.answer, d.value, d.note
-FROM gloss.decision d JOIN gloss.question q ON q.id = d.question_id;
+SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
+FROM gloss.decision d JOIN gloss.question q USING (question_id);
 ```
 
 Where an answer corrects your assumption, change the stated fact, and
@@ -123,7 +123,7 @@ Go through this list before you close. Each line is a read.
   number, a list of codes or a condition written into one is a fact to
   state on the column it shapes.
 - **The state is read once more, whole.** Run the query of each check
-  (`run` in `gloss.check_state`), read the row views of the tables you
+  (`sql` in `gloss.check_state`), read the row views of the tables you
   filled, and `gloss.column_gone` and `gloss.fact_shape`.
 
 Then close with a short report: what was built, the properties you

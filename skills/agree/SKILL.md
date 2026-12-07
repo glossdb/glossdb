@@ -74,7 +74,7 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
    output, each column.
 
 ```sql
-INSERT INTO gloss.question (id, subjects, question, proposal)
+INSERT INTO gloss.question (question_id, subjects, question, proposal)
 VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the output you need?>', '<contract>.<output>');
 ```
 
@@ -122,6 +122,6 @@ Close with the contract in five lines and what a person still has to
 decide. The contract as a document of the Open Data Contract Standard:
 
 ```sql read
-SELECT document FROM gloss.odcs WHERE contract = '<contract>';
+SELECT document FROM gloss.odcs WHERE schema_name = '<contract>';
 FROM gloss.contract_state;
 ```

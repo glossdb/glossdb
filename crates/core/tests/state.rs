@@ -117,7 +117,7 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
         1
     );
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.contract_state WHERE contract = 'c'")
+        l.rows("SELECT count(*) AS n FROM gloss.contract_state WHERE schema_name = 'c'")
             .await[0]["n"],
         1
     );
@@ -154,9 +154,9 @@ async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_name
     let alarm = l.rows("FROM gloss.column_gone").await;
     // the alarm names the view that names the column
     assert!(
-        alarm
-            .iter()
-            .any(|a| a["view_name"] == "c.out" && a["column_name"] == "v"),
+        alarm.iter().any(|a| a["schema_name"] == "c"
+            && a["object_name"] == "out"
+            && a["column_name"] == "v"),
         "{alarm:?}"
     );
 }

@@ -31,7 +31,7 @@ so.
 | Who stated each, why, since when? | `author`, `reason`, `snapshot_id` of `gloss.fact_now`; the time is the snapshot's in `lake.snapshots()` |
 | What does each term of the contract rest on? | `basis` of `gloss.term`: `decided`, `measured` or `assumed` |
 | Which did a person decide? | `decision` of `gloss.term`, then `gloss.decision` and its question |
-| What do the checks find, and how much does each matter? | `gloss.check_state`: `severity`, and `run`, the query that counts its rows now |
+| What do the checks find, and how much does each matter? | `gloss.check_state`: `severity`, and `sql`, the query that counts its rows now |
 | Which rows break a stated filter? | the row view `<schema>._checks.<table>_checked` |
 | What waits for a person? | `gloss.question_open` |
 | How does a contract stand? | `gloss.contract_state`; the document is `gloss.odcs` |

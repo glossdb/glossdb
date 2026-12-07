@@ -36,7 +36,7 @@ this load are read `AT (VERSION => <that snapshot_id>)`.
   for example because a column is gone from the delivery.
 
 A check of a contract that reads the source through an output is not in
-the answer: run its query (`run` in `gloss.check_state`).
+the answer: run its query (`sql` in `gloss.check_state`).
 
 ## Compare with the load before
 
