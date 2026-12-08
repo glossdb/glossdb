@@ -69,10 +69,15 @@ WHERE t.property = 'table' AND k.property = 'key' AND t.column_name = '' AND t.o
 
 -- The newest outcome of each thing the server did that the lake does not show by itself: a load, a row view.
 -- Not the row stored last: another process may store an older outcome later.
+-- A row view the engine refused has no later outcome of its own: its failure ends when the view was written after it,
+-- which the lake shows.
 CREATE VIEW gloss.result_now AS
-SELECT kind, schema_name, part, object_name, column_name, measure,
-       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
-FROM gloss.result GROUP BY ALL;
+SELECT r.* FROM (
+  SELECT kind, schema_name, part, object_name, column_name, measure,
+         arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
+  FROM gloss.result GROUP BY ALL) r
+WHERE NOT (r.kind = 'filters' AND EXISTS (FROM gloss.object v WHERE v.live AND v.snapshot_id > r.built_snapshot_id
+                                          AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name)));
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.

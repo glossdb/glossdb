@@ -359,3 +359,43 @@ async fn an_output_whose_stated_key_repeats_breaks_it_in_the_answer() {
         answer.state_after_call
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "codes",
+        "CREATE TABLE s.c AS SELECT unnest(['a', 'b']) AS n",
+    )
+    .await
+    .unwrap();
+    let wrong = l
+        .write(
+            "agent:a",
+            "a reference",
+            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"nope\"}}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong.failed_after_call.len(), 1);
+    let corrected = l
+        .write(
+            "agent:a",
+            "the reference, corrected",
+            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"n\"}}'",
+        )
+        .await
+        .unwrap();
+    assert!(corrected.failed_after_call.is_empty());
+    let later = l
+        .write(
+            "agent:a",
+            "something else",
+            "COMMENT ON COLUMN s.t.k IS '{\"description\": \"x\"}'",
+        )
+        .await
+        .unwrap();
+    assert!(later.failed_after_call.is_empty());
+}
