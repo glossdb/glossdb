@@ -399,3 +399,81 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
         .unwrap();
     assert!(later.failed_after_call.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract",
+        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
+         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
+         COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    let doc = l
+        .rows(
+            "SELECT document->'schema'->0->>'name' AS output, document->'schema'->0->>'physicalType' AS kind,
+                    json_array_length(document->'schema'->0->'properties')::INT AS columns
+             FROM gloss.odcs WHERE schema_name = 'c'",
+        )
+        .await;
+    assert_eq!(doc[0]["output"], "o");
+    assert_eq!(doc[0]["kind"], "view");
+    assert_eq!(doc[0]["columns"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
+         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
+         COMMENT ON COLUMN c.o.draft IS '{\"description\": \"a draft\"}';
+         COMMENT ON COLUMN c.o.code IS '{\"description\": \"a code\"}'",
+    )
+    .await
+    .unwrap();
+    let terms = "SELECT column_name FROM gloss.term WHERE schema_name = 'c' AND column_name <> '' ORDER BY 1";
+    assert_eq!(l.rows(terms).await.len(), 2);
+    l.write(
+        "agent:a",
+        "without the draft",
+        "CREATE OR REPLACE VIEW c.o AS SELECT k, n AS code FROM s.t",
+    )
+    .await
+    .unwrap();
+    let left = l.rows(terms).await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["column_name"], "code");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
+    let l = lake();
+    l.source().await;
+    let wrong = l
+        .write(
+            "agent:a",
+            "an output with a reference to nothing",
+            "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
+             COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong.failed_after_call.len(), 1);
+    let gone = l
+        .write(
+            "agent:a",
+            "under another name",
+            "DROP VIEW c.o; CREATE VIEW c.o2 AS SELECT k, n AS code FROM s.t",
+        )
+        .await
+        .unwrap();
+    assert!(gone.failed_after_call.is_empty());
+}

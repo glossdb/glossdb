@@ -212,7 +212,8 @@ was and the engine's message is in `failed_after_call`.
 What you know about a table, a view or a column is a JSON object in its comment. Each
 key is a property. `gloss.property` lists the properties and the JSON types of their
 values; add a row for a property of your own. A comment replaces the one before, so
-state everything that holds.
+state everything that holds. A fact holds by name: a view you replace keeps its facts,
+and a fact on a column ends when the view no longer has that column.
 
 ```sql
 COMMENT ON COLUMN <source>.<table>.<column> IS '{"description": "<what it means>", "required": true}';

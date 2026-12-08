@@ -143,7 +143,9 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 3. We do not refuse. Checks turn red; the business decides. A repeated key is an error
    of the load.
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
-   as an engine list or struct; we parse nothing.
+   as an engine list or struct; we parse nothing. DuckLake records a table's columns and
+   not a view's: a view's columns are read from the engine's catalog (`duckdb_columns()`),
+   as the engine binds the view now. A column's fact ends with the column.
 5. A source states what a delivery is: `full`, `patch` or `append`. The key is the stated identity of a row. Loads arrive in batches; a
    source is read only on a load; a contract states freshness.
 6. A contract is a view. Tables are where sources land. State is computed when asked;

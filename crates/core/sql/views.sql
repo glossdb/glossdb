@@ -24,11 +24,17 @@ FROM (SELECT table_id AS id, 'table' AS kind, arg_max(schema_id, begin_snapshot)
       FROM __ducklake_metadata_lake.ducklake_view GROUP BY 1) o
 JOIN gloss.schema_path p USING (schema_id);
 
--- The columns of each live table, in order.
+-- The columns of each live table and view, in order. DuckLake records a table's columns and not a view's: those are
+-- the engine's, as it binds the view now. A view the engine no longer accepts has none here.
 CREATE VIEW gloss.column_now AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type
 FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
-WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live;
+WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live
+UNION ALL
+SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_index, lower(c.data_type)
+FROM duckdb_columns() c JOIN gloss.object o
+  ON o.live AND o.kind = 'view' AND c.table_name = o.object_name AND c.schema_name = o.schema_name || CASE WHEN o.part = '' THEN '' ELSE '.' || o.part END
+WHERE c.database_name = 'lake';
 
 -- Every comment ever stated, by name: on a table or view, on a column of either, on a schema (the one table of ours).
 CREATE VIEW gloss.comment AS
@@ -47,6 +53,7 @@ UNION ALL
 SELECT schema_name, '', '', '', snapshot_id, comment::VARCHAR FROM gloss.schema_comment;
 
 -- A fact as it stands: the newest comment under a name that exists, one row per key, with who and why.
+-- A column's fact ends with the column. On a view the engine no longer accepts no column is known, so its facts stand.
 -- A comment that is not a JSON object is a description in plain words.
 CREATE VIEW gloss.fact_now AS
 SELECT c.schema_name, c.part, c.object_name, c.column_name, k.key AS property, k.value,
@@ -54,7 +61,10 @@ SELECT c.schema_name, c.part, c.object_name, c.column_name, k.key AS property, k
 FROM (FROM gloss.comment QUALIFY row_number() OVER (PARTITION BY schema_name, part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id),
      json_each(CASE WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
-WHERE c.object_name = '' OR EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name));
+WHERE c.object_name = '' OR (EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
+  AND (c.column_name = ''
+       OR EXISTS (FROM gloss.column_now n WHERE (n.schema_name, n.part, n.object_name, n.column_name) = (c.schema_name, c.part, c.object_name, c.column_name))
+       OR NOT EXISTS (FROM gloss.column_now n WHERE (n.schema_name, n.part, n.object_name) = (c.schema_name, c.part, c.object_name))));
 
 -- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
 -- on itself; a table has the key of the view that fills it.
@@ -70,14 +80,16 @@ WHERE t.property = 'table' AND k.property = 'key' AND t.column_name = '' AND t.o
 -- The newest outcome of each thing the server did that the lake does not show by itself: a load, a row view.
 -- Not the row stored last: another process may store an older outcome later.
 -- A row view the engine refused has no later outcome of its own: its failure ends when the view was written after it,
--- which the lake shows.
+-- or when what it watches is gone. The lake shows both.
 CREATE VIEW gloss.result_now AS
 SELECT r.* FROM (
   SELECT kind, schema_name, part, object_name, column_name, measure,
          arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
   FROM gloss.result GROUP BY ALL) r
-WHERE NOT (r.kind = 'filters' AND EXISTS (FROM gloss.object v WHERE v.live AND v.snapshot_id > r.built_snapshot_id
-                                          AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name)));
+WHERE NOT (r.kind = 'filters' AND (
+  EXISTS (FROM gloss.object v WHERE v.live AND v.snapshot_id > r.built_snapshot_id
+          AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name))
+  OR NOT EXISTS (FROM gloss.object w WHERE w.live AND (w.schema_name, w.part, w.object_name || '_checked') = (r.schema_name, '', r.object_name))));
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
@@ -141,12 +153,13 @@ col AS (
            'required', coalesce((s.s->>'required')::BOOLEAN, false),
            'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
            'logicalTypeOptions', json_object('enum', s.s->'allowed_values', 'minimum', s.s->'minimum', 'maximum', s.s->'maximum', 'pattern', s.s->'pattern')))
-         ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open
+         ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open,
+         (SELECT any_value(o.kind) FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, '', c.object_name)) AS kind
   FROM gloss.column_now c LEFT JOIN said s USING (schema_name, object_name, column_name)
   LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
   WHERE c.part = '' GROUP BY ALL),
 tbl AS (
-  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', 'table',
+  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind,
            'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
            'quality', (SELECT json_group_array(json_object('rule', k.rule, 'severity', k.severity, 'query', k.sql))
                        FROM gloss.check_state k WHERE k.schema_name = col.schema_name))) ORDER BY col.object_name) AS schema,
