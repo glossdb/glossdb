@@ -357,6 +357,8 @@ and did not, a change in one part of a table, or what needs two columns or two t
 
 `part` is `''`, `_build` or `_checks`. A comment on a schema goes into
 `gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.
+That table keeps every comment a schema ever had; the one that holds is the latest, and
+`gloss.fact_now` and `gloss.term` show only that one. Read a schema's facts there.
 
 ```sql read
 FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.build_state; FROM gloss.column_gone;

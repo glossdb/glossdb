@@ -426,6 +426,48 @@ async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_them() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract",
+        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
+         CREATE SCHEMA c;
+         CREATE VIEW c.o AS SELECT k::BIGINT AS k, 'a' AS code, 1.5::DOUBLE AS amount, DATE '2020-01-01' AS d FROM s.t;
+         COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}';
+         COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\"}';
+         COMMENT ON COLUMN c.o.amount IS '{\"minimum\": 0, \"unit\": \"u\"}';
+         COMMENT ON COLUMN c.o.d IS '{\"minimum\": \"2020-01-01\"}'",
+    )
+    .await
+    .unwrap();
+    let doc = l
+        .rows(
+            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs WHERE schema_name = 'c')
+             SELECT p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
+                    p->1->>'logicalType' AS code_type, p->1->'enum'->1->>'value' AS second_value,
+                    p->1->'logicalTypeOptions'->>'pattern' AS pattern,
+                    json_type(p->2->'logicalTypeOptions'->'minimum') AS number_limit, p->2->>'unit' AS unit,
+                    p->2->'customProperties'->0->>'value' AS unit_stated,
+                    json_type(p->3->'logicalTypeOptions'->'minimum') AS date_limit,
+                    (p->0->'logicalTypeOptions') IS NULL AS no_empty_options
+             FROM p",
+        )
+        .await;
+    assert_eq!(doc[0]["key_type"], "integer");
+    assert_eq!(doc[0]["key_position"], 1);
+    assert_eq!(doc[0]["code_type"], "string");
+    assert_eq!(doc[0]["second_value"], "b");
+    assert_eq!(doc[0]["pattern"], "^[a-z]$");
+    assert_eq!(doc[0]["number_limit"], "DOUBLE");
+    assert!(doc[0]["unit"].is_null());
+    assert_eq!(doc[0]["unit_stated"], "u");
+    assert_eq!(doc[0]["date_limit"], "VARCHAR");
+    assert_eq!(doc[0]["no_empty_options"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     let l = lake();
     l.source().await;

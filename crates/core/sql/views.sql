@@ -151,21 +151,36 @@ CREATE VIEW gloss.odcs AS
 WITH said AS (
   SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(basis <> 'decided') AS open
   FROM gloss.term GROUP BY ALL),
+typed AS (
+  SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
+                 WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'
+                 WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
+                 WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
+                 WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
+  FROM gloss.column_now),
+-- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
 col AS (
   SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(
-           'name', c.column_name, 'physicalType', c.column_type, 'description', s.s->>'description', 'unit', s.s->>'unit',
+           'name', c.column_name, 'physicalType', c.column_type, 'logicalType', c.logical, 'description', s.s->>'description',
            'required', coalesce((s.s->>'required')::BOOLEAN, false),
            'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
-           'logicalTypeOptions', json_object('enum', s.s->'allowed_values', 'minimum', s.s->'minimum', 'maximum', s.s->'maximum', 'pattern', s.s->'pattern')))
+           'primaryKeyPosition', list_position((t.s->'key')::VARCHAR[], c.column_name),
+           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'), lambda v: json_object('value', v))),
+           'customProperties', CASE WHEN s.s->>'unit' IS NOT NULL THEN json_array(json_object('property', 'unit', 'value', s.s->>'unit')) END,
+           'logicalTypeOptions', nullif(json_merge_patch('{}', CASE
+               WHEN c.logical = 'string' THEN json_object('pattern', s.s->>'pattern')
+               WHEN c.logical IN ('integer', 'number') THEN json_object('minimum', TRY_CAST(s.s->>'minimum' AS DOUBLE), 'maximum', TRY_CAST(s.s->>'maximum' AS DOUBLE))
+               WHEN c.logical IN ('date', 'timestamp', 'time') THEN json_object('minimum', s.s->>'minimum', 'maximum', s.s->>'maximum')
+               ELSE '{}' END)::VARCHAR, '{}')::JSON))
          ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open,
          (SELECT any_value(o.kind) FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, '', c.object_name)) AS kind
-  FROM gloss.column_now c LEFT JOIN said s USING (schema_name, object_name, column_name)
+  FROM typed c LEFT JOIN said s USING (schema_name, object_name, column_name)
   LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
   WHERE c.part = '' GROUP BY ALL),
 tbl AS (
-  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind,
+  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind, 'logicalType', 'object',
            'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
-           'quality', (SELECT json_group_array(json_object('rule', k.rule, 'severity', k.severity, 'query', k.sql))
+           'quality', (SELECT json_group_array(json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'query', k.sql, 'mustBe', 0))
                        FROM gloss.check_state k WHERE k.schema_name = col.schema_name))) ORDER BY col.object_name) AS schema,
          bool_or(col.open OR coalesce(t.open, true)) AS open
   FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
