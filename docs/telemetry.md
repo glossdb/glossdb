@@ -23,7 +23,7 @@ attributes follow OpenTelemetry's conventions where one exists (`error.type`,
 | Span | When | Attributes |
 |---|---|---|
 | `call` | every call | `call_kind` (read, write), `actor`, `interface`, `statement_count`, `snapshot_id`, `code`, `error.type` (the engine's kind), `statement_number` of a failure |
-| `transaction` | every call | `rows_changed`, `tries` (after `busy`) |
+| `transaction` | every call | `rows_changed` |
 | `after` | a writing call that committed | `passes`, `tables_built`, `row_views_written` |
 | `build` | per table a load or a changed build view fills | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
 | `state_after_call` | a writing call that touched something | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
@@ -36,7 +36,7 @@ value. Both stay for now.
 - A span is an error (`otel.status_code = ERROR`) only for `internal` and `deadline`.
   A `statement` error is the caller's and is not a server error.
 - Logs are events inside these spans, so each carries the trace id: an engine error
-  with its code and the statement's number; a load the engine stopped; a retry.
+  with its code and the statement's number; a load the engine stopped.
 - Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
   where a bottleneck is found (backlog).
 

@@ -121,9 +121,8 @@ questions, as a page.
 
 ## Layout
 
-- `crates/engine`: DuckDB and the lake: a connection per call from a
-  pool, reads and writes beside each other as the engine keeps them
-  apart, one error with five codes.
+- `crates/engine`: DuckDB and the lake: a connection per call, one error
+  with five codes.
 - `crates/core`: a call, writing or reading; the server's work after a
   writing call; the answer. Its SQL is in `crates/core/sql`.
 - `crates/server`: MCP, HTTP, the cards, the page served to agents.

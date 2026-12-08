@@ -81,7 +81,7 @@ Everything has its place:
    each output, write the checks across rows that the data can carry (`practice`,
    section 5, has each as a statement): the output's totals against its sources'
    (reconciliation), every expected period and member has rows, the level of each
-   measure and the share of each code over time, numbers of one row that agree, how
+   measure and the distribution of each coded column over time, numbers of one row that agree, how
    fresh the newest row is.
 
    **Severity** is how much a broken row matters to those who read the data:

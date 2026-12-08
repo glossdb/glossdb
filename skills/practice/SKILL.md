@@ -316,8 +316,8 @@ EXCEPT SELECT <dimension>, <period> FROM <source>.<table>;
 ```
 
 **The output against its sources** (reconciliation). Per period and source, an
-additive measure has the same total on both sides. A join that multiplies or loses
-rows, a filter that cuts too much, a conversion applied twice: all show here.
+additive measure has the same total on both sides. Whatever the views between do to
+the rows or the values shows here.
 
 ```sql read
 SELECT period, s.total AS in_the_source, o.total AS in_the_output
@@ -326,9 +326,9 @@ FULL JOIN (SELECT <period> AS period, sum(<measure>) AS total FROM <source>.<oth
 WHERE s.total IS DISTINCT FROM o.total;
 ```
 
-**The level of a measure over time**, each member against its own history: the
-typical value, the rows, how many are filled. A unit that changes, a column that goes
-empty and a volume that halves each show as a step in one member.
+**Volume, fill rate and level over time**, each member against its own history: the
+rows, how many are filled, the typical value. Monitoring tools call these volume,
+null rate and distribution. A step in one member is a finding to explain.
 
 ```sql read
 WITH by_period AS (
@@ -340,8 +340,9 @@ SELECT * FROM against
 WHERE typical NOT BETWEEN usual / 3 AND usual * 3 OR filled < rows / 2 OR rows < usual_rows / 2;
 ```
 
-**The share of each code over time.** A code that is remapped keeps the row count and
-moves the shares:
+**The distribution of a column's values over time** (distribution drift), for a
+column with few values. Row counts do not show a change in what the values mean; the
+shares do:
 
 ```sql read
 SELECT period, code, rows, round(100.0 * rows / sum(rows) OVER (PARTITION BY period), 1) AS percent

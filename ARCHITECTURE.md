@@ -10,8 +10,6 @@ catalog. The catalog for several processes is PostgreSQL 18.
 1. A call is the caller's SQL in one transaction, committed with who and why. Only the
    engine's own error stops it. We refuse nothing; what is wrong shows red. A call is
    committed once its transaction is: the server's work after it does not change that.
-   One user, one process: calls run on a pool of connections and the engine keeps them
-   apart; there is no queue, no lock and no retry of ours.
 2. What DuckLake records, we read and do not store again: comments, views, who, why,
    when, the snapshot that last changed each table and view.
 3. Tables exist in one place: where a source's files land. Everything above is a view:
@@ -145,10 +143,8 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 ## Decided by the lead (binding)
 
 1. PostgreSQL 18 for several processes; a DuckDB file for one user. One process is one
-   DuckDB instance on the shared lake; bounded retry on a conflict; one error enum.
-   Calls write at once: the engine keeps them apart, DuckLake runs a commit again by its own settings,
-   and where two calls really changed the same thing the engine's error is the answer. No retry of ours. A pool of connections is the only limit,
-   and `busy` its only answer.
+   DuckDB instance on the shared lake; one error enum.
+   One user, one process for now: no queue, no lock and no retry of ours; the engine's error is the answer.
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.
 3. We do not refuse. Checks turn red; the business decides. A repeated key is an error
