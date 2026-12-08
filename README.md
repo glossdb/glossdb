@@ -12,6 +12,10 @@ the lake and makes that work answerable:
   or a column is a JSON object of properties: what it means, its unit,
   the values it may take. The lake keeps every version of it, with who
   stated it and why.
+- **The model is stated too.** What one row is, whether a table is a
+  fact or a dimension, which column is a measure, its unit and how it
+  adds up, what an empty value means. An agent reads it before it sums
+  anything, and `gloss.not_stated` lists what nobody said yet.
 - **What an agent works towards is a data contract**: a schema whose
   outputs are views, with their meaning, their rules and their owner,
   readable as a document of the Open Data Contract Standard.
@@ -105,8 +109,9 @@ questions, as a page.
 | Question | Read |
 |---|---|
 | Which facts are stated, by whom, why? | `gloss.fact_now` |
+| What of the model did nobody state yet? | `gloss.not_stated` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
-| What does each check find now? | `gloss.check_state` gives its query |
+| What does each check find now, and which dimension of quality does it measure? | `gloss.check_state` gives its query |
 | Which rows break a stated filter? | `<schema>._checks.<table>_checked` |
 | What does a view read, through every view between? | `gloss.reads` |
 | Is a view built on a column that is gone? | `gloss.column_gone` |
@@ -116,12 +121,14 @@ questions, as a page.
 
 ## Layout
 
-- `crates/engine`: DuckDB and the lake: a connection per call, one
-  write at a time with reads beside it, one error with five codes.
+- `crates/engine`: DuckDB and the lake: a connection per call from a
+  pool, reads and writes beside each other as the engine keeps them
+  apart, one error with five codes.
 - `crates/core`: a call, writing or reading; the server's work after a
   writing call; the answer. Its SQL is in `crates/core/sql`.
 - `crates/server`: MCP, HTTP, the cards, the page served to agents.
-- `skills/`: the skills served to agents.
+- `skills/`: the skills served to agents. `kits/`: skills for a line
+  of business, served with `--skills kits`.
 - `ARCHITECTURE.md`: the design and what was measured. `docs/`: what a
   caller receives; logs and traces.
 

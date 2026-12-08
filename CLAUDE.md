@@ -72,6 +72,10 @@ before a commit:
 5. A claim about the engine is run on the pinned engine before it is
    written down.
 
+One user, one process. Nothing is built for calls at the same moment
+or for several processes: no queue, no lock, no retry of ours. The
+engine keeps connections apart and its error is the answer.
+
 SQL lives in `.sql` files; a step is one set-based statement; what
 steps share is in temporary tables under the prefix `_gloss_`.
 
@@ -130,5 +134,16 @@ steps share is in temporary tables under the prefix `_gloss_`.
 - `AT (VERSION => n)` takes a literal only, and `query_table` takes no
   `AT`. `SUMMARIZE` failed with a conversion error on a view with date
   columns.
+- Several connections of one process write at once. DuckLake runs a
+  commit again by itself (`ducklake_max_retry_count` 10). Two changes
+  of one row, or a comment beside an insert into the same table, end
+  one of them with a transaction error at commit. Two inserts into one
+  table never conflict.
+- The engine uses one kind of error, `DatabaseTransaction`, for a
+  conflict at commit, "no transaction is active" and a write in a
+  read-only transaction. A `BEGIN` inside an open transaction loses
+  what the transaction held.
+- A lambda takes no subquery. `lambda v: ...` is the form; the arrow
+  is deprecated.
 - Not there: user-defined types, primary and foreign keys, `CHECK`
   constraints, roles.

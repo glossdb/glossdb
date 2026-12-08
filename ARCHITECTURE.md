@@ -8,7 +8,10 @@ catalog. The catalog for several processes is PostgreSQL 18.
 ## The idea
 
 1. A call is the caller's SQL in one transaction, committed with who and why. Only the
-   engine's own error stops it. We refuse nothing; what is wrong shows red.
+   engine's own error stops it. We refuse nothing; what is wrong shows red. A call is
+   committed once its transaction is: the server's work after it does not change that.
+   One user, one process: calls run on a pool of connections and the engine keeps them
+   apart; there is no queue, no lock and no retry of ours.
 2. What DuckLake records, we read and do not store again: comments, views, who, why,
    when, the snapshot that last changed each table and view.
 3. Tables exist in one place: where a source's files land. Everything above is a view:
@@ -43,7 +46,7 @@ It decides whether the server looks at it at all after a call.
 | `<source>._checks` | its checks, and the row view per table we generate | none |
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks and row views | none |
-| `gloss` | our 7 tables, the views and macros | `gloss/…` (small; inlined in the catalog by default) |
+| `gloss` | our 8 tables, the views and macros | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a table belongs in a top-level schema.** DuckLake
 puts a top-level schema's files under its name and a nested schema's under a generated
@@ -57,8 +60,9 @@ table elsewhere; the served context says where it belongs.
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | 2 views |
-| Schema comment, question, decision, load request, result, run | | 6 insert-only tables |
-| Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
+| Schema comment, question, remark, decision, load request, result, run; the property list | | 8 tables, written by inserts |
+| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.property` | `gloss.not_stated`: what of it nobody stated for an output and what it reads |
+| Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
 | Is it current | `snapshots().changes`, the graph, `gloss.run` | `gloss.build_state` |
@@ -107,6 +111,10 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    `MERGE` in 2.0.1 on purpose, for speed (duckdb/duckdb#28701: "trades correctness for
    performance", a proper fix planned for 2.1; our report is #29861). Until then one
    generated statement before the `MERGE` raises the error.
+   **Drift between a delivery and its table stops the load the same way**: a value that
+   does not fit the type the column has (the engine would round it without a word), or a
+   stated key the table no longer has (the engine would take it for a new column, and no
+   row would match). The table stays as it was; the reason is the load's outcome.
 3. **A build view that names its columns does not see a new column of its file.** That
    is what the agent wrote.
 4. **What is not designed gets the engine's error or a red result**, no special path.
