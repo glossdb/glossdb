@@ -154,36 +154,12 @@ async fn calls_write_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_calls_that_change_the_same_row_both_commit() {
-    let l = std::sync::Arc::new(lake());
-    l.source().await;
-    let mut calls = Vec::new();
-    for _ in 0..6 {
-        let l = std::sync::Arc::clone(&l);
-        calls.push(tokio::spawn(async move {
-            l.write(
-                "agent:a",
-                "the same row",
-                "UPDATE s.t SET v = v + 1 WHERE k = 1",
-            )
-            .await
-            .map(|_| ())
-        }));
-    }
-    for call in calls {
-        call.await.unwrap().unwrap();
-    }
-    assert_eq!(l.rows("SELECT v FROM s.t WHERE k = 1").await[0]["v"], 6.2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let limits = glossdb_engine::Limits {
         connections: 4,
         wait: std::time::Duration::from_secs(5),
         deadline: std::time::Duration::from_secs(2),
-        tries: 4,
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = dir.path().join("data/").display().to_string();

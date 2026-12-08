@@ -182,8 +182,6 @@ pub struct Limits {
     /// How long a call waits for a connection before it is answered `busy`.
     pub wait: Duration,
     pub deadline: Duration,
-    /// Times a call is run when its commit met a conflict with another call, the first run included.
-    pub tries: u32,
 }
 
 /// What the server keeps in the lake for itself: a schema, and the SQL files that fill it once, in a new lake.

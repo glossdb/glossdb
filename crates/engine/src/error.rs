@@ -23,8 +23,6 @@ pub struct Error {
     pub engine: Option<String>,
     /// Which statement of the call, from 1.
     pub statement: Option<usize>,
-    /// A commit of ours met another call's commit: nothing was committed, the same work is run again.
-    pub conflict: bool,
 }
 
 impl Error {
@@ -34,19 +32,7 @@ impl Error {
             message: message.into(),
             engine: None,
             statement: None,
-            conflict: false,
         }
-    }
-}
-
-impl Error {
-    /// For the error of a commit of ours: the engine's transaction error there is a conflict with another
-    /// call's commit. On a statement the same kind means something else (no transaction is open, a write in a
-    /// read-only one), so only a commit is read this way.
-    #[must_use]
-    pub fn at_commit(mut self) -> Self {
-        self.conflict = self.engine.as_deref() == Some("DatabaseTransaction");
-        self
     }
 }
 
@@ -62,7 +48,6 @@ impl From<duckdb_neo::Error> for Error {
             message: e.message.clone(),
             engine: Some(format!("{:?}", e.code)),
             statement: None,
-            conflict: false,
         }
     }
 }

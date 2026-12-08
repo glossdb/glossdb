@@ -12,7 +12,6 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         connections: 4,
         wait: Duration::from_secs(5),
         deadline: Duration::from_secs(120),
-        tries: 4,
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = format!("{}/", dir.path().join("warehouse").display());

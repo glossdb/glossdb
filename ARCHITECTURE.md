@@ -138,8 +138,8 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 
 1. PostgreSQL 18 for several processes; a DuckDB file for one user. One process is one
    DuckDB instance on the shared lake; bounded retry on a conflict; one error enum.
-   Calls write at once: the engine keeps them apart and says at the commit where two met; that
-   commit is run again, on top of DuckLake's own retries. A pool of connections is the only limit,
+   Calls write at once: the engine keeps them apart, DuckLake runs a commit again by its own settings,
+   and where two calls really changed the same thing the engine's error is the answer. No retry of ours. A pool of connections is the only limit,
    and `busy` its only answer.
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.

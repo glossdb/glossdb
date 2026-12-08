@@ -114,7 +114,6 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         connections: 64,
         wait: Duration::from_secs(30),
         deadline: Duration::from_secs(600),
-        tries: 4,
     };
     let lake = Arc::new(Lake::open(&catalog, &data_path, limits)?);
     let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {

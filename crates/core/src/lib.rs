@@ -134,17 +134,11 @@ fn begin(s: &Session, actor: &str, reason: &str, call: &str) -> Result<(), Error
     s.run(sql!("tx/message"), &[]).map(|_| ())
 }
 
-/// Our own commit. The engine's transaction error here is another call that committed first.
-fn commit(s: &Session) -> Result<(), Error> {
-    s.run("COMMIT", &[]).map(|_| ()).map_err(Error::at_commit)
-}
-
 /// The caller's statements in one transaction, with who and why. Only the engine stops it. A caller that ends
 /// the transaction itself gets a new one with the same who and why: its call is then more than one snapshot.
 fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
     begin(s, &c.actor, &c.reason, &c.id)?;
     let mut rows = Vec::new();
-    let mut ended = false;
     for (i, statement) in c.statements.iter().enumerate() {
         rows.push(s.run(&statement.text, &[]).map_err(|mut e| {
             e.statement = Some(i + 1);
@@ -152,15 +146,11 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
         })?);
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {
-            ended = true;
             begin(s, &c.actor, &c.reason, &c.id)?;
         }
     }
-    // a part the caller committed stands: the call is not run again
-    match s.run("COMMIT", &[]) {
-        Err(e) if !ended => Err(e.at_commit()),
-        done => done.map(|_| rows),
-    }
+    s.run("COMMIT", &[])?;
+    Ok(rows)
 }
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
@@ -186,33 +176,17 @@ fn reading(s: &Session, statements: &[Statement]) -> Result<Vec<Vec<Row>>, Error
     Ok(answers)
 }
 
-/// A commit that met another call's commit is answered by running the same thing again, a few times.
-fn again<R>(s: &Session, tries: u32, work: impl Fn() -> Result<R, Error>) -> Result<R, Error> {
-    let mut tried = 1;
-    loop {
-        match work() {
-            Err(e) if e.conflict && tried < tries => {
-                let _ = s.run("ROLLBACK", &[]);
-                std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(tried)));
-                tried += 1;
-            }
-            Err(e) => {
-                let _ = s.run("ROLLBACK", &[]);
-                return Err(e);
-            }
-            Ok(done) => return Ok(done),
-        }
+/// What the engine stopped leaves no open transaction behind.
+fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
+    if done.is_err() {
+        let _ = s.run("ROLLBACK", &[]);
     }
+    done
 }
 
 /// The server's work after a committed call, and the state of what the call touched.
-fn after(
-    s: &Session,
-    snapshot: Option<i64>,
-    tries: u32,
-    mark: &Mark,
-) -> Result<(u32, State, Vec<Row>), Error> {
-    let passes = up_to_date(s, tries, mark)?;
+fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State, Vec<Row>), Error> {
+    let passes = up_to_date(s, mark)?;
     s.set("since", &snapshot.unwrap_or(i64::MAX))?;
     let mut state = State::default();
     let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
@@ -303,10 +277,10 @@ fn after(
     Ok((passes, state, s.rows(sql!("answer/failed"), &[])?))
 }
 
-fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
-    let rows = again(s, tries, || transact(s, c))?;
+    let rows = or_rolled_back(s, transact(s, c))?;
     // a call that changed nothing commits no snapshot
     let snapshot = s
         .one::<Snapshot>(sql!("tx/committed"), &[])?
@@ -315,7 +289,7 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
     let ms_call = start.elapsed().as_secs_f64() * 1000.0;
     // from here the call is committed, whatever becomes of the server's work after it: that is answered as
     // what could not be done, and the next writing call finds it due
-    let (passes, state, failed) = after(s, snapshot, tries, mark).unwrap_or_else(|e| {
+    let (passes, state, failed) = after(s, snapshot, mark).unwrap_or_else(|e| {
         let _ = s.run("ROLLBACK", &[]);
         tracing::warn!(code = ?e.code, error = %e.message, "the work after a committed call did not finish");
         let failed = [
@@ -348,10 +322,10 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
 }
 
 /// The loop: pass after pass until nothing is outdated. Returns the passes it took.
-pub fn up_to_date(s: &Session, tries: u32, mark: &Mark) -> Result<u32, Error> {
+pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
     use std::sync::atomic::Ordering::SeqCst;
     let mut passes = 1;
-    while again(s, tries, || pass(s, mark))? {
+    while or_rolled_back(s, pass(s, mark))? {
         passes += 1;
     }
     // the last pass left nothing outdated at the snapshot it read
@@ -405,7 +379,7 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
                 &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
             )?;
             s.run(sql!("after/failed"), &[])?;
-            commit(s)?;
+            s.run("COMMIT", &[])?;
             return Ok(false);
         }
     }
@@ -459,7 +433,7 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
         return Ok(true);
     }
     let t = std::time::Instant::now();
-    commit(s)?;
+    s.run("COMMIT", &[])?;
     note(t, "COMMIT");
     mark.written
         .fetch_add(wrote, std::sync::atomic::Ordering::SeqCst);
@@ -468,9 +442,9 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
 
 /// A writing call: the caller's statements in one transaction with who and why, the server's work after
 /// it, and the answer.
-pub fn call(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
-    let done = writing(s, c, tries, mark);
+    let done = writing(s, c, mark);
     let snapshot_id = done.as_ref().ok().and_then(|a| a.snapshot_id);
     let passes = done.as_ref().ok().map(|a| a.passes);
     log(
@@ -561,8 +535,8 @@ impl Lake {
             id: format!("{}-{number}", std::process::id()),
             statements,
         };
-        let (mark, tries) = (std::sync::Arc::clone(&self.mark), self.db.limits.tries);
-        self.db.write(move |s| call(s, &c, tries, &mark)).await
+        let mark = std::sync::Arc::clone(&self.mark);
+        self.db.write(move |s| call(s, &c, &mark)).await
     }
 
     /// The caller's statements in a read-only transaction: the rows of each. It ends when `caller` goes.

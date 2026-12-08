@@ -91,7 +91,7 @@ words. None of these is softened by a default or a special path.
 4. A load the engine stops leaves the table as it was and is in `failed_after_call`. So does drift between a
    delivery and its table: a value that does not fit the column's type, a stated key the table no longer has.
    A call is committed once its own transaction is: what the server could not do after it (stopped by the
-   deadline, a conflict that outlasted the tries) is in `failed_after_call` too, under the kind `after the
+   deadline, or by the engine) is in `failed_after_call` too, under the kind `after the
    call`, and the next writing call finds that work due.
 5. A write in a reading call is stopped by the engine.
 6. One deliberate exception: a comment in plain words is taken as a description. A
