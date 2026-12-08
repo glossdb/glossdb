@@ -331,6 +331,9 @@ touched:
 - `load_changed`: for each table of a source you asked a load for, the rows that came,
   went and changed, the columns in which the changed rows differ, and `read`: the
   statement that sets the rows that came against the rows that stood (below).
+  A table whose delivery changed nothing is listed with zeros. A load that lists no
+  table at all read no file: the schema you named is no source (names are compared
+  as written, `'R'` is not `r`), or it has no build view.
 - `tables`: for each table and output the call touched, its `rows` and how many
   `filters_stated` it has, or the engine's error when it cannot be read to the end. A
   load's tables are here with the rows it loaded.
