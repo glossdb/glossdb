@@ -124,6 +124,7 @@ you. Read it once as they will:
 ```sql read
 SELECT object_name, column_name, property, value, decision, basis FROM gloss.term WHERE schema_name = '<contract>';
 FROM gloss.contract_state; FROM gloss.question_open; FROM gloss.check_state; FROM gloss.fact_shape;
+FROM gloss.not_stated;
 ```
 
 Then a short report: what was built, what the checks and filters find, what you

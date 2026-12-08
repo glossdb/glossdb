@@ -253,6 +253,14 @@ SELECT <period> AS period, <dimension> AS member, count(*) AS rows, count(<measu
 FROM <source>.<table> GROUP BY ALL ORDER BY member, period;
 ```
 
+What of the model nobody stated yet, for each output and each table an output reads
+(`property` is what is missing). A reader of the output cannot know it until it is
+stated:
+
+```sql read
+FROM gloss.not_stated ORDER BY ALL;
+```
+
 What is stated as a measure, a dimension or a time column, in the whole lake:
 
 ```sql read

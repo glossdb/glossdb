@@ -478,6 +478,41 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_reads() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract",
+        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
+         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+         COMMENT ON VIEW c.o IS '{\"grain\": \"one row per k\", \"role\": \"fact\"}';
+         COMMENT ON COLUMN c.o.k IS '{\"role\": \"key\"}';
+         COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    let missing = "SELECT column_name, property FROM gloss.not_stated WHERE (schema_name, object_name) = ('c', 'o') ORDER BY ALL";
+    let rows = l.rows(missing).await;
+    let said: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["column_name"].as_str().unwrap(),
+                r["property"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(said, [("", "fact_type"), ("v", "additivity")]);
+    // the table the output reads is listed too; a table nothing reads is not
+    let read = l
+        .rows("SELECT DISTINCT object_name FROM gloss.not_stated WHERE schema_name = 's'")
+        .await;
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0]["object_name"], "t");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     let l = lake();
     l.source().await;

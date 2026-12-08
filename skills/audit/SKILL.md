@@ -43,6 +43,8 @@ so.
 | How does a contract stand? | `gloss.contract_state`; the document is `gloss.odcs` |
 | Is a view built on a column that is gone? | `gloss.column_gone` |
 | Is a stated fact not understood? | `gloss.fact_shape` |
+| What is each table and column: a fact or a dimension, a measure, how it adds up, what empty means? | `role`, `fact_type`, `additivity`, `unit`, `empty_means` in `gloss.fact_now`; what nobody stated is in `gloss.not_stated` |
+| How does the contract hold, by dimension of quality? | `dimension` of `gloss.check_state`, with each check's `sql` |
 | Who changed what, and why? | `lake.snapshots()`: author, message, what changed |
 | How was it at an earlier time? | `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` for a table, an output, a check or a row view |
 
