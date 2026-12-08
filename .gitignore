@@ -3,3 +3,5 @@ target
 .DS_Store
 # the server's own configuration; never committed
 .env
+# plans and notes of the work: local, not published
+.claude/

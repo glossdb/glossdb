@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "glossdb-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "glossdb-engine",
  "serde",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "glossdb-engine"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "duckdb-neo",
  "serde",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "glossdb-server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "glossdb-core",
