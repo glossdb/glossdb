@@ -22,6 +22,8 @@ fn served() -> Served {
         connections: 4,
         wait: Duration::from_secs(5),
         deadline: Duration::from_secs(120),
+        answer_rows: 1000,
+        answer_chars: 60_000,
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = format!("{}/", dir.path().join("warehouse").display());

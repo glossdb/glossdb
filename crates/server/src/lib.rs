@@ -52,8 +52,11 @@ fn failed(e: &glossdb_engine::Error) -> Response {
 /// A reading call: statements in the body, the rows of each in the answer.
 async fn read(State(lake): State<Arc<Lake>>, body: String) -> Response {
     // the engine's token is cancelled when this future is dropped: a caller that goes stops its read
-    match lake.read(glossdb_engine::Caller::new(), &body).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+    match lake
+        .read_for_caller(glossdb_engine::Caller::new(), &body)
+        .await
+    {
+        Ok(read) => Json(wire::read(read)).into_response(),
         Err(e) => failed(&e),
     }
 }

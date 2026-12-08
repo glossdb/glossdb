@@ -160,6 +160,8 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
         connections: 4,
         wait: std::time::Duration::from_secs(5),
         deadline: std::time::Duration::from_secs(2),
+        answer_rows: 1000,
+        answer_chars: 60_000,
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = dir.path().join("data/").display().to_string();
@@ -172,4 +174,29 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
     assert!(said.snapshot_id.is_some());
     assert_eq!(said.failed_after_call.len(), 1);
     assert_eq!(said.failed_after_call[0]["kind"], "after the call");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_it_cut() {
+    let l = lake();
+    let sql = "SELECT range AS k FROM range(5000); SELECT 1 AS one; SELECT repeat('x', 30000) AS t FROM range(5)";
+    let read = l
+        .lake
+        .read_for_caller(glossdb_engine::Caller::new(), sql)
+        .await
+        .unwrap();
+    assert_eq!(read.results[0].len(), 1000);
+    assert_eq!(read.results[1].len(), 1);
+    assert_eq!(read.results[2].len(), 1);
+    let cut: Vec<i64> = read
+        .cut
+        .iter()
+        .map(|c| c["statement"].as_i64().unwrap())
+        .collect();
+    assert_eq!(cut, [1, 3]);
+    // the server's own reads take every row
+    assert_eq!(
+        l.rows("SELECT range AS k FROM range(5000)").await.len(),
+        5000
+    );
 }

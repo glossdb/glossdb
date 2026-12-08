@@ -122,6 +122,19 @@ impl Session {
 
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
+        let mut all = usize::MAX;
+        Ok(self.rows_within(sql, params, usize::MAX, &mut all)?.0)
+    }
+
+    /// A statement's rows up to `most` rows and `room` characters of JSON; `room` is what is left of it after.
+    /// True: there were more rows. They are not fetched.
+    pub fn rows_within(
+        &self,
+        sql: &str,
+        params: Params,
+        most: usize,
+        room: &mut usize,
+    ) -> Result<(Vec<Row>, bool), Error> {
         let mut result = self.query(sql, params)?;
         let mut rows = Vec::new();
         while let Some(chunk) = result.next_chunk()? {
@@ -136,14 +149,20 @@ impl Session {
                 .collect::<Result<Vec<_>, _>>()?;
             for row in 0..chunk.row_count()? {
                 let cells = names.iter().zip(&columns);
-                rows.push(
-                    cells
-                        .map(|(n, c)| Ok((n.clone(), json(&c.get_value_slow(row)?)?)))
-                        .collect::<Result<Row, Error>>()?,
-                );
+                let row = cells
+                    .map(|(n, c)| Ok((n.clone(), json(&c.get_value_slow(row)?)?)))
+                    .collect::<Result<Row, Error>>()?;
+                if most < usize::MAX || *room < usize::MAX {
+                    let size = serde_json::to_string(&row).map_or(0, |s| s.len());
+                    if rows.len() >= most || size > *room {
+                        return Ok((rows, true));
+                    }
+                    *room -= size;
+                }
+                rows.push(row);
             }
         }
-        Ok(rows)
+        Ok((rows, false))
     }
 
     /// The one typed read: every row into `T` by column name. A row that does not fit is an error.
@@ -182,6 +201,10 @@ pub struct Limits {
     /// How long a call waits for a connection before it is answered `busy`.
     pub wait: Duration,
     pub deadline: Duration,
+    /// The most a reading call answers to its caller: rows of one statement, and characters of all its rows
+    /// as JSON. What is beyond is not fetched, and the answer says so.
+    pub answer_rows: usize,
+    pub answer_chars: usize,
 }
 
 /// What the server keeps in the lake for itself: a schema, and the SQL files that fill it once, in a new lake.

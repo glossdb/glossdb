@@ -52,7 +52,8 @@ fn sql_tools() -> Vec<Tool> {
         "read",
         "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
          temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
-         The answer is `{results}`: the rows of each statement. A table, a view or a check as of an \
+         The answer is `{results}`: the rows of each statement, up to 1,000 rows of one statement \
+         and a size a client takes; `cut` then names the statement that had more. A table, a view or a check as of an \
          earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
          answers `{code, engine_error_kind, message, statement_number}`.",
         object(serde_json::json!({
@@ -342,10 +343,10 @@ impl ServerHandler for LakeMcp {
         Ok(match name {
             "read" => match self
                 .lake
-                .read(glossdb_engine::Caller::new(), statements)
+                .read_for_caller(glossdb_engine::Caller::new(), statements)
                 .await
             {
-                Ok(results) => done(serde_json::json!({ "results": results })),
+                Ok(read) => done(crate::wire::read(read)),
                 Err(e) => failed(&e),
             },
             "write" => {

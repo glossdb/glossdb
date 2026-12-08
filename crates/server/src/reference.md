@@ -127,10 +127,14 @@ things fail with a syntax error that points beside the cause and does not name i
 `unnest(...)` in a select list cannot be grouped with `GROUP BY ALL` ("Cannot group on
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
-An answer holds every row the statements return. On a lake with many tables
-`gloss.fact_now`, `gloss.term` and `gloss.reads` are thousands of rows, more than a
-client takes in one answer: read them for one schema or one table (`WHERE schema_name
-= '<source>'`), or count first.
+An answer to `read` holds up to 1,000 rows of one statement and about 60,000
+characters in all. Where a statement returns more, the rest is not fetched and `cut`
+in the answer names the statement and the rows it answered: nothing is hidden without
+a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
+row that is larger by itself (a whole file from `read_text`) is cut the same way:
+read a part of it with `substr`. On a
+lake with many tables `gloss.fact_now`, `gloss.term` and `gloss.reads` are thousands
+of rows: read them for one schema or one table (`WHERE schema_name = '<source>'`).
 
 For what the engine itself knows of tables, views and columns, read DuckDB's own
 catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
