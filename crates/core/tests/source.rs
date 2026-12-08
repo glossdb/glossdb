@@ -261,3 +261,72 @@ async fn an_appended_source_shows_a_key_that_repeats_in_its_row_view() {
         again.state_after_call
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_of_its_key_alone_takes_a_full_delivery() {
+    let l = lake();
+    let file = l.file("l.csv", "a,b\n1,10\n2,20\n");
+    l.write("agent:a", "a link table", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
+         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+         CREATE VIEW s._build.l AS FROM read_csv('{file}');
+         COMMENT ON VIEW s._build.l IS '{{\"table\": [\"s\", \"l\"], \"key\": [\"a\", \"b\"]}}';
+         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+    l.file("l.csv", "a,b\n1,10\n3,30\n");
+    l.write(
+        "person:p",
+        "a delivery",
+        "INSERT INTO gloss.load VALUES ('s', 'second')",
+    )
+    .await
+    .unwrap();
+    let rows = l.rows("SELECT a FROM s.l ORDER BY a").await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["a"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_of_the_wrong_shape_shows_red_and_later_calls_go_on() {
+    let l = lake();
+    l.source().await;
+    let said = l
+        .write(
+            "agent:a",
+            "a key as a text",
+            "COMMENT ON TABLE s.t IS '{\"key\": \"k\"}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(said.state_after_call.facts_not_understood.len(), 1);
+    l.write("agent:a", "a later call", "CREATE TABLE s.other (a INT)")
+        .await
+        .unwrap();
+    assert_eq!(l.rows("FROM s.other").await.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_and_a_list_of_values_compare_numbers_as_numbers() {
+    let l = lake();
+    l.write("agent:a", "a table", "CREATE SCHEMA s; CREATE SCHEMA s._checks;
+         CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 1.00::DECIMAL(6,2), 3), (2, 4.00, 1)) x(k, d, q);
+         COMMENT ON COLUMN s.t.d IS '{\"allowed_values\": [1, 2, 3]}';
+         COMMENT ON COLUMN s.t.q IS '{\"maximum\": 2.5, \"minimum\": 1.4}'").await.unwrap();
+    let rows = l
+        .rows("SELECT k, breaks::VARCHAR AS b FROM s._checks.t_checked ORDER BY k")
+        .await;
+    assert_eq!(rows[0]["b"], "['q: maximum']");
+    assert_eq!(rows[1]["b"], "['d: allowed_values', 'q: minimum']");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sum_and_a_decimal_are_answered_as_numbers() {
+    let l = lake();
+    let rows = l.rows("SELECT sum(x) AS s, 1.5::DECIMAL(5,2) AS d, 2::SMALLINT AS i FROM (VALUES (1::BIGINT), (2)) t(x)").await;
+    assert_eq!(rows[0]["s"], 3);
+    assert_eq!(rows[0]["d"], 1.5);
+    assert_eq!(rows[0]["i"], 2);
+}

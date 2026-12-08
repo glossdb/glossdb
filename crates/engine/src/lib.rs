@@ -60,6 +60,32 @@ fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
                     .collect::<Result<_, Error>>()?,
             )
         }
+        // the other numbers: a JSON number where it holds the value, as a sum over whole numbers does
+        T::TinyInt
+        | T::SmallInt
+        | T::HugeInt
+        | T::UTinyInt
+        | T::USmallInt
+        | T::UInteger
+        | T::UBigInt
+        | T::UHugeInt
+        | T::Float
+        | T::Decimal => {
+            let text = v.dbg_string()?;
+            let number = text
+                .parse::<i64>()
+                .map(Value::from)
+                .or_else(|_| text.parse::<u64>().map(Value::from))
+                .ok()
+                .or_else(|| {
+                    let whole = matches!(kind.id(), Ok(T::HugeInt | T::UHugeInt));
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|_| !whole)
+                        .and_then(|f| serde_json::Number::from_f64(f).map(Value::Number))
+                });
+            number.unwrap_or(Value::String(text))
+        }
         _ => Value::String(v.dbg_string()?),
     })
 }

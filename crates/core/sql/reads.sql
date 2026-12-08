@@ -59,7 +59,7 @@ SELECT (SELECT count(*) FROM l) AS a_values, (SELECT count(*) FROM r) AS b_value
 
 -- The keys that repeat: `k` is a column, or several in brackets.
 CREATE MACRO gloss.key_repeats(t, k) AS TABLE
-SELECT k AS key, count(*) AS rows FROM query_table(t) WHERE k IS NOT NULL GROUP BY ALL HAVING count(*) > 1;
+SELECT k AS key, count(*) AS rows FROM query_table(t) GROUP BY ALL HAVING count(*) > 1;
 
 -- The keys of one table that another does not hold, and in how many rows each occurs.
 CREATE MACRO gloss.orphans(c, ck, p, pk) AS TABLE

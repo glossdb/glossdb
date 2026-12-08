@@ -60,7 +60,7 @@ SELECT c.schema_name, c.part, c.object_name, c.column_name, k.key AS property, k
        c.snapshot_id, n.author, n.commit_message AS reason
 FROM (FROM gloss.comment QUALIFY row_number() OVER (PARTITION BY schema_name, part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id),
-     json_each(CASE WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
+     json_each(CASE WHEN c.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
 WHERE c.object_name = '' OR (EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
   AND (c.column_name = ''
        OR EXISTS (FROM gloss.column_now n WHERE (n.schema_name, n.part, n.object_name, n.column_name) = (c.schema_name, c.part, c.object_name, c.column_name))
@@ -69,13 +69,13 @@ WHERE c.object_name = '' OR (EXISTS (FROM gloss.object o WHERE o.live AND (o.sch
 -- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
 -- on itself; a table has the key of the view that fills it.
 CREATE VIEW gloss.key_now AS
-SELECT schema_name, object_name, value::VARCHAR[] AS key FROM gloss.fact_now
-WHERE part = '' AND column_name = '' AND object_name <> '' AND property = 'key'
+SELECT schema_name, object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM gloss.fact_now
+WHERE part = '' AND column_name = '' AND object_name <> '' AND property = 'key' AND json_type(value) = 'ARRAY'
 UNION
-SELECT t.value->>0, t.value->>-1, k.value::VARCHAR[]
+SELECT t.value->>0, t.value->>-1, TRY_CAST(k.value AS VARCHAR[])
 FROM gloss.fact_now t JOIN gloss.fact_now k USING (schema_name, part, object_name, column_name)
 WHERE t.property = 'table' AND k.property = 'key' AND t.column_name = '' AND t.object_name <> ''
-  AND (json_array_length(t.value) = 2 OR t.value->>1 = '');
+  AND json_type(t.value) = 'ARRAY' AND json_type(k.value) = 'ARRAY' AND (json_array_length(t.value) = 2 OR t.value->>1 = '');
 
 -- The newest outcome of each thing the server did that the lake does not show by itself: a load, a row view.
 -- Not the row stored last: another process may store an older outcome later.
@@ -94,11 +94,17 @@ WHERE NOT (r.kind = 'filters' AND (
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
 CREATE MACRO gloss.bound(stated, r) AS CASE WHEN json_type(stated) = 'OBJECT' THEN to_json(r)->>(stated->>'column') ELSE stated->>'$' END;
+-- Two values are compared as numbers where both are numbers (1 and 1.00 are the same, 2.5 is not 3), as given otherwise.
+CREATE MACRO gloss.number(x) AS TRY_CAST(x::VARCHAR AS DOUBLE);
+CREATE MACRO gloss.same(a, b) AS coalesce(gloss.number(a) = gloss.number(b), a::VARCHAR = b::VARCHAR);
 CREATE MACRO gloss.breaks_required(v, stated, r := NULL) AS v IS NULL AND CASE WHEN json_type(stated) = 'OBJECT'
-  THEN to_json(r)->>(stated->'when'->>'column') = stated->'when'->>'is' ELSE stated::BOOLEAN END;
-CREATE MACRO gloss.breaks_allowed_values(v, stated, r := NULL) AS v IS NOT NULL AND NOT list_contains(stated::VARCHAR[], v::VARCHAR);
-CREATE MACRO gloss.breaks_minimum(v, stated, r := NULL) AS v < cast_to_type(gloss.bound(stated, r), v);
-CREATE MACRO gloss.breaks_maximum(v, stated, r := NULL) AS v > cast_to_type(gloss.bound(stated, r), v);
+  THEN gloss.same(to_json(r)->>(stated->'when'->>'column'), stated->'when'->>'is') ELSE stated::BOOLEAN END;
+CREATE MACRO gloss.breaks_allowed_values(v, stated, r := NULL) AS v IS NOT NULL
+  AND NOT list_bool_or(list_transform(stated::VARCHAR[], lambda x: gloss.same(x, v)));
+CREATE MACRO gloss.breaks_minimum(v, stated, r := NULL) AS
+  coalesce(gloss.number(v) < gloss.number(gloss.bound(stated, r)), v < cast_to_type(gloss.bound(stated, r), v));
+CREATE MACRO gloss.breaks_maximum(v, stated, r := NULL) AS
+  coalesce(gloss.number(v) > gloss.number(gloss.bound(stated, r)), v > cast_to_type(gloss.bound(stated, r), v));
 CREATE MACRO gloss.breaks_pattern(v, stated, r := NULL) AS NOT regexp_matches(v::VARCHAR, stated->>'$');
 -- A relationship reads another table, so the row view holds it as a query of its own and no macro: the table a
 -- stated `references` names, by its parts.
@@ -124,7 +130,7 @@ SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.
         FROM gloss.remark r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes m ON m.snapshot_id = r.snapshot_id
         WHERE r.question_id = q.question_id) AS remarks
 FROM gloss.question q JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = q.snapshot_id
-WHERE q.question_id NOT IN (SELECT question_id FROM gloss.decision);
+WHERE NOT EXISTS (FROM gloss.decision d WHERE d.question_id = q.question_id);
 
 -- A term of a contract: a stated fact about a contract, one of its tables or columns, with what it rests on.
 -- decided: a person stated it, or its comment names a person's decision. measured: it is a stated filter, so the
@@ -145,56 +151,6 @@ SELECT t.schema_name,
        (SELECT count(*) FROM gloss.check_state c WHERE c.schema_name = t.schema_name) AS checks,
        (SELECT count(*) FROM gloss.question_open q WHERE list_contains(list_transform(q.subjects, lambda s: s[1]), t.schema_name)) AS questions_open
 FROM gloss.term t GROUP BY 1;
-
--- Each contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.
-CREATE VIEW gloss.odcs AS
-WITH said AS (
-  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(basis <> 'decided') AS open
-  FROM gloss.term GROUP BY ALL),
-typed AS (
-  SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
-                 WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'
-                 WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
-                 WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
-                 WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
-  FROM gloss.column_now),
--- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
-col AS (
-  SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(
-           'name', c.column_name, 'physicalType', c.column_type, 'logicalType', c.logical, 'description', s.s->>'description',
-           'required', coalesce((s.s->>'required')::BOOLEAN, false),
-           'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
-           'primaryKeyPosition', list_position((t.s->'key')::VARCHAR[], c.column_name),
-           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'),
-                                          lambda v: json_merge_patch('{}', json_object('value', v, 'label', s.s->'codes'->>(v->>'$'))))),
-           'classification', s.s->>'classification', 'transformLogic', s.s->>'derivation',
-           -- what the standard has no place for: the unit and how the column is read
-           'customProperties', nullif(to_json(list_filter(list_transform(['unit', 'role', 'additivity', 'empty_means'],
-               lambda p: CASE WHEN s.s->>p IS NOT NULL THEN json_object('property', p, 'value', s.s->>p) END), lambda x: x IS NOT NULL))::VARCHAR, '[]')::JSON,
-           'logicalTypeOptions', nullif(json_merge_patch('{}', CASE
-               WHEN c.logical = 'string' THEN json_object('pattern', s.s->>'pattern')
-               WHEN c.logical IN ('integer', 'number') THEN json_object('minimum', TRY_CAST(s.s->>'minimum' AS DOUBLE), 'maximum', TRY_CAST(s.s->>'maximum' AS DOUBLE))
-               WHEN c.logical IN ('date', 'timestamp', 'time') THEN json_object('minimum', s.s->>'minimum', 'maximum', s.s->>'maximum')
-               ELSE '{}' END)::VARCHAR, '{}')::JSON))
-         ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open,
-         (SELECT any_value(o.kind) FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, '', c.object_name)) AS kind
-  FROM typed c LEFT JOIN said s USING (schema_name, object_name, column_name)
-  LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
-  WHERE c.part = '' GROUP BY ALL),
-tbl AS (
-  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind, 'logicalType', 'object',
-           'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
-           'quality', (SELECT json_group_array(json_merge_patch('{}', json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'dimension', k.dimension, 'query', k.sql, 'mustBe', 0)))
-                       FROM gloss.check_state k WHERE k.schema_name = col.schema_name))) ORDER BY col.object_name) AS schema,
-         bool_or(col.open OR coalesce(t.open, true)) AS open
-  FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
-SELECT c.schema_name, json_merge_patch('{}', json_object(
-         'apiVersion', 'v3.2.0', 'kind', 'DataContract', 'id', c.schema_name, 'name', c.schema_name, 'version', '1.0.0',
-         'status', CASE WHEN c.open OR tbl.open THEN 'draft' ELSE 'active' END,
-         'description', json_object('purpose', c.s->>'purpose', 'usage', c.s->>'usage', 'limitations', c.s->>'limitations'),
-         'team', json_object('members', json_array(json_object('username', c.s->>'owner', 'role', 'owner'))),
-         'slaProperties', c.s->'sla', 'schema', tbl.schema)) AS document
-FROM said c LEFT JOIN tbl USING (schema_name) WHERE c.object_name = '';
 
 -- The snapshot that last changed what a name stands for: a table's rows, shape or comment, a view's query, the
 -- name coming or going. `caller_snapshot_id` leaves out what the server's runs wrote. Of the lake's snapshots, only those after
@@ -328,3 +284,55 @@ SELECT f.schema_name, f.part, f.object_name, f.column_name, f.property, f.value,
        CASE WHEN p.name IS NULL THEN 'not in gloss.property' ELSE 'is ' || json_type(f.value) || ', stated as ' || p.shape END AS problem
 FROM gloss.fact_now f LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.property GROUP BY 1) p ON p.name = f.property
 WHERE p.name IS NULL OR NOT list_contains(string_split(p.shape, '|'), json_type(f.value));
+
+-- Each contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.
+CREATE VIEW gloss.odcs AS
+WITH said AS (
+  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(basis <> 'decided') AS open
+  FROM gloss.term GROUP BY ALL),
+typed AS (
+  SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
+                 WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'
+                 WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
+                 WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
+                 WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
+  FROM gloss.column_now),
+-- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
+col AS (
+  SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(
+           'name', c.column_name, 'physicalType', c.column_type, 'logicalType', c.logical, 'description', s.s->>'description',
+           'required', CASE WHEN json_type(s.s->'required') = 'BOOLEAN' THEN (s.s->>'required')::BOOLEAN ELSE false END,
+           'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
+           'primaryKeyPosition', list_position((t.s->'key')::VARCHAR[], c.column_name),
+           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'),
+                                          lambda v: json_merge_patch('{}', json_object('value', v, 'label', s.s->'codes'->>(v->>'$'))))),
+           'classification', s.s->>'classification', 'transformLogic', s.s->>'derivation',
+           -- what the standard has no place for: the unit and how the column is read
+           'customProperties', nullif(to_json(list_filter(list_transform(['unit', 'role', 'additivity', 'empty_means'],
+               lambda p: CASE WHEN s.s->>p IS NOT NULL THEN json_object('property', p, 'value', s.s->>p) END), lambda x: x IS NOT NULL))::VARCHAR, '[]')::JSON,
+           'logicalTypeOptions', nullif(json_merge_patch('{}', CASE
+               WHEN c.logical = 'string' THEN json_object('pattern', s.s->>'pattern')
+               WHEN c.logical IN ('integer', 'number') THEN json_object('minimum', TRY_CAST(s.s->>'minimum' AS DOUBLE), 'maximum', TRY_CAST(s.s->>'maximum' AS DOUBLE))
+               WHEN c.logical IN ('date', 'timestamp', 'time') THEN json_object('minimum', CASE WHEN json_type(s.s->'minimum') <> 'OBJECT' THEN s.s->>'minimum' END,
+                                                                    'maximum', CASE WHEN json_type(s.s->'maximum') <> 'OBJECT' THEN s.s->>'maximum' END)
+               ELSE '{}' END)::VARCHAR, '{}')::JSON))
+         ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open,
+         (SELECT any_value(o.kind) FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, '', c.object_name)) AS kind
+  FROM typed c LEFT JOIN said s USING (schema_name, object_name, column_name)
+  LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
+  WHERE c.part = '' GROUP BY ALL),
+tbl AS (
+  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind, 'logicalType', 'object',
+           'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
+           'quality', (SELECT json_group_array(json_merge_patch('{}', json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'dimension', k.dimension, 'query', k.sql, 'mustBe', 0)))
+                       FROM gloss.check_state k WHERE k.schema_name = col.schema_name AND EXISTS (FROM gloss.reads r
+                         WHERE (r.schema_name, r.part, r.object_name, r.in_schema, r.in_part, r.in_object) = (k.schema_name, k.part, k.object_name, col.schema_name, '', col.object_name))))) ORDER BY col.object_name) AS schema,
+         bool_or(col.open OR coalesce(t.open, true)) AS open
+  FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
+SELECT c.schema_name, json_merge_patch('{}', json_object(
+         'apiVersion', 'v3.2.0', 'kind', 'DataContract', 'id', c.schema_name, 'name', c.schema_name, 'version', '1.0.0',
+         'status', CASE WHEN c.open OR tbl.open THEN 'draft' ELSE 'active' END,
+         'description', json_object('purpose', c.s->>'purpose', 'usage', c.s->>'usage', 'limitations', c.s->>'limitations'),
+         'team', json_object('members', json_array(json_object('username', c.s->>'owner', 'role', 'owner'))),
+         'slaProperties', c.s->'sla', 'schema', tbl.schema)) AS document
+FROM said c LEFT JOIN tbl USING (schema_name) WHERE c.object_name = '';

@@ -29,8 +29,10 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
        WHEN delivery = 'append' THEN 'INSERT INTO ' || t || ' BY NAME FROM ' || delivered
        WHEN key IS NULL THEN 'SELECT error(''no key is stated on '' || ' || gloss.lit(v) || ' || '': its table cannot be re-imported'')'
        ELSE 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match
-            || ' WHEN MATCHED AND (' || list_transform(others, lambda c: 't.' || gloss.ident(c) || ' IS DISTINCT FROM s.' || gloss.ident(c)).list_aggr('string_agg', ' OR ')
-            || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss.ident(c) || ' = s.' || gloss.ident(c)).list_aggr('string_agg', ', ')
+            -- a table of its key alone has nothing to update
+            || CASE WHEN len(coalesce(others, [])) = 0 THEN '' ELSE
+               ' WHEN MATCHED AND (' || list_transform(others, lambda c: 't.' || gloss.ident(c) || ' IS DISTINCT FROM s.' || gloss.ident(c)).list_aggr('string_agg', ' OR ')
+            || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss.ident(c) || ' = s.' || gloss.ident(c)).list_aggr('string_agg', ', ') END
             || ' WHEN NOT MATCHED THEN INSERT BY NAME' END,
   CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
   'INSERT INTO gloss.result VALUES (''build'', ' || gloss.lit(schema_name) || ', ' || gloss.lit(part) || ', ' || gloss.lit(object_name)
