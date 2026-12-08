@@ -4,7 +4,7 @@
 -- The texts that stand for no value in a delivered file, for a load to pass to its reader. `NA` is not on it:
 -- it is a code in real files, of a country among others.
 CREATE MACRO gloss.empty_texts() AS ['', 'NULL', 'null', 'None', 'NaN', 'nan', 'N/A', 'n/a', '#N/A', '#NULL!', '#REF!', '#VALUE!',
-  '#DIV/0!', '#NAME?', '#NUM!', '#ERR', '-', '--', '---', '?', '??'];
+  '#DIV/0!', '#NAME?', '#NUM!', '#ERR', '-', '--', '---', '?', '??', '.', 'MISSING', 'UNKNOWN', 'UNDEFINED', 'NOT SET'];
 
 -- What a table's text columns hold. The values the engine's own casts and a few common date formats read are
 -- counted; every other value is reduced to its shape, a digit to 9 and a run of letters to A, and the commonest

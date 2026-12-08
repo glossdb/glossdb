@@ -65,6 +65,18 @@ SELECT <column> AS value, count(*) AS rows, round(100.0 * count(*) / sum(count(*
 FROM <source>.<table> GROUP BY 1 ORDER BY rows DESC LIMIT 30;
 ```
 
+**Where a column is empty.** A column that is empty in 5 % of all rows may be empty
+in every row of one member and in none of the others. Read the share by each
+dimension of the table before you call it "sometimes empty":
+
+```sql read
+SELECT <dimension> AS member, count(*) AS rows, round(100.0 * (count(*) - count(<column>)) / count(*), 1) AS percent_empty
+FROM <source>.<table> GROUP BY 1 ORDER BY percent_empty DESC;
+```
+
+**A column that carries nothing**: one value in every row, or empty throughout. Say so
+and leave it out of the model. It may start to carry something with a later delivery.
+
 **A text column that holds numbers or dates** (`gloss.text_shape` says which shapes).
 Cast with `TRY_CAST` and count what does not convert: those rows are a finding, not
 something to drop. An identifier stays text even when it looks like a number: leading
@@ -77,7 +89,8 @@ SELECT count(*) FILTER (WHERE <column> IS NOT NULL AND TRY_CAST(<column> AS DOUB
 **Does one column determine another?** A brand has one category, a site one region.
 Where each value of the finer column has one value of the coarser, the two are levels
 of one hierarchy: state it on the dimension (`hierarchy`). Where a few values have
-two, those rows are a finding.
+two, those rows are a finding. Two columns that determine each other both ways (a
+code and its name) are one dimension: one is the key, the other its label.
 
 ```sql read
 SELECT count(*) AS values_with_more_than_one
@@ -92,6 +105,15 @@ which unit, and whether tax or discount is inside.
 ```sql read
 SELECT count(*) AS rows, count(*) FILTER (WHERE abs(<measure> - (<column>)) > 0.005) AS disagree FROM <source>.<table>;
 ```
+
+**A unit beside the value.** Where a column next to a number says its unit or its
+currency, the number is in several units. Read the values per unit, and convert
+before any sum (`derivation`).
+
+**Amounts that grew naturally** (invoices, populations, counts) start with a 1 about
+three times in ten and with a 9 about once in twenty. First digits far from that, or
+many round numbers, or one value repeated very often, point to defaults, limits or
+made-up entries. It is a hint to look, not a finding.
 
 **A key as text.** Blanks, upper and lower case and padding make one key look like
 two. Measure it before a join; state what you normalise (`derivation`).
@@ -164,6 +186,16 @@ WITH a AS (SELECT <dimension> AS member, sum(<measure>) AS total_a FROM <source>
      b AS (SELECT <dimension> AS member, sum(<measure>) AS total_b FROM <source>.<other table> GROUP BY 1)
 SELECT member, total_a, total_b FROM a FULL JOIN b USING (member);
 ```
+
+**More than one way between two tables.** A sale has an order date and a ship date,
+both pointing to the calendar; an order reaches a region through its customer and
+through its store. Each way gives another figure. Say which one a figure means, in
+the column's description, and never let a tool or a habit pick.
+
+**A process across tables** (an order, its delivery, its invoice, its payment): each
+step has its predecessor, and fewer things reach each later step. A payment without
+an invoice, an invoice larger than its order, a step dated before the one it follows
+are findings. How far each thing got is a figure the owner usually wants.
 
 **How a measure adds up** (`additivity`):
 
@@ -351,6 +383,17 @@ A source delivers `full`, `patch` or `append` (the page, "A source"). After each
 ```sql read
 SELECT <period> AS period, count(*) AS rows_new_or_changed
 FROM (FROM <source>.<table> EXCEPT FROM <source>.<table> AT (VERSION => <snapshot_id>)) GROUP BY 1 ORDER BY 1;
+```
+
+- **Which member moved a total.** When a figure of the output changed more than its
+  owner would expect, split the change by each dimension. One member that carries
+  most of it is where to look:
+
+```sql read
+WITH this AS (SELECT <dimension> AS member, sum(<measure>) AS total FROM <source>.<table> GROUP BY 1),
+     last AS (SELECT <dimension> AS member, sum(<measure>) AS total FROM <source>.<table> AT (VERSION => <snapshot_id>) GROUP BY 1)
+SELECT member, last.total AS before, this.total AS after, coalesce(this.total, 0) - coalesce(last.total, 0) AS change
+FROM this FULL JOIN last USING (member) ORDER BY abs(change) DESC;
 ```
 
 - **Nothing changed** where a delivery was due: the same file came again. That is a
