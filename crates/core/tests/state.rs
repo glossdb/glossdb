@@ -477,3 +477,28 @@ async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
         .unwrap();
     assert!(gone.failed_after_call.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_view_goes_with_its_output() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t",
+    )
+    .await
+    .unwrap();
+    let row_views = "SELECT object_name FROM gloss.object WHERE live AND schema_name = 'c' AND part = '_checks'";
+    assert_eq!(l.rows(row_views).await[0]["object_name"], "o_checked");
+    l.write(
+        "agent:a",
+        "under another name",
+        "DROP VIEW c.o; CREATE VIEW c.o2 AS SELECT k, n AS code FROM s.t",
+    )
+    .await
+    .unwrap();
+    let left = l.rows(row_views).await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["object_name"], "o2_checked");
+}

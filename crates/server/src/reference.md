@@ -225,7 +225,8 @@ another column of the row: `{"column": "<other column>"}`. `references` states a
 relationship: `{"table": "<schema>.<table>", "column": "<column>"}` says that a value of
 this column is a value of that one, and a row whose value finds none breaks it. Each table and each output view with a
 filter has a row view, `<schema>._checks.<table>_checked`: every row, and in `breaks` the
-filters it breaks.
+filters it breaks. The row view is the server's: it goes when its table or
+output goes, so do not name a check of your own `<name>_checked`.
 
 ```sql read
 SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;

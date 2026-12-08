@@ -3,6 +3,7 @@
 -- The text holds each stated filter with its value, so the view read AT (VERSION => n) gives the filters of
 -- then on the rows of then. Written in a run, when a table has no such view or the view's stored text is not
 -- this text: a filter stated, changed or withdrawn rewrites it.
+-- A row view whose table or output is gone is dropped.
 WITH f AS (
   SELECT schema_name, object_name, column_name, property, value, CASE WHEN property <> 'references' THEN coalesce(value->>'column', value->'when'->>'column') END AS other
   FROM gloss.fact_now
@@ -35,4 +36,10 @@ WHERE coalesce((SELECT w.sql FROM gloss.object v JOIN __ducklake_metadata_lake.d
       <> json_deserialize_sql(json_serialize_sql(g.body))
   -- a view the engine refused is tried again when the table changes, not in every pass
   AND NOT EXISTS (FROM gloss.result_now r WHERE r.kind = 'filters' AND r.error IS NOT NULL AND r.built_snapshot_id >= (SELECT u.changed_snapshot_id FROM _gloss_unit u WHERE u.schema_name = g.schema_name)
-                  AND (r.schema_name, r.part, r.object_name) = (g.schema_name, '_checks', g.object_name || '_checked'));
+                  AND (r.schema_name, r.part, r.object_name) = (g.schema_name, '_checks', g.object_name || '_checked'))
+UNION ALL
+SELECT 'filters', v.schema_name, v.part, v.object_name, 'DROP VIEW ' || gloss.sql_name(v.schema_name, v.part, v.object_name)
+FROM gloss.object v
+WHERE v.live AND v.kind = 'view' AND v.part = '_checks' AND v.object_name LIKE '%\_checked' ESCAPE '\'
+  AND v.schema_name IN (SELECT schema_name FROM _gloss_unit)
+  AND NOT EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name || '_checked') = (v.schema_name, '', v.object_name));
