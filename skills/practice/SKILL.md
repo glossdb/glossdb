@@ -225,8 +225,13 @@ state it. A share is 0 to 1 in one source and 0 to 100 in another.
 
 Round at the end, once. A total of rounded parts drifts.
 
-**Units, money and time.** One unit per column, stated (`unit`). Where the delivered
-value is turned into it, state how (`derivation`). A currency is converted with the
+**Units, money and time.** One unit per column, stated (`unit`), on both ends: on the
+source's column the unit as it was delivered, on the output's column the unit you
+promise. Write a unit as its standard names it, so that two statements of the same
+unit read the same: the SI symbol for a physical quantity (`kWh`, `MW`, `kg`, `m3`),
+the ISO 4217 code for money (`USD`, `EUR`), `per` for a rate (`USD per MWh`), and a
+plain word for a count (`orders`, `people`). Where the delivered value is turned into
+the promised one, state how (`derivation`). A currency is converted with the
 rate of the day the row happened, from a table of rates, not a number in a view. A
 timestamp has a zone: state it, and say on which side of midnight a day ends. A
 period that is not the calendar's (a fiscal year, a 4-4-5 month) comes from a
