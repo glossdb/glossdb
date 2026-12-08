@@ -140,7 +140,7 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    DuckDB instance on the shared lake; bounded retry on a conflict; one error enum.
    Calls write at once: the engine keeps them apart and says at the commit where two met; that
    commit is run again, on top of DuckLake's own retries. A pool of connections is the only limit,
-   and `busy` its only answer. The server's work after a call is done by one call at a time.
+   and `busy` its only answer.
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.
 3. We do not refuse. Checks turn red; the business decides. A repeated key is an error

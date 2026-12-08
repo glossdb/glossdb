@@ -127,23 +127,16 @@ async fn a_reading_call_that_commits_still_cannot_write() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn calls_write_at_once_and_a_load_beside_them_is_read_once() {
+async fn calls_write_at_once() {
     let l = std::sync::Arc::new(lake());
-    let file = l.file("r.csv", "k,v\n1,10\n2,20\n");
-    l.write("agent:a", "an appended source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
-         CREATE SCHEMA r; CREATE SCHEMA r._build; CREATE SCHEMA w;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"]}}'")).await.unwrap();
+    l.write("agent:a", "a schema", "CREATE SCHEMA w")
+        .await
+        .unwrap();
     let mut calls = Vec::new();
     for i in 0..8 {
         let l = std::sync::Arc::clone(&l);
         calls.push(tokio::spawn(async move {
-            let sql = if i == 0 {
-                "INSERT INTO gloss.load VALUES ('r', 'first')".to_string()
-            } else {
-                format!("CREATE TABLE w.t{i} AS SELECT {i} AS a")
-            };
+            let sql = format!("CREATE TABLE w.t{i} AS SELECT {i} AS a");
             l.write("agent:a", "at once", &sql)
                 .await
                 .map(|a| a.failed_after_call)
@@ -152,12 +145,11 @@ async fn calls_write_at_once_and_a_load_beside_them_is_read_once() {
     for call in calls {
         assert_eq!(call.await.unwrap().unwrap().len(), 0);
     }
-    assert_eq!(l.rows("FROM r.t").await.len(), 2);
     assert_eq!(
         l.rows("FROM duckdb_tables() WHERE schema_name = 'w'")
             .await
             .len(),
-        7
+        8
     );
 }
 

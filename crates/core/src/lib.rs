@@ -101,9 +101,6 @@ pub struct Mark {
     /// Rows the loop wrote since the ledger's inlined rows last went to files.
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
-    /// The server's work after a call is one piece of work on the whole lake: one call of this process does it
-    /// at a time, the others wait for it and find done what it did. No caller's transaction waits here.
-    turn: std::sync::Mutex<()>,
 }
 impl Mark {
     pub fn new(flush_at: usize) -> Self {
@@ -111,7 +108,6 @@ impl Mark {
             snapshot: (-1).into(),
             written: 0.into(),
             flush_at,
-            turn: std::sync::Mutex::new(()),
         }
     }
 }
@@ -216,13 +212,7 @@ fn after(
     tries: u32,
     mark: &Mark,
 ) -> Result<(u32, State, Vec<Row>), Error> {
-    let passes = {
-        let _turn = mark
-            .turn
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        up_to_date(s, tries, mark)?
-    };
+    let passes = up_to_date(s, tries, mark)?;
     s.set("since", &snapshot.unwrap_or(i64::MAX))?;
     let mut state = State::default();
     let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
