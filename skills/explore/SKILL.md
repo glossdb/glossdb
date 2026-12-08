@@ -34,7 +34,8 @@ Read before you load. Another session may have done the work.
 ```sql read
 SELECT schema_name, comment FROM gloss.schema_comment;
 SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND schema_name <> 'gloss';
-SELECT schema_name, part, object_name, column_name, property, value, author, reason FROM gloss.fact_now;
+SELECT schema_name, count(DISTINCT object_name) AS objects, count(*) AS facts FROM gloss.fact_now GROUP BY ALL;
+SELECT part, object_name, column_name, property, value, author, reason FROM gloss.fact_now WHERE schema_name = '<source>';
 FROM gloss.check_state;
 FROM gloss.question_open;
 FROM gloss.build_state;

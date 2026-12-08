@@ -124,6 +124,14 @@ things fail with a syntax error that points beside the cause and does not name i
   a file or from someone else's model: `"<column>"`.
 - A column alias without `AS`: write `count(*) AS days`, not `count(*) days`.
 
+`unnest(...)` in a select list cannot be grouped with `GROUP BY ALL` ("Cannot group on
+an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
+
+An answer holds every row the statements return. On a lake with many tables
+`gloss.fact_now`, `gloss.term` and `gloss.reads` are thousands of rows, more than a
+client takes in one answer: read them for one schema or one table (`WHERE schema_name
+= '<source>'`), or count first.
+
 For what the engine itself knows of tables, views and columns, read DuckDB's own
 catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
 and `column_name`, as the views of `gloss` do. `information_schema` says `table_schema`.
