@@ -253,9 +253,10 @@ SELECT <period> AS period, <dimension> AS member, count(*) AS rows, count(<measu
 FROM <source>.<table> GROUP BY ALL ORDER BY member, period;
 ```
 
-What of the model nobody stated yet, for each output and each table an output reads
-(`property` is what is missing). A reader of the output cannot know it until it is
-stated:
+What of the model nobody stated yet (`property` is what is missing): for each output
+and each table an output reads, the table's own facts; for an output also each
+column's role, and a measure's unit and additivity. A reader of the output cannot
+know it until it is stated:
 
 ```sql read
 FROM gloss.not_stated ORDER BY ALL;

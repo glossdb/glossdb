@@ -294,8 +294,9 @@ JOIN names v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part,
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)
 WHERE list_contains(v.names, g.column_name) AND v.view_snapshot_id < g.snapshot_id;
 
--- What of the model nobody stated yet, for each output and each table an output reads: what one row is and
--- whether it is a fact or a dimension; the kind of a fact; a column's role; a measure's unit and how it adds up.
+-- What of the model nobody stated yet. For each output and each table an output reads: what one row is,
+-- whether it is a fact or a dimension, the kind of a fact. For the columns of an output, which is what people
+-- read: the role, and a measure's unit and how it adds up.
 -- Nothing is wrong where a row stands here: it is what a reader of the output cannot know yet.
 CREATE VIEW gloss.not_stated AS
 WITH o AS (SELECT DISTINCT in_schema AS schema_name, in_object AS object_name FROM gloss.reads
@@ -303,7 +304,8 @@ WITH o AS (SELECT DISTINCT in_schema AS schema_name, in_object AS object_name FR
 f AS (SELECT schema_name, object_name, column_name, property, value->>'$' AS said FROM gloss.fact_now WHERE part = ''),
 c AS (SELECT n.schema_name, n.object_name, n.column_name,
              (SELECT any_value(said) FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (n.schema_name, n.object_name, n.column_name, 'role')) AS role
-      FROM gloss.column_now n JOIN o USING (schema_name, object_name) WHERE n.part = '')
+      FROM gloss.column_now n JOIN o USING (schema_name, object_name)
+      WHERE n.part = '' AND EXISTS (FROM gloss.object v WHERE v.live AND v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (n.schema_name, '', n.object_name)))
 SELECT o.schema_name, o.object_name, '' AS column_name, p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (o.schema_name, o.object_name, '', p.property))
 UNION ALL
