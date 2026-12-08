@@ -10,7 +10,7 @@ then; they show what agents met and did next, not this design in use.
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
 | `statement` | 422 | agent | rewrites the statement from the engine's message; nothing of the call was stored |
-| `busy` | 503 | client | sends it again |
+| `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |
 | `gone` | log only | operator | nothing: the caller left |
@@ -88,7 +88,11 @@ words. None of these is softened by a default or a special path.
    it in `state_after_call`; other readers get the engine's error.
 3. A view over a dropped or renamed column fails for everyone who reads it, and is in
    `views_broken` of the call that dropped the column.
-4. A load the engine stops leaves the table as it was and is in `failed_after_call`.
+4. A load the engine stops leaves the table as it was and is in `failed_after_call`. So does drift between a
+   delivery and its table: a value that does not fit the column's type, a stated key the table no longer has.
+   A call is committed once its own transaction is: what the server could not do after it (stopped by the
+   deadline, a conflict that outlasted the tries) is in `failed_after_call` too, under the kind `after the
+   call`, and the next writing call finds that work due.
 5. A write in a reading call is stopped by the engine.
 6. One deliberate exception: a comment in plain words is taken as a description. A
    comment is a description by its nature; failing every read of facts on it (which is

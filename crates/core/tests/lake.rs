@@ -92,3 +92,116 @@ async fn a_reading_call_returns_rows_and_the_engine_stops_a_write_in_it() {
     assert_eq!(l.rows(LAST).await, last);
     assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_that_commits_itself_writes_once_and_under_its_name() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "ends with a commit",
+        "INSERT INTO s.t VALUES (60, 'x', 1); COMMIT; INSERT INTO s.t VALUES (61, 'y', 1)",
+    )
+    .await
+    .unwrap();
+    let rows = l.rows("SELECT k FROM s.t WHERE k >= 60 ORDER BY k").await;
+    assert_eq!(rows.len(), 2);
+    let authors = l
+        .rows("SELECT DISTINCT author FROM lake.snapshots() WHERE changes::VARCHAR LIKE '%insert%' AND commit_message = 'ends with a commit'")
+        .await;
+    assert_eq!(authors.len(), 1);
+    assert_eq!(authors[0]["author"], "agent:a");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_call_that_commits_still_cannot_write() {
+    let l = lake();
+    l.source().await;
+    let e = l
+        .read("COMMIT; INSERT INTO s.t VALUES (70, 'r', 1)")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, glossdb_engine::Code::Statement);
+    assert_eq!(e.statement, Some(2));
+    assert_eq!(l.rows("FROM s.t WHERE k = 70").await.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn calls_write_at_once_and_a_load_beside_them_is_read_once() {
+    let l = std::sync::Arc::new(lake());
+    let file = l.file("r.csv", "k,v\n1,10\n2,20\n");
+    l.write("agent:a", "an appended source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
+         CREATE SCHEMA r; CREATE SCHEMA r._build; CREATE SCHEMA w;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"]}}'")).await.unwrap();
+    let mut calls = Vec::new();
+    for i in 0..8 {
+        let l = std::sync::Arc::clone(&l);
+        calls.push(tokio::spawn(async move {
+            let sql = if i == 0 {
+                "INSERT INTO gloss.load VALUES ('r', 'first')".to_string()
+            } else {
+                format!("CREATE TABLE w.t{i} AS SELECT {i} AS a")
+            };
+            l.write("agent:a", "at once", &sql)
+                .await
+                .map(|a| a.failed_after_call)
+        }));
+    }
+    for call in calls {
+        assert_eq!(call.await.unwrap().unwrap().len(), 0);
+    }
+    assert_eq!(l.rows("FROM r.t").await.len(), 2);
+    assert_eq!(
+        l.rows("FROM duckdb_tables() WHERE schema_name = 'w'")
+            .await
+            .len(),
+        7
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_calls_that_change_the_same_row_both_commit() {
+    let l = std::sync::Arc::new(lake());
+    l.source().await;
+    let mut calls = Vec::new();
+    for _ in 0..6 {
+        let l = std::sync::Arc::clone(&l);
+        calls.push(tokio::spawn(async move {
+            l.write(
+                "agent:a",
+                "the same row",
+                "UPDATE s.t SET v = v + 1 WHERE k = 1",
+            )
+            .await
+            .map(|_| ())
+        }));
+    }
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(l.rows("SELECT v FROM s.t WHERE k = 1").await[0]["v"], 6.2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let limits = glossdb_engine::Limits {
+        connections: 4,
+        wait: std::time::Duration::from_secs(5),
+        deadline: std::time::Duration::from_secs(2),
+        tries: 4,
+    };
+    let catalog = dir.path().join("catalog.ducklake").display().to_string();
+    let data = dir.path().join("data/").display().to_string();
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits).unwrap();
+    let said = lake
+        .write("agent:a", "an output that takes long to read",
+               "CREATE SCHEMA c; CREATE VIEW c.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b")
+        .await
+        .unwrap();
+    assert!(said.snapshot_id.is_some());
+    assert_eq!(said.failed_after_call.len(), 1);
+    assert_eq!(said.failed_after_call[0]["kind"], "after the call");
+}

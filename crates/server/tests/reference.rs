@@ -9,8 +9,8 @@ use glossdb_engine::{Caller, Limits};
 async fn every_statement_of_the_served_page_and_the_skills_runs() {
     let dir = tempfile::tempdir().unwrap();
     let limits = Limits {
-        readers: 4,
-        queue_wait: Duration::from_secs(5),
+        connections: 4,
+        wait: Duration::from_secs(5),
         deadline: Duration::from_secs(120),
         tries: 4,
     };

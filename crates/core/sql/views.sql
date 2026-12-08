@@ -224,7 +224,9 @@ x AS (
                   coalesce((SELECT max(s) FROM rd WHERE rd.schema_name = u.schema_name), 0)) AS changed_snapshot_id
   FROM (SELECT DISTINCT schema_name FROM gloss.schema_path WHERE schema_name NOT IN ('gloss', 'main')) u)
 SELECT x.schema_name, x.built_snapshot_id, x.changed_snapshot_id, coalesce(x.built_snapshot_id >= x.changed_snapshot_id, false) AS up_to_date,
-       EXISTS (FROM rd JOIN x y ON y.schema_name = rd.in_schema WHERE rd.schema_name = x.schema_name AND NOT coalesce(y.built_snapshot_id >= y.changed_snapshot_id, false)) AS reads_out_of_date
+       -- two that read each other do not wait for each other: they are brought up to date in the same pass
+       EXISTS (FROM rd JOIN x y ON y.schema_name = rd.in_schema WHERE rd.schema_name = x.schema_name AND NOT coalesce(y.built_snapshot_id >= y.changed_snapshot_id, false)
+               AND NOT EXISTS (FROM rd back WHERE back.schema_name = y.schema_name AND back.in_schema = x.schema_name)) AS reads_out_of_date
 FROM x;
 
 -- A built-in alarm, computed when read: a view whose text names a column that a table it reads no longer has

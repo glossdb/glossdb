@@ -330,3 +330,99 @@ async fn a_sum_and_a_decimal_are_answered_as_numbers() {
     assert_eq!(rows[0]["d"], 1.5);
     assert_eq!(rows[0]["i"], 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and_leaves_the_table()
+{
+    let l = lake();
+    let file = l.file("n.csv", "k,v\n1,1\n2,2\n");
+    l.write("agent:a", "a source", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
+         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+         CREATE VIEW s._build.n AS FROM read_csv('{file}');
+         COMMENT ON VIEW s._build.n IS '{{\"table\": [\"s\", \"n\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+    // whole numbers again, and a value the column holds as it is: both load
+    l.file("n.csv", "k,v\n1,1\n2,5\n");
+    let said = l
+        .write(
+            "person:p",
+            "a delivery",
+            "INSERT INTO gloss.load VALUES ('s', 'second')",
+        )
+        .await
+        .unwrap();
+    assert_eq!(said.failed_after_call.len(), 0);
+    l.file("n.csv", "k,v\n1,1.5\n2,2.4\n");
+    let said = l
+        .write(
+            "person:p",
+            "a delivery",
+            "INSERT INTO gloss.load VALUES ('s', 'third')",
+        )
+        .await
+        .unwrap();
+    assert_eq!(said.failed_after_call.len(), 1);
+    let rows = l.rows("SELECT v FROM s.n ORDER BY k").await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["v"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 5]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_table_no_longer_has_stops_the_load_and_leaves_the_table() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a rename",
+        "ALTER TABLE s.t RENAME COLUMN k TO id",
+    )
+    .await
+    .unwrap();
+    let said = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n").await;
+    assert_eq!(said.failed_after_call.len(), 1);
+    assert_eq!(l.rows("FROM s.t").await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
+    let l = lake();
+    l.source().await;
+    let file = l.file("u.csv", "k,t\n1,1\n2,9\n");
+    l.write("agent:a", "a second source, each referencing the other", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('c', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
+         CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
+         CREATE VIEW c._build.u AS FROM read_csv('{file}');
+         COMMENT ON VIEW c._build.u IS '{{\"table\": [\"c\", \"u\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('c', 'first')")).await.unwrap();
+    l.write(
+        "agent:a",
+        "each references the other",
+        "COMMENT ON COLUMN c.u.t IS '{\"references\": {\"table\": \"s.t\", \"column\": \"k\"}}';
+         COMMENT ON COLUMN s.t.k IS '{\"references\": {\"table\": \"c.u\", \"column\": \"k\"}}'",
+    )
+    .await
+    .unwrap();
+    let states = l.rows("SELECT up_to_date FROM gloss.build_state").await;
+    assert!(states.iter().all(|r| r["up_to_date"] == true));
+    // a later load is still read
+    l.file("u.csv", "k,t\n1,1\n2,9\n3,3\n");
+    l.write(
+        "person:p",
+        "a delivery",
+        "INSERT INTO gloss.load VALUES ('c', 'second')",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("FROM c.u").await.len(), 3);
+    assert_eq!(
+        l.rows("FROM c._checks.u_checked WHERE len(breaks) > 0")
+            .await
+            .len(),
+        1
+    );
+}

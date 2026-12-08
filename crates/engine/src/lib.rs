@@ -177,11 +177,12 @@ impl Session {
 /// How much the process takes on.
 #[derive(Clone, Copy)]
 pub struct Limits {
-    pub readers: usize,
-    /// How long a call waits for its turn before it is answered `busy`.
-    pub queue_wait: Duration,
+    /// Connections to the engine at once, reading or writing. The engine itself keeps their work apart.
+    pub connections: usize,
+    /// How long a call waits for a connection before it is answered `busy`.
+    pub wait: Duration,
     pub deadline: Duration,
-    /// Times a call is run after a conflict with another process, the first run included.
+    /// Times a call is run when its commit met a conflict with another call, the first run included.
     pub tries: u32,
 }
 
@@ -201,8 +202,7 @@ struct Base {
 #[derive(Clone)]
 pub struct Db {
     base: Arc<Base>,
-    writer: Arc<Semaphore>,
-    readers: Arc<Semaphore>,
+    connections: Arc<Semaphore>,
     pub limits: Limits,
     pub shutdown: CancellationToken,
     tasks: TaskTracker,
@@ -278,8 +278,7 @@ impl Db {
                 instance,
                 _env: env,
             }),
-            writer: Arc::new(Semaphore::new(1)),
-            readers: Arc::new(Semaphore::new(limits.readers)),
+            connections: Arc::new(Semaphore::new(limits.connections)),
             limits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -297,16 +296,22 @@ impl Db {
         pieces.collect()
     }
 
-    async fn turn(&self, of: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Error> {
+    /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran.
+    async fn turn(&self) -> Result<OwnedSemaphorePermit, Error> {
         if self.shutdown.is_cancelled() {
             return Err(Error::new(Code::Busy, "the server is stopping"));
         }
-        match tokio::time::timeout(self.limits.queue_wait, Arc::clone(of).acquire_owned()).await {
+        match tokio::time::timeout(
+            self.limits.wait,
+            Arc::clone(&self.connections).acquire_owned(),
+        )
+        .await
+        {
             Ok(Ok(permit)) => Ok(permit),
             Ok(Err(_)) => Err(Error::new(Code::Busy, "the server is stopping")),
             Err(_) => Err(Error::new(
                 Code::Busy,
-                "no turn within the wait: send the call again",
+                "no connection is free: send the call again",
             )),
         }
     }
@@ -355,19 +360,19 @@ impl Db {
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn(&self.readers).await?;
+        let permit = self.turn().await?;
         self.tasks
             .track_future(self.run(permit, caller, work))
             .await
     }
 
-    /// A write, one at a time in this process. A task of its own: it runs to its end without its caller.
+    /// A write. A task of its own: it runs to its end without its caller.
     pub async fn write<R, F>(&self, work: F) -> Result<R, Error>
     where
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn(&self.writer).await?;
+        let permit = self.turn().await?;
         let db = self.clone();
         let task = self
             .tasks

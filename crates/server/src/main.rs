@@ -111,8 +111,8 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
     });
     let data_path = format!("{}/", flags.workspace.join("warehouse").display());
     let limits = Limits {
-        readers: 64,
-        queue_wait: Duration::from_secs(30),
+        connections: 64,
+        wait: Duration::from_secs(30),
         deadline: Duration::from_secs(600),
         tries: 4,
     };

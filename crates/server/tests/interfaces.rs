@@ -19,8 +19,8 @@ struct Served {
 fn served() -> Served {
     let dir = tempfile::tempdir().unwrap();
     let limits = Limits {
-        readers: 4,
-        queue_wait: Duration::from_secs(5),
+        connections: 4,
+        wait: Duration::from_secs(5),
         deadline: Duration::from_secs(120),
         tries: 4,
     };

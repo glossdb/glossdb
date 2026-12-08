@@ -30,12 +30,27 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error>
     )
 }
 
+/// One statement of a caller, and whether the engine's parser calls it a transaction statement.
+pub struct Statement {
+    pub text: String,
+    pub transaction: bool,
+}
+fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
+    let pieces = db.pieces(text)?.into_iter();
+    Ok(pieces
+        .map(|(text, kind)| Statement {
+            text,
+            transaction: kind == glossdb_engine::StatementType::Transaction,
+        })
+        .collect())
+}
+
 pub struct Call {
     pub actor: String,
     pub reason: String,
     pub id: String,
     /// The caller's statements, as the engine's parser split them.
-    pub statements: Vec<String>,
+    pub statements: Vec<Statement>,
 }
 
 #[derive(Debug)]
@@ -86,6 +101,9 @@ pub struct Mark {
     /// Rows the loop wrote since the ledger's inlined rows last went to files.
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
+    /// The server's work after a call is one piece of work on the whole lake: one call of this process does it
+    /// at a time, the others wait for it and find done what it did. No caller's transaction waits here.
+    turn: std::sync::Mutex<()>,
 }
 impl Mark {
     pub fn new(flush_at: usize) -> Self {
@@ -93,6 +111,7 @@ impl Mark {
             snapshot: (-1).into(),
             written: 0.into(),
             flush_at,
+            turn: std::sync::Mutex::new(()),
         }
     }
 }
@@ -119,50 +138,64 @@ fn begin(s: &Session, actor: &str, reason: &str, call: &str) -> Result<(), Error
     s.run(sql!("tx/message"), &[]).map(|_| ())
 }
 
-/// The caller's statements in one transaction, with who and why. Only the engine stops it.
+/// Our own commit. The engine's transaction error here is another call that committed first.
+fn commit(s: &Session) -> Result<(), Error> {
+    s.run("COMMIT", &[]).map(|_| ()).map_err(Error::at_commit)
+}
+
+/// The caller's statements in one transaction, with who and why. Only the engine stops it. A caller that ends
+/// the transaction itself gets a new one with the same who and why: its call is then more than one snapshot.
 fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
     begin(s, &c.actor, &c.reason, &c.id)?;
     let mut rows = Vec::new();
+    let mut ended = false;
     for (i, statement) in c.statements.iter().enumerate() {
-        rows.push(s.run(statement, &[]).map_err(|mut e| {
+        rows.push(s.run(&statement.text, &[]).map_err(|mut e| {
             e.statement = Some(i + 1);
             e
         })?);
+        // inside our transaction the engine accepts only an end of it
+        if statement.transaction {
+            ended = true;
+            begin(s, &c.actor, &c.reason, &c.id)?;
+        }
     }
-    s.run("COMMIT", &[])?;
-    Ok(rows)
+    // a part the caller committed stands: the call is not run again
+    match s.run("COMMIT", &[]) {
+        Err(e) if !ended => Err(e.at_commit()),
+        done => done.map(|_| rows),
+    }
 }
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
 /// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
-fn reading(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
+fn reading(s: &Session, statements: &[Statement]) -> Result<Vec<Vec<Row>>, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let mut answers = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
-        match s.rows(statement, &[]) {
+        match s.rows(&statement.text, &[]) {
             Ok(rows) => answers.push(rows),
             Err(mut e) => {
                 let _ = s.run("ROLLBACK", &[]);
                 e.statement = Some(i + 1);
-                // a reading call writes nothing, so a transaction error in it is no conflict to send again:
-                // it is the engine stopping a write, and the caller sends another statement
-                if e.code == Code::Busy {
-                    e.code = Code::Statement;
-                }
                 return Err(e);
             }
+        }
+        // a caller that ended the transaction reads on in a new read-only one
+        if statement.transaction {
+            s.run("BEGIN TRANSACTION READ ONLY", &[])?;
         }
     }
     s.run("ROLLBACK", &[])?;
     Ok(answers)
 }
 
-/// A conflict with another process is answered by running the same thing again, a few times.
+/// A commit that met another call's commit is answered by running the same thing again, a few times.
 fn again<R>(s: &Session, tries: u32, work: impl Fn() -> Result<R, Error>) -> Result<R, Error> {
     let mut tried = 1;
     loop {
         match work() {
-            Err(e) if e.code == Code::Busy && tried < tries => {
+            Err(e) if e.conflict && tried < tries => {
                 let _ = s.run("ROLLBACK", &[]);
                 std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(tried)));
                 tried += 1;
@@ -176,18 +209,20 @@ fn again<R>(s: &Session, tries: u32, work: impl Fn() -> Result<R, Error>) -> Res
     }
 }
 
-fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
-    let start = std::time::Instant::now();
-    let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
-    let rows = again(s, tries, || transact(s, c))?;
-    // a call that changed nothing commits no snapshot
-    let snapshot = s
-        .one::<Snapshot>(sql!("tx/committed"), &[])?
-        .snapshot
-        .filter(|after| Some(*after) != before);
-    let ms_call = start.elapsed().as_secs_f64() * 1000.0;
-    let passes = up_to_date(s, tries, mark)?;
-    let ms_loop = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
+/// The server's work after a committed call, and the state of what the call touched.
+fn after(
+    s: &Session,
+    snapshot: Option<i64>,
+    tries: u32,
+    mark: &Mark,
+) -> Result<(u32, State, Vec<Row>), Error> {
+    let passes = {
+        let _turn = mark
+            .turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        up_to_date(s, tries, mark)?
+    };
     s.set("since", &snapshot.unwrap_or(i64::MAX))?;
     let mut state = State::default();
     let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
@@ -275,16 +310,48 @@ fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Err
         }
         note(t, &f.run);
     }
+    Ok((passes, state, s.rows(sql!("answer/failed"), &[])?))
+}
+
+fn writing(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Error> {
+    let start = std::time::Instant::now();
+    let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
+    let rows = again(s, tries, || transact(s, c))?;
+    // a call that changed nothing commits no snapshot
+    let snapshot = s
+        .one::<Snapshot>(sql!("tx/committed"), &[])?
+        .snapshot
+        .filter(|after| Some(*after) != before);
+    let ms_call = start.elapsed().as_secs_f64() * 1000.0;
+    // from here the call is committed, whatever becomes of the server's work after it: that is answered as
+    // what could not be done, and the next writing call finds it due
+    let (passes, state, failed) = after(s, snapshot, tries, mark).unwrap_or_else(|e| {
+        let _ = s.run("ROLLBACK", &[]);
+        tracing::warn!(code = ?e.code, error = %e.message, "the work after a committed call did not finish");
+        let failed = [
+            ("kind", "after the call".into()),
+            ("name", "".into()),
+            ("error", format!("{:?}: {}", e.code, e.message).into()),
+        ];
+        let failed = failed.into_iter().map(|(k, v): (&str, serde_json::Value)| (k.to_string(), v));
+        (0, State::default(), vec![failed.collect()])
+    });
+    let ms_loop = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
     Ok(Answer {
         snapshot_id: snapshot,
         rows_changed: rows
             .iter()
             .enumerate()
             .filter(|(_, n)| **n > 0)
-            .map(|(i, n)| row(vec![("statement", (i + 1).into()), ("rows", (*n).into())]))
+            .map(|(i, n)| {
+                [("statement", (i + 1).into()), ("rows", (*n).into())]
+                    .into_iter()
+                    .map(|(k, v): (&str, serde_json::Value)| (k.to_string(), v))
+                    .collect()
+            })
             .collect(),
         state_after_call: state,
-        failed_after_call: s.rows(sql!("answer/failed"), &[])?,
+        failed_after_call: failed,
         passes,
         ms: (ms_call, ms_loop),
     })
@@ -348,7 +415,7 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
                 &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
             )?;
             s.run(sql!("after/failed"), &[])?;
-            s.run("COMMIT", &[])?;
+            commit(s)?;
             return Ok(false);
         }
     }
@@ -402,7 +469,7 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
         return Ok(true);
     }
     let t = std::time::Instant::now();
-    s.run("COMMIT", &[])?;
+    commit(s)?;
     note(t, "COMMIT");
     mark.written
         .fetch_add(wrote, std::sync::atomic::Ordering::SeqCst);
@@ -429,7 +496,7 @@ pub fn call(s: &Session, c: &Call, tries: u32, mark: &Mark) -> Result<Answer, Er
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[String]) -> Result<Vec<Vec<Row>>, Error> {
+pub fn read(s: &Session, statements: &[Statement]) -> Result<Vec<Vec<Row>>, Error> {
     let start = std::time::Instant::now();
     let done = reading(s, statements);
     log(
@@ -496,12 +563,7 @@ impl Lake {
         reason: &str,
         statements: &str,
     ) -> Result<Answer, Error> {
-        let statements = self
-            .db
-            .pieces(statements)?
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
+        let statements = statements_of(&self.db, statements)?;
         let number = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let c = Call {
             actor: actor.to_string(),
@@ -519,12 +581,7 @@ impl Lake {
         caller: glossdb_engine::Caller,
         statements: &str,
     ) -> Result<Vec<Vec<Row>>, Error> {
-        let statements: Vec<String> = self
-            .db
-            .pieces(statements)?
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
+        let statements = statements_of(&self.db, statements)?;
         self.db.read(caller, move |s| read(s, &statements)).await
     }
 

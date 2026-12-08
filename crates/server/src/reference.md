@@ -110,8 +110,11 @@ Nothing is refused but what the engine itself refuses. What is wrong with the da
 with what you stated is shown, in the answer and in the views below.
 
 A failed call answers `{code, engine_error_kind, message, statement_number}`.
-`statement`: change the statement, the message is the engine's. `busy`: send the call
-again. `deadline`: the call ran too long; make it smaller. `internal`: report it.
+`statement`: change the statement, the message is the engine's. `busy`: the server had
+no free connection and nothing of the call ran; send it again. `deadline`: the call ran
+too long; make it smaller. `internal`: report it. A writing call that is answered
+without a `code` is committed, also where `failed_after_call` names something the
+server could not do after it: do not send it again.
 
 The SQL is DuckDB's and no other engine's: its syntax, its functions, its catalog. Two
 things fail with a syntax error that points beside the cause and does not name it:
@@ -187,7 +190,10 @@ What DuckDB's reader takes: `types = {'<column>': 'VARCHAR'}` to keep digits as 
 `nullstr = [...]` for texts that stand for no value (`gloss.empty_texts()`),
 `decimal_separator = ','`, and `try_strptime(x, '<format>')` for a date format, several
 with `coalesce`. A value that does not convert stops the load; the table stays as it
-was and the engine's message is in `failed_after_call`.
+was and the engine's message is in `failed_after_call`. The same holds for drift
+between a delivery and its table: a value that does not fit the type the column has
+since its first delivery (1.5 into a whole number), or a stated key the table no
+longer has. Cast in the build view to the type the table has, or change the table.
 
 
 ## 4. What you know is a comment

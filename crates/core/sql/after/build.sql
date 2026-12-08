@@ -11,11 +11,29 @@ WITH b AS (
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND NOT list_contains(coalesce(d.key, []), c.column_name)) AS others,
          (SELECT list('ADD COLUMN ' || gloss.ident(c.column_name) || ' ' || c.data_type ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
-            AND NOT EXISTS (FROM gloss.column_now n WHERE [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added
+            AND NOT EXISTS (FROM gloss.column_now n WHERE [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
+         -- the delivery's columns the table has already, and the parts of the stated key the table does not have
+         (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
+          WHERE c.database_name = 'temp' AND c.table_name = d.delivered
+            AND EXISTS (FROM gloss.column_now n WHERE [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared,
+         (SELECT coalesce(list(n.column_name), []) FROM gloss.column_now n WHERE [n.schema_name, n.part, n.object_name] = d.target) AS has
   FROM _gloss_build d)
 SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time
   CASE WHEN there THEN list_transform(coalesce(added, []), lambda a: 'ALTER TABLE ' || t || ' ' || a) ELSE [] END, [
+  -- Drift between a delivery and the table it fills stops the load and leaves the table: the engine would
+  -- round a value into the column's type without a word, and would take a key the table no longer has for a
+  -- new column, so that no row matches.
+  CASE WHEN there AND delivery <> 'append' AND len(list_filter(coalesce(key, []), lambda k: NOT list_contains(has, k))) > 0 THEN
+       'SELECT error(' || gloss.lit('the stated key is not in the table: ' || t || ' has no column ' || list_transform(list_filter(coalesce(key, []), lambda k: NOT list_contains(has, k)), lambda k: gloss.ident(k)).list_aggr('string_agg', ', ')
+            || '. A column was renamed or dropped: state the key the table has, or name the column in the build view as the table does') || ')' END,
+  CASE WHEN there AND len(shared) > 0 THEN
+       'SELECT error(' || gloss.lit('a delivered value does not fit the type of its column in ' || t || ', in one of: ')
+       || ' || (SELECT string_agg(column_name || '' '' || column_type, '', '') FROM (DESCRIBE ' || t || ') WHERE list_contains(' || gloss.lit(shared::VARCHAR) || '::VARCHAR[], column_name))'
+       || ' || ''. The delivery has: '' || (SELECT string_agg(column_name || '' '' || data_type, '', '') FROM duckdb_columns() WHERE database_name = ''temp'' AND table_name = ' || gloss.lit(delivered) || '))'
+       || ' FROM (SELECT 1 FROM ' || delivered || ' s LEFT JOIN (FROM ' || t || ' LIMIT 1) t ON true WHERE '
+       || list_transform(shared, lambda c: 'TRY(cast_to_type(s.' || gloss.ident(c) || ', t.' || gloss.ident(c) || ')) IS DISTINCT FROM s.' || gloss.ident(c)).list_aggr('string_agg', ' OR ')
+       || ' LIMIT 1)' END,
   -- DuckDB documents that MERGE refuses to change one row twice; the DuckLake build pinned here (08089b16dc on
   -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does, on the first
   -- delivery as on every later one: two delivered rows cannot both stand for one row.
