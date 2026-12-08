@@ -1,0 +1,19 @@
+# What moves on its own: the actions by commit and the crates on their
+# lines. The engine moves by hand: duckdb-neo follows the DuckDB release
+# and the DuckLake build the product is measured on (CLAUDE.md, "What the
+# lake does").
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "duckdb-neo"
+    groups:
+      crates:
+        update-types: ["minor", "patch"]
