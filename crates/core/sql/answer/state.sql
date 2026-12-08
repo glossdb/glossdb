@@ -41,7 +41,7 @@ SELECT 'load_changed', concat_ws('.', o.schema_name, o.object_name),
        || 'q AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_postimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))) '
        || 'SELECT CASE change_type WHEN ''insert'' THEN ''rows_came'' WHEN ''delete'' THEN ''rows_went'' ELSE ''rows_changed'' END AS measure, count(*) AS value, NULL AS note FROM c WHERE change_type <> ''update_preimage'' GROUP BY 1 '
        || 'UNION ALL SELECT ''column'', count(*), col FROM p JOIN q USING (_gloss_r, _gloss_s, col) WHERE p.v IS DISTINCT FROM q.v GROUP BY col '
-       || 'UNION ALL SELECT ''read'', 0, ' || gloss.lit('FROM gloss.load_change(' || gloss.lit(o.schema_name || '.' || o.object_name) || ', ' || getvariable('since') || ', ' || (SELECT id FROM lake.current_snapshot()) || ')')
+       || 'UNION ALL SELECT ''read'', 0, ' || gloss.lit('FROM gloss.load_change(' || gloss.lit(gloss.name(o.schema_name, o.object_name)) || ', ' || getvariable('since') || ', ' || (SELECT id FROM lake.current_snapshot()) || ')')
 FROM o WHERE o.kind = 'table' AND o.part = '' AND o.schema_name IN (SELECT schema_name FROM gloss.load WHERE snapshot_id >= getvariable('since'))
 UNION ALL
 -- a fact on what the call touched whose property or value the property list does not know

@@ -85,17 +85,17 @@ WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_c
 -- that came, so a row the load changed counts as it is now.
 CREATE MACRO gloss.load_change(t, from_snapshot, to_snapshot) AS TABLE
 WITH came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type)
-              FROM ducklake_table_changes('lake', string_split(t, '.')[1], string_split(t, '.')[2], from_snapshot, to_snapshot) WHERE change_type = 'insert'),
+              FROM ducklake_table_changes('lake', gloss.name_parts(t)[1], gloss.name_parts(t)[2], from_snapshot, to_snapshot) WHERE change_type = 'insert'),
 stood AS (FROM query_table(t) EXCEPT ALL FROM came),
 ty AS (SELECT c.column_name AS col,
               coalesce(bool_or(f.property = 'unit'), false) AS amount, -- a code, or a part of the stated key: its size says nothing
               coalesce(bool_or(f.property IN ('allowed_values', 'references')), false)
-                OR EXISTS (FROM gloss.key_now k WHERE k.schema_name = string_split(t, '.')[1] AND k.object_name = string_split(t, '.')[2] AND list_contains(k.key, c.column_name)) AS code,
+                OR EXISTS (FROM gloss.key_now k WHERE k.schema_name = gloss.name_parts(t)[1] AND k.object_name = gloss.name_parts(t)[2] AND list_contains(k.key, c.column_name)) AS code,
               any_value(c.column_type) IN ('date') OR any_value(c.column_type) LIKE 'timestamp%' AS date,
               any_value(c.column_type) NOT IN ('varchar', 'boolean', 'date', 'blob', 'uuid') AND any_value(c.column_type) NOT LIKE 'timestamp%' AS number
        FROM gloss.column_now c LEFT JOIN gloss.fact_now f
          ON (f.schema_name, f.part, f.object_name, f.column_name) = (c.schema_name, c.part, c.object_name, c.column_name) AND f.property IN ('unit', 'allowed_values', 'references')
-       WHERE c.part = '' AND c.schema_name = string_split(t, '.')[1] AND c.object_name = string_split(t, '.')[2] GROUP BY 1),
+       WHERE c.part = '' AND c.schema_name = gloss.name_parts(t)[1] AND c.object_name = gloss.name_parts(t)[2] GROUP BY 1),
 u AS (SELECT 'came' AS side, col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM came) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))
       UNION ALL SELECT 'stood', col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM stood) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))),
 n AS (SELECT side, col, count(*) AS n, count(*) FILTER (v IS NULL) / count(*) AS empty, count(DISTINCT v) AS vals,

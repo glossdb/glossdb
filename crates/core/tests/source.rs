@@ -426,3 +426,25 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
         1
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_read_a_load_names_runs_for_a_table_whose_name_holds_a_dot() {
+    let l = lake();
+    let file = l.file("t.csv", "k,n\n1,a\n2,b\n");
+    l.write("agent:a", "a source is set up", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
+         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+         CREATE VIEW s._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t.x\"], \"key\": [\"k\"]}}';
+         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+    let answer = l.load("k,n\n1,a\n2,b\n3,c\n").await;
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_came"], 1, "{changed:?}");
+    let lines = l.rows(changed[0]["read"].as_str().unwrap()).await;
+    assert!(
+        lines
+            .iter()
+            .any(|r| r["column_name"] == "n" && r["value"] == "c"),
+        "{lines:?}"
+    );
+}

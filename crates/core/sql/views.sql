@@ -1,5 +1,10 @@
 -- Reads over DuckLake's own record (__ducklake_metadata_lake) and the ledger. Nothing here is stored.
 CREATE MACRO gloss.ident(x) AS '"' || replace(x, '"', '""') || '"';
+-- A name of two parts as one text, a part quoted where it holds a dot or a quote; and the parts of such a text.
+CREATE MACRO gloss.name(s, o) AS concat_ws('.', CASE WHEN regexp_full_match(s, '[^."]+') THEN s ELSE gloss.ident(s) END,
+                                                 CASE WHEN regexp_full_match(o, '[^."]+') THEN o ELSE gloss.ident(o) END);
+CREATE MACRO gloss.name_parts(t) AS list_transform(regexp_extract_all(t, '"(?:[^"]|"")*"|[^."]+'),
+                                                   lambda p: CASE WHEN p[1] = '"' THEN replace(p[2:-2], '""', '"') ELSE p END);
 CREATE MACRO gloss.sql_name(s, p, o) AS
   concat_ws('.', gloss.ident(s), CASE WHEN p <> '' THEN gloss.ident(p) END, gloss.ident(o));
 

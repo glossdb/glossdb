@@ -267,8 +267,9 @@ impl Db {
             &[],
         )?;
         session.run("USE lake", &[])?;
+        // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
-            "SELECT 1 FROM duckdb_schemas() WHERE database_name = 'lake' AND schema_name = $1",
+            "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",
             &[&own.schema],
         )?;
         if there.is_empty() {

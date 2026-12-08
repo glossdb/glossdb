@@ -200,3 +200,32 @@ async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_
         5000
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = dir.path().join("catalog.ducklake").display().to_string();
+    let data = dir.path().join("data/").display().to_string();
+    let limits = || glossdb_engine::Limits {
+        connections: 2,
+        wait: std::time::Duration::from_secs(5),
+        deadline: std::time::Duration::from_secs(120),
+        answer_rows: 1000,
+        answer_chars: 60_000,
+    };
+    // a start whose file fails leaves the schema and nothing in it
+    let own = glossdb_engine::Own {
+        schema: glossdb_core::OWN,
+        files: &["SELECT * FROM not_there"],
+    };
+    assert!(glossdb_engine::Db::open(&catalog, &data, limits(), &own).is_err());
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits()).unwrap();
+    let rows = lake
+        .read(
+            glossdb_engine::Caller::new(),
+            "SELECT count(*) AS n FROM gloss.property",
+        )
+        .await
+        .unwrap();
+    assert!(rows[0][0]["n"].as_i64().unwrap() > 0);
+}
