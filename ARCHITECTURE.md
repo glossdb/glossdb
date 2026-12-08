@@ -137,7 +137,7 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
 
 ## Backlog
 
-Known gaps and ideas for later are in `.claude/plans/backlog.md`, one list for all pages.
+Known gaps and ideas for later are the issues on GitHub under the milestone `v0.4.0`, one list for all pages.
 What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetry.md`.
 
 ## Decided by the lead (binding)

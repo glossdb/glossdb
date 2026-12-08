@@ -103,7 +103,7 @@ words. None of these is softened by a default or a special path.
 1. No agent has used this design: the walk is scripted. The numbers of December say
    what agents did with the old answers.
 2. `state_after_call` costs a scan of what the call touched. Not timed on large tables.
-3. Postponed, in the backlog: who may change a fact a person stated (access control);
+3. Postponed, as an issue: who may change a fact a person stated (access control);
    checking a fact's shape inside an object or a list.
 
 ## Decided by the lead

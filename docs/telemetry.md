@@ -38,7 +38,7 @@ value. Both stay for now.
 - Logs are events inside these spans, so each carries the trace id: an engine error
   with its code and the statement's number; a load the engine stopped.
 - Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
-  where a bottleneck is found (backlog).
+  where a bottleneck is found (an issue).
 
 ## The stack
 
@@ -65,5 +65,5 @@ an agent's trace continues into the server. No file of ours is written per call.
 ## Decided by the lead
 
 1. No statement text in telemetry. Keeping an agent's statements to follow how it came
-   to a result is a separate design, later (backlog).
+   to a result is a separate design, later (an issue).
 2. Metrics: only calls and their duration to start.

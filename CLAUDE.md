@@ -14,9 +14,8 @@ what was measured; this file says how we work on it.
 | `ARCHITECTURE.md` | the design, agreed with the project lead |
 | `docs/errors.md` | what a caller receives: codes, answers, the served context |
 | `docs/telemetry.md` | logs, traces, metrics |
-| `.claude/plans/plan.md` | the order of work; the step in hand |
-| `.claude/plans/backlog.md` | known gaps and ideas for later; nothing in it gets a first step now |
-| `.claude/plans/guardrails.md` | how we keep the product small (draft) |
+| `.claude/plans/plan.md` | the order of work; the step in hand (local, not published) |
+| the issues on GitHub, milestone `v0.4.0` | known gaps and ideas for later; none gets a first step before it is picked |
 | `crates/engine` | DuckDB and the lake: the session, typed reads, the error with its five codes |
 | `crates/core` | a call, writing or reading; the server's work after a writing call; the answer |
 | `crates/core/sql` | every statement of ours, in `.sql` files: our tables, the views and macros, one file per step |
@@ -92,8 +91,9 @@ steps share is in temporary tables under the prefix `_gloss_`.
   person uses it.
 - **Stuck means stop and ask.** No mechanism is added to get past a
   finding. Say what was found and what was tried.
-- **Later goes to the backlog.** A gap or an idea the step does not
-  need is written to `.claude/plans/backlog.md`, not built.
+- **Later goes to an issue.** A gap or an idea the step does not
+  need is written to an issue on GitHub under the milestone, with what
+  was measured, not built.
 - **Rather an error than a more complicated core.** Where a case is not
   designed, the engine's error or a red result stands.
 - **A spike before a structure.** A new structure is tried under
