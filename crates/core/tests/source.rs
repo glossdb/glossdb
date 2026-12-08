@@ -448,3 +448,34 @@ async fn the_read_a_load_names_runs_for_a_table_whose_name_holds_a_dot() {
         "{lines:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_stated_twice_in_another_order_does_not_rewrite_the_row_view_again_and_again() {
+    let l = lake();
+    let file = l.file("t.csv", "k,n\n1,a\n2,b\n");
+    l.write("agent:a", "a source is set up", &format!(
+        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
+         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+         CREATE VIEW s._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\", \"n\"]}}';
+         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+    l.write(
+        "agent:a",
+        "the key again, on the table",
+        "COMMENT ON TABLE s.t IS '{\"key\": [\"n\", \"k\"]}'",
+    )
+    .await
+    .unwrap();
+    let versions = "SELECT count(*) AS n FROM __ducklake_metadata_lake.ducklake_view WHERE view_name = 't_checked'";
+    let before = l.rows(versions).await[0]["n"].clone();
+    for i in 0..6 {
+        l.write(
+            "agent:a",
+            "something else",
+            &format!("CREATE TABLE s.other{i} (x INT)"),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(l.rows(versions).await[0]["n"], before);
+}
