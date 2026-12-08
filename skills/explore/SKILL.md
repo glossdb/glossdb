@@ -8,6 +8,9 @@ description: Understand the sources and what the lake already holds, before anyt
 Before a contract is agreed or an output built, someone has to understand the sources.
 That is you. Exploring changes nothing that others rely on: it runs in `read` calls.
 
+The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 1 to 3. Read it
+before you look at data, join it, sum it or check it.
+
 ## Who you work with
 
 - **The steward of each source** knows what it records and how it is delivered. They

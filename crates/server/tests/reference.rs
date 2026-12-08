@@ -31,9 +31,13 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<period>", "k"),
         ("<dimension>", "k"),
         ("<measure>", "v"),
+        ("<other table>", "t"),
+        ("<other key>", "k"),
+        ("<time>", "k"),
+        ("<from>", "k"),
     ];
     // the page first, then the skills in the order of the work
-    let skills = ["explore", "agree", "build", "reload", "audit"].map(|name| {
+    let skills = ["explore", "practice", "agree", "build", "reload", "audit"].map(|name| {
         let path = format!(
             "{}/../../skills/{name}/SKILL.md",
             env!("CARGO_MANIFEST_DIR")

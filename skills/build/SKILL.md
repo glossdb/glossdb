@@ -11,6 +11,9 @@ ask of any value which assumptions are in it, who stated each, why and
 since when. What is in the lake as a stated fact, a check or a question
 is there for them. What is only in your report is not.
 
+The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 2 to 4 and 6. Read it
+before you look at data, join it, sum it or check it.
+
 ## Who you work with
 
 - **The owner of the output**: what its terms mean, how bad a broken rule is, whether
@@ -72,7 +75,7 @@ Everything has its place:
    | the form of a text | `pattern` | regular expression |
    | a value that must exist in another table's column | `references` | relationship |
    | what identifies a row | `key` on the table | unique |
-   | anything across rows or tables | a check: a view that returns the rows breaking it, with the rule and its severity in its comment (the page, "A check") | custom test |
+   | anything across rows or tables | a check: a view that returns the rows breaking it, with the rule, its severity and the dimension of quality it measures in its comment (the page, "A check") | custom test |
 
    Rules on one row do not see what happens across rows. For each fact table and
    each output, these checks are the usual ones. Write those the data can carry:

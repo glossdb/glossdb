@@ -436,8 +436,10 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
          CREATE SCHEMA c;
          CREATE VIEW c.o AS SELECT k::BIGINT AS k, 'a' AS code, 1.5::DOUBLE AS amount, DATE '2020-01-01' AS d FROM s.t;
          COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}';
-         COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\"}';
-         COMMENT ON COLUMN c.o.amount IS '{\"minimum\": 0, \"unit\": \"u\"}';
+         COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\", \"codes\": {\"b\": \"second\"}, \"role\": \"dimension\"}';
+         COMMENT ON COLUMN c.o.amount IS '{\"minimum\": 0, \"unit\": \"u\", \"role\": \"measure\", \"additivity\": \"additive\", \"derivation\": \"v * 2\"}';
+         CREATE SCHEMA c._checks; CREATE VIEW c._checks.neg AS SELECT k FROM c.o WHERE amount < 0;
+         COMMENT ON VIEW c._checks.neg IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\", \"dimension\": \"accuracy\"}}';
          COMMENT ON COLUMN c.o.d IS '{\"minimum\": \"2020-01-01\"}'",
     )
     .await
@@ -450,6 +452,9 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
                     p->1->'logicalTypeOptions'->>'pattern' AS pattern,
                     json_type(p->2->'logicalTypeOptions'->'minimum') AS number_limit, p->2->>'unit' AS unit,
                     p->2->'customProperties'->0->>'value' AS unit_stated,
+                    p->2->'customProperties'->2->>'value' AS adds, p->2->>'transformLogic' AS made,
+                    p->1->'enum'->1->>'label' AS second_label, p->1->'enum'->0->>'label' AS first_label,
+                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs WHERE schema_name = 'c') AS quality_of,
                     json_type(p->3->'logicalTypeOptions'->'minimum') AS date_limit,
                     (p->0->'logicalTypeOptions') IS NULL AS no_empty_options
              FROM p",
@@ -463,6 +468,11 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
     assert_eq!(doc[0]["number_limit"], "DOUBLE");
     assert!(doc[0]["unit"].is_null());
     assert_eq!(doc[0]["unit_stated"], "u");
+    assert_eq!(doc[0]["adds"], "additive");
+    assert_eq!(doc[0]["made"], "v * 2");
+    assert_eq!(doc[0]["second_label"], "second");
+    assert!(doc[0]["first_label"].is_null());
+    assert_eq!(doc[0]["quality_of"], "accuracy");
     assert_eq!(doc[0]["date_limit"], "VARCHAR");
     assert_eq!(doc[0]["no_empty_options"], true);
 }

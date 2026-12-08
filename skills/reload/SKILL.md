@@ -9,6 +9,9 @@ Data does not wait. The next delivery arrives whether or not the last one passed
 there is no gate to hold it at. What can be said is how the contract stands on this
 delivery, and that is what the people who rely on it need from you.
 
+The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 4 and 5. Read it
+before you look at data, join it, sum it or check it.
+
 ## Who you work with
 
 - **The steward of the source**: what arrived, and what the source meant to record.

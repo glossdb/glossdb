@@ -28,6 +28,18 @@ what was measured; this file says how we work on it.
 A file that fits nowhere here is a question to the project lead, with
 one sentence on what it is and why the product needs it.
 
+## Who decides what
+
+- **The project lead**: the architecture, the dependencies and the ecosystem, any new
+  structure in the core, how the server works.
+- **Claude**: the data engineering the product carries: the skills, the served page
+  and the property list (the metadata). They are written from the practice of the
+  trade, concretely, with statements that run, and are built, tested and committed
+  without asking. What goes to the lead is a result, or a question about the
+  architecture.
+- When runs keep showing the same thing, find the cause across the runs before the
+  next run and before reporting.
+
 ## What this repository holds
 
 The product and nothing else.

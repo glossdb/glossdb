@@ -75,6 +75,7 @@ served over MCP (the skills extension) and readable as a resource at
 | Skill | The job |
 |---|---|
 | [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
+| [`practice`](skills/practice/SKILL.md) | the data engineering itself, with statements that run: profiling, modelling, several sources, checks, deliveries |
 | [`agree`](skills/agree/SKILL.md) | a data contract with the owner of an output, before the build |
 | [`build`](skills/build/SKILL.md) | an output a person can sign and other agents answer from |
 | [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |

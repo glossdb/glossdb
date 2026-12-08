@@ -110,7 +110,7 @@ CREATE MACRO gloss.referenced(stated) AS {
 -- For people and agents: each check with its rule, and the statement that gives its state when it is run.
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
 CREATE VIEW gloss.check_state AS
-SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity,
+SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
        'SELECT count(*) AS rows_found FROM ' || gloss.sql_name(f.schema_name, f.part, f.object_name) AS sql
 FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
 
@@ -165,8 +165,12 @@ col AS (
            'required', coalesce((s.s->>'required')::BOOLEAN, false),
            'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
            'primaryKeyPosition', list_position((t.s->'key')::VARCHAR[], c.column_name),
-           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'), lambda v: json_object('value', v))),
-           'customProperties', CASE WHEN s.s->>'unit' IS NOT NULL THEN json_array(json_object('property', 'unit', 'value', s.s->>'unit')) END,
+           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'),
+                                          lambda v: json_merge_patch('{}', json_object('value', v, 'label', s.s->'codes'->>(v->>'$'))))),
+           'classification', s.s->>'classification', 'transformLogic', s.s->>'derivation',
+           -- what the standard has no place for: the unit and how the column is read
+           'customProperties', nullif(to_json(list_filter(list_transform(['unit', 'role', 'additivity', 'empty_means'],
+               lambda p: CASE WHEN s.s->>p IS NOT NULL THEN json_object('property', p, 'value', s.s->>p) END), lambda x: x IS NOT NULL))::VARCHAR, '[]')::JSON,
            'logicalTypeOptions', nullif(json_merge_patch('{}', CASE
                WHEN c.logical = 'string' THEN json_object('pattern', s.s->>'pattern')
                WHEN c.logical IN ('integer', 'number') THEN json_object('minimum', TRY_CAST(s.s->>'minimum' AS DOUBLE), 'maximum', TRY_CAST(s.s->>'maximum' AS DOUBLE))
@@ -180,7 +184,7 @@ col AS (
 tbl AS (
   SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind, 'logicalType', 'object',
            'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
-           'quality', (SELECT json_group_array(json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'query', k.sql, 'mustBe', 0))
+           'quality', (SELECT json_group_array(json_merge_patch('{}', json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'dimension', k.dimension, 'query', k.sql, 'mustBe', 0)))
                        FROM gloss.check_state k WHERE k.schema_name = col.schema_name))) ORDER BY col.object_name) AS schema,
          bool_or(col.open OR coalesce(t.open, true)) AS open
   FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)

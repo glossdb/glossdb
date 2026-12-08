@@ -227,10 +227,21 @@ State how you read a table, so that the next agent and every check can build on 
 |---|---|---|
 | a table or view | `grain` | what one row is |
 | | `key` | the columns that identify a row |
-| | `role` | `fact`: events or states, carrying numbers. `dimension`: what facts refer to (an item, a site, a calendar) |
+| | `role` | `fact`: events or states, carrying numbers. `dimension`: what facts refer to (an item, a site, a calendar). `bridge`: pairs of two dimensions |
+| a fact | `fact_type` | `transaction`: an event, rows are only added. `periodic snapshot`: a thing in a period, a level. `accumulating snapshot`: a process, its row updated as it moves on |
+| a table with history | `validity` | the columns a row holds from and to: `{"from": "<column>", "to": "<column>"}` |
+| a dimension | `hierarchy` | its columns from the finest level to the coarsest |
 | a column | `role` | `key`: identifies the row or points to another table. `measure`: a number one calculates with. `dimension`: a code or name one groups by. `time`: when the row's event happened. `attribute`: the rest |
 | a measure | `unit` | the unit of the number |
 | | `additivity` | `additive`: adds up over everything. `semi-additive`: a level at a point in time (stock, headcount), adds across members and not across periods. `ratio`: divide again from its parts. `non-additive`: a distinct count, a median |
+| a column of codes | `codes` | what each code means: `{"<code>": "<meaning>"}` |
+| any column | `empty_means` | what an empty value says: `unknown`, `not applicable`, `zero` or `not yet` |
+| | `derivation` | how the value is made from what was delivered: a conversion, a mapping, a formula |
+| | `classification` | how sensitive it is: `public`, `internal`, `confidential` or `personal` |
+
+How to find each of these out, and what follows from it, is the skill
+`skill://practice/SKILL.md`: profiling, modelling, several sources of one thing,
+checks, deliveries, with the statements.
 
 A measure is read by its dimensions and over time. This one read shows most of what a
 table as a whole hides: a period without rows, a level that shifts, a column that goes
@@ -279,8 +290,12 @@ its query in a `read` before you add it.
 
 ```sql
 CREATE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
-COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in words>", "severity": "major"}}';
+COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in words>", "severity": "major", "dimension": "completeness"}}';
 ```
+
+`dimension` is what the check measures: `uniqueness`, `completeness`, `conformity`,
+`consistency`, `accuracy`, `timeliness` or `coverage`. `gloss.check_state` gives it, so
+a contract's quality can be read dimension by dimension.
 
 ## 6. A contract
 
