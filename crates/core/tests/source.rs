@@ -79,6 +79,12 @@ async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
          COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
          INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
     assert_eq!(answer.failed_after_call.len(), 1);
+    // the error names the read that lists the keys, and that read runs as it stands
+    let error = answer.failed_after_call[0]["error"].as_str().unwrap();
+    let read = &error[error.find("FROM gloss.key_repeats").unwrap()..];
+    let repeats = l.rows(read.lines().next().unwrap()).await;
+    assert_eq!(repeats.len(), 1);
+    assert_eq!(repeats[0]["rows"], 2);
     assert!(
         l.rows("SELECT 1 AS x FROM gloss.object WHERE live AND schema_name = 'r' AND part = '' AND object_name = 't'")
             .await

@@ -20,7 +20,9 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
   -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does, on the first
   -- delivery as on every later one: two delivered rows cannot both stand for one row.
   CASE WHEN delivery <> 'append' AND key IS NOT NULL THEN
-       'SELECT error(''MERGE INTO command cannot affect the same target row more than once: the delivery repeats its key'') FROM (SELECT 1 FROM ' || delivered || ' GROUP BY '
+       'SELECT error(' || gloss.lit('MERGE INTO command cannot affect the same target row more than once: the delivery repeats its key. The keys that repeat: FROM gloss.key_repeats('''
+            || v || ''', ' || CASE WHEN len(key) = 1 THEN gloss.ident(key[1]) ELSE '(' || list_transform(key, lambda k: gloss.ident(k)).list_aggr('string_agg', ', ') || ')' END || ')')
+       || ') FROM (SELECT 1 FROM ' || delivered || ' GROUP BY '
        || list_transform(key, lambda k: gloss.ident(k)).list_aggr('string_agg', ', ') || ' HAVING count(*) > 1 LIMIT 1)' END,
   CASE WHEN delivery NOT IN ('full', 'patch', 'append') THEN 'SELECT error(''a delivery is full, patch or append; stated is '' || ' || gloss.lit(delivery) || ')'
        WHEN NOT there THEN 'CREATE TABLE ' || t || ' AS FROM ' || delivered
