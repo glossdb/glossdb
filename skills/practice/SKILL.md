@@ -10,7 +10,37 @@ part you are about to need. Every statement runs as it stands once the names are
 yours. What you find goes into the lake as the page says: a stated fact, a check, a
 question.
 
-## 1. Profile before you model
+## 1. Load as delivered
+
+A source's table holds what was delivered, typed and named, and nothing else. Joins,
+conversions and rules come later, in the contract's views, where they are stated and
+can change without loading again.
+
+- **Read a file as text first** and look at it, before any type is guessed:
+
+```sql read
+SELECT * FROM read_csv('<file>', all_varchar = true) LIMIT 20;
+```
+
+- **Type with `TRY_CAST`** in the build view and count what does not convert. A row
+  whose number does not parse is kept with the number empty, and shows in a check.
+  Say which texts stand for empty (`nullstr`), and which sign is the decimal point.
+- **Keep every column and every row.** What the output does not need today, the next
+  question does. Leaving something out is a decision of the contract, not of the load.
+- **A wide file is made long.** Columns that are really values of one dimension (one
+  column per month, per region) become rows with `UNPIVOT`: the dimension gets a
+  column, and the next month needs no new column.
+- **Rows of totals inside the data** (a line "Total", "All", `*`, or a parent beside
+  its children) are not facts of the same grain. Keep them in the table, mark them,
+  and leave them out of every sum. They are a control total to reconcile against.
+- **Several rows for one key in one delivery** are a finding, or the source sends
+  versions. Then say which row holds, by a column of the source, and keep only that:
+
+```sql read
+SELECT * FROM <source>.<table> QUALIFY row_number() OVER (PARTITION BY <key> ORDER BY <time> DESC) = 1;
+```
+
+## 2. Profile before you model
 
 Three passes: each column, columns against each other, tables against each other.
 
@@ -63,11 +93,39 @@ which unit, and whether tax or discount is inside.
 SELECT count(*) AS rows, count(*) FILTER (WHERE abs(<measure> - (<column>)) > 0.005) AS disagree FROM <source>.<table>;
 ```
 
+**A key as text.** Blanks, upper and lower case and padding make one key look like
+two. Measure it before a join; state what you normalise (`derivation`).
+
+```sql read
+SELECT count(DISTINCT <column>) AS as_delivered, count(DISTINCT upper(trim(<column>::VARCHAR))) AS trimmed_and_upper FROM <source>.<table>;
+```
+
+**A time column.** Its grain (a day, a month end, a second), its span, its gaps, and
+what it means: when the event happened or when the row was recorded. The two differ
+where a source corrects its past.
+
 **Two tables.** `gloss.value_overlap` gives how many values of each side find a
 partner and the most rows one value has on each side; `gloss.orphans` lists the
 values without a partner. Read both before the first join.
 
-## 2. Model
+- Values without a partner that are one population (cancelled orders, everything
+  before a migration, one region) confirm the join and name a fact about the source.
+  Misses scattered over everything argue against the join.
+- Two columns of small integers overlap by coincidence. Names, values and meaning
+  must agree, not only the overlap.
+- A column that points to different tables depending on a type column is not one
+  relationship. Say so in its description.
+- A fact can arrive before the thing it refers to. Such an orphan heals with a later
+  delivery: say since when it waits.
+- Dates on both sides of a link have an order: an order line is not dated before its
+  customer existed. Count the rows where it is the other way round.
+
+```sql read
+SELECT count(*) AS rows, count(*) FILTER (WHERE c.<time> < p.<from>) AS before_its_parent
+FROM <source>.<table> c JOIN <source>.<other table> p ON c.<key> = p.<other key>;
+```
+
+## 3. Model
 
 **The grain comes first.** Say what one row is before anything else, and keep one
 grain per table. A header and its lines are two grains: a header's amount joined to
@@ -121,6 +179,18 @@ SELECT <dimension> AS member, arg_max(<measure>, <time>) AS level_at_the_end FRO
   denominator and divide. The average of ratios is another number.
 - `non-additive` (a distinct count, a median): compute it again at each level.
 
+A column of running totals (year to date, a meter reading) is a level, not a movement.
+The movement of a period is the difference to the period before:
+
+```sql read
+SELECT <dimension> AS member, <time> AS at, <measure> - lag(<measure>) OVER (PARTITION BY <dimension> ORDER BY <time>) AS in_the_period
+FROM <source>.<table>;
+```
+
+**The sign.** Returns, credit notes, reversals and corrections are negative in one
+source, positive with a type code in the next. Find out which before you sum, and
+state it. A share is 0 to 1 in one source and 0 to 100 in another.
+
 Round at the end, once. A total of rounded parts drifts.
 
 **Units, money and time.** One unit per column, stated (`unit`). Where the delivered
@@ -135,11 +205,16 @@ calendar table.
 an average changes with it. Texts such as `''`, `NA` or `-` are empty values in
 disguise.
 
+**A view gives the same rows for the same data.** No `now()`, no `current_date`, no
+random sample in a view or a check: a check read at an earlier snapshot must give what
+it gave then. "Fresh" is measured against the newest date in the data or the time of
+the delivery, both of which the lake holds.
+
 **Keys.** Use the key the source uses. A composite key is used whole: its first part
 alone repeats rows. A number that names something in one system names something else
 in the next: two systems share a key only where a document or a person says so.
 
-## 3. Several sources of one thing
+## 4. Several sources of one thing
 
 - **Keep each source as delivered**, in its own schema. Bring them together in the
   contract's views. The next delivery then compares like with like.
@@ -153,10 +228,19 @@ SELECT s.<column> AS as_delivered, count(*) AS rows FROM <source>.<table> s
 ANTI JOIN <source>.<other table> m ON s.<column> = m.<column> GROUP BY 1;
 ```
 
+- **Name each code you map, with no `ELSE`.** A `CASE` with an `ELSE` gives a new code
+  the meaning of an old one without a word. Without it, the new code comes out empty
+  and a `required` filter shows it.
 - **Stack** the conformed sources with `UNION ALL BY NAME`, with a column that says
   which source a row is from. That column is a dimension of every figure.
 - **The same thing in two systems** is the same only by a shared key or a mapping
   someone gives you. Similar names and equal numbers are not evidence.
+- **Account for every row.** Per source and period: the rows read, the rows served,
+  and the rows left out with the reason for each (no mapping, a status that does not
+  count, a duplicate). The three add up, or a join or a filter did something nobody
+  stated.
+- **The same name with two definitions** ("active", "net", "revenue") is the usual
+  reason two systems do not match. Compare the definitions, not only the figures.
 - **Read the sources side by side** before you believe they are conformed. A source
   whose typical value is a hundred times the others' is in another unit:
 
@@ -165,7 +249,7 @@ SELECT <dimension> AS source, count(*) AS rows, median(<measure>) AS typical, mi
 FROM <source>.<table> GROUP BY 1;
 ```
 
-## 4. Checks, by what they measure
+## 5. Checks, by what they measure
 
 A check says which dimension of quality it measures (`"dimension"` beside `rule` and
 `severity`), so that a contract's quality can be read dimension by dimension.
@@ -233,6 +317,16 @@ FROM (SELECT <period> AS period, <column> AS code, count(*) AS rows FROM <source
 ORDER BY code, period;
 ```
 
+A period nobody delivered is not among the data's own periods. Where the periods are
+regular, hold them against a generated calendar (for months:
+`range(first, last + INTERVAL 1 MONTH, INTERVAL 1 MONTH)`):
+
+```sql read
+WITH span AS (SELECT min(<period>) AS first, max(<period>) AS last FROM <source>.<table>)
+SELECT unnest(range(first, last + 1)) AS period FROM span
+EXCEPT SELECT <period> FROM <source>.<table>;
+```
+
 **How fresh:**
 
 ```sql read
@@ -243,7 +337,7 @@ SELECT max(<time>) AS newest FROM <source>.<table>;
 the tolerance from the member's own history and state it in the rule, so that the
 owner can change it. Do not pick the number that makes today's data pass.
 
-## 5. Deliveries
+## 6. Deliveries
 
 A source delivers `full`, `patch` or `append` (the page, "A source"). After each load:
 
@@ -261,18 +355,23 @@ FROM (FROM <source>.<table> EXCEPT FROM <source>.<table> AT (VERSION => <snapsho
 
 - **Nothing changed** where a delivery was due: the same file came again. That is a
   finding about timeliness, and no check on values will show it.
-- **The new period against the earlier ones**: the level read of section 4, and the
+- **The new period against the earlier ones**: the level read of section 5, and the
   shares of each code.
 - **Loading the same delivery twice** changes nothing. Where it does, the key or the
   kind of delivery is stated wrongly.
 
-## 6. Before you hand over
+## 7. Before you hand over
 
 1. Each additive measure of the output reconciles with its sources, per period.
 2. The row count is the same before and after every join that should not change it.
 3. Two or three figures the owner will compute, computed by you, and one of them
    held against a figure they already trust.
-4. The output read as its readers will: each measure by each dimension over time.
+4. One thing followed by hand from the file to the output: one order, one unit, one
+   account. Every value on the way is explained by a stated fact.
+5. The output read as its readers will: each measure by each dimension over time.
    What looks odd there, they will find next.
-5. For each table and column: what one row is, the roles, the units, how each measure
+6. A long dimension is shown as its largest members and the rest together, and a
+   count of people small enough to name someone is not shown at all
+   (`classification`).
+7. For each table and column: what one row is, the roles, the units, how each measure
    adds up, what an empty value means. Stated, with what each rests on.

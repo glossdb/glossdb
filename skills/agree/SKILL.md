@@ -10,7 +10,7 @@ gets, in terms they agreed. The sources, the mapping and the checks
 follow from it. The owner knows what they need; the data shows what can
 be had. Bring the two together before you build.
 
-The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 2 and 6. Read it
+The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 3 and 7. Read it
 before you look at data, join it, sum it or check it.
 
 ## Who you work with

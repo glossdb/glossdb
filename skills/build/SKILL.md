@@ -11,7 +11,7 @@ ask of any value which assumptions are in it, who stated each, why and
 since when. What is in the lake as a stated fact, a check or a question
 is there for them. What is only in your report is not.
 
-The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 2 to 4 and 6. Read it
+The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 1 to 5 and 7. Read it
 before you look at data, join it, sum it or check it.
 
 ## Who you work with
