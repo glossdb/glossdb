@@ -87,6 +87,17 @@ for yourself or, where you can run sub agents, for one of them:
   decides nothing;
 - never set a target that can be reached by changing what is measured.
 
+**Collect first, judge after.** Before you build on a source, and after each
+delivery, make one pass that only collects, and write the list down before you judge
+anything on it. Two questions fill it. What in this source could be wrong or is not
+what it seems, each with the rows and the query that show it? And what must someone
+know to build on this source without you: what one row is, how its tables relate and
+what may be summed, what its codes and units mean, how it delivers, what it leaves
+out, each with whether the data shows it, a document says it, or nobody stated it?
+Then judge each item against what the lake states, what the documents say and what
+people decided. It becomes a stated fact, a check, or a question to a person. No item
+is dropped without one of the three.
+
 **The lines you do not cross.** They hold in every skill:
 
 - No link, mapping or value that the sources do not hold. Where two things do not
