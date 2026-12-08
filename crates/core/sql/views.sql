@@ -296,13 +296,15 @@ WHERE list_contains(v.names, g.column_name) AND v.view_snapshot_id < g.snapshot_
 
 -- What of the model nobody stated yet. For each output and each table an output reads: what one row is,
 -- whether it is a fact or a dimension, the kind of a fact. For the columns of an output, which is what people
--- read: the role, and a measure's unit and how it adds up.
+-- read: a number without a role (nobody said whether it may be summed), and a measure's unit and how it adds
+-- up. A text or a date needs no role to be read rightly, so none is asked for.
 -- Nothing is wrong where a row stands here: it is what a reader of the output cannot know yet.
 CREATE VIEW gloss.not_stated AS
 WITH o AS (SELECT DISTINCT in_schema AS schema_name, in_object AS object_name FROM gloss.reads
            WHERE part = '' AND in_part = '' AND schema_name <> 'gloss'),
 f AS (SELECT schema_name, object_name, column_name, property, value->>'$' AS said FROM gloss.fact_now WHERE part = ''),
 c AS (SELECT n.schema_name, n.object_name, n.column_name,
+             regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (n.schema_name, n.object_name, n.column_name, 'role')) AS role
       FROM gloss.column_now n JOIN o USING (schema_name, object_name)
       WHERE n.part = '' AND EXISTS (FROM gloss.object v WHERE v.live AND v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (n.schema_name, '', n.object_name)))
@@ -313,7 +315,7 @@ SELECT o.schema_name, o.object_name, '', 'fact_type' FROM o
 WHERE EXISTS (FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property, f.said) = (o.schema_name, o.object_name, '', 'role', 'fact'))
   AND NOT EXISTS (FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (o.schema_name, o.object_name, '', 'fact_type'))
 UNION ALL
-SELECT schema_name, object_name, column_name, 'role' FROM c WHERE role IS NULL
+SELECT schema_name, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL
 SELECT c.schema_name, c.object_name, c.column_name, p.property FROM c, (SELECT unnest(['unit', 'additivity']) AS property) p
 WHERE c.role = 'measure'

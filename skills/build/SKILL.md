@@ -51,10 +51,10 @@ Everything has its place:
 1. **Load what the target needs.** One build view per file. It selects, names and
    types columns; joining and the rules of the business come after, in the contract.
    State on it the table it fills and its `key`, and on the source what a delivery is
-   (the page, "A source"). State how you read each table and column: the `grain`,
-   the table's `role`, each column's `role`, each measure's `unit` and `additivity`
-   (the skill `explore`, "Read each source as a model"). The output's views get the
-   same.
+   (the page, "A source"). State how you read each table: the `grain`, the `role`, and
+   for the columns the output needs their `role`, each measure's `unit` and
+   `additivity` (the skill `explore`, "Read each source as a model"). The output's
+   views get the same; `gloss.not_stated` lists what is still missing there.
 2. **Shape in the contract's views, over the sources' tables.** A view is not stored:
    it shows the sources as they stand.
 3. **Whatever shapes a value is a stated fact.** A unit, which rows are in and which
@@ -78,18 +78,11 @@ Everything has its place:
    | anything across rows or tables | a check: a view that returns the rows breaking it, with the rule, its severity and the dimension of quality it measures in its comment (the page, "A check") | custom test |
 
    Rules on one row do not see what happens across rows. For each fact table and
-   each output, these checks are the usual ones. Write those the data can carry:
-
-   - **Reconciliation.** For each additive measure, the output's total per period and
-     source equals the source's own total. A join that multiplies or loses rows shows
-     here and nowhere else.
-   - **Completeness.** Every period a source should have delivered has rows, for
-     each member that delivers.
-   - **Level.** A measure's typical value per member and period, against the same
-     member's other periods. A unit that changes or a rate applied twice shows as a
-     step.
-   - **Agreement.** Numbers of one row that depend on each other agree.
-   - **Freshness.** The newest value of the time column against the delivery.
+   each output, write the checks across rows that the data can carry (`practice`,
+   section 5, has each as a statement): the output's totals against its sources'
+   (reconciliation), every expected period and member has rows, the level of each
+   measure and the share of each code over time, numbers of one row that agree, how
+   fresh the newest row is.
 
    **Severity** is how much a broken row matters to those who read the data:
    `critical`, the figures are wrong and must not be used; `major`, a part of them is

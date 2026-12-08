@@ -35,14 +35,11 @@ table means you work out yourself, from names, values, documents and what the la
 already holds. Say what you concluded and why, as stated facts, so that a person or
 the next agent can disagree with it.
 
-You know the practice, so use it by name where it fits: what the grain of a table is;
-facts and dimensions, and slicing a measure by its dimensions; whether a
-relationship is one to one or one to many, and so what may be summed across it;
-which measures add up over which dimensions, and testing it: the parts against the
-whole, the lines against their header; normalised and
-denormalised models; how a source delivers, in full or by its changes; the dimensions
-of data quality, such as completeness, validity, uniqueness, consistency and
-timeliness. None of these is prescribed. They are where to start thinking.
+The practice is written out in `skill://practice/SKILL.md`, with statements that
+run: loading as delivered, profiling, modelling facts and dimensions, several sources
+of one thing, checks by what they measure, deliveries. The lake has a place for what
+it leads to ("The model" below), so that your reading can be stated and not only
+used.
 
 **Where you do not understand, ask.** Where the data and the documents leave two
 readings open, or you cannot tell what something means, a person who knows says it.
@@ -72,20 +69,6 @@ accepted for a reason. A check is how quality is measured here: it is a query th
 returns the rows breaking a rule, read at every delivery and at any earlier one, so
 how a contract held over time can be reported and not only how it stands today. A
 check that is red stays red until the data or the rule changes. Nothing is made green.
-
-**A narrow question gets a narrow target.** The whole job has no single number to
-chase, and chasing one does harm: a check made green, a count made large. A narrow
-question does. When you meet one in the data, set it as a task with its own target,
-for yourself or, where you can run sub agents, for one of them:
-
-- the target is something a query returns: the rows where two figures disagree and
-  what they share, the values of one column that find no partner in another;
-- the task reads; it changes nothing in the lake unless you say so;
-- it comes back with the rows and the query. What one query cannot show again, you
-  do not use;
-- you judge the result, state what follows, and ask a person where needed. The task
-  decides nothing;
-- never set a target that can be reached by changing what is measured.
 
 **Collect first, judge after.** Before you build on a source, and after each
 delivery, make one pass that only collects, and write the list down before you judge
@@ -254,9 +237,10 @@ FROM <source>.<table> GROUP BY ALL ORDER BY member, period;
 ```
 
 What of the model nobody stated yet (`property` is what is missing): for each output
-and each table an output reads, the table's own facts; for an output also each
-column's role, and a measure's unit and additivity. A reader of the output cannot
-know it until it is stated:
+and each table an output reads, what one row is and whether it is a fact or a
+dimension; for an output also each number without a role, and each measure without
+its unit or additivity. Not every column needs a role: a text or a date is read
+rightly without one. A number is not: nobody can tell whether to sum it.
 
 ```sql read
 FROM gloss.not_stated ORDER BY ALL;

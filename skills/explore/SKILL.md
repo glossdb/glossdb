@@ -65,34 +65,25 @@ page lists them).
 ## Read each source as a model
 
 Go through the tables the output needs in this order. Each answer is a stated fact
-when the table is loaded (the property in brackets; the page, "The model").
+when the table is loaded (the property in brackets; the page, "The model"). How to
+measure each, and what follows from it, is in `practice`, sections 2 and 3.
 
-1. **What one row is** (`grain`) and which columns identify it (`key`). Measure it:
-   the rows and the distinct keys are equal (`gloss.key_candidate`, `gloss.key_repeats`).
-2. **Fact or dimension** (`role` on the table). A fact records events or states and
-   carries numbers. A dimension describes what facts refer to.
-3. **Each column's role** (`role`): key, measure, dimension, time or attribute. The
-   time column is when the row's event happened; a due date is an attribute.
-4. **Each measure**: its `unit` and its `additivity`. Where one row holds numbers that
-   depend on each other (a quantity, a price and an amount; a net, a tax and a
-   gross), measure that they agree. It shows which column is which, and in what unit.
-5. **Each key that points to another table**: measure the link both ways
-   (`gloss.value_overlap`, `gloss.orphans`): how many values find a partner, and how
-   many rows a value has on each side. One row per value on the far side is a lookup
-   and keeps the rows as they are. More than one multiplies them, and every sum after
-   that join is too large.
-6. **Each dimension**: its values and how often each occurs, against the code list a
-   document gives. Where a dimension table keeps a history (valid from, valid to), say
-   which version a fact row refers to.
-7. **Each measure by its dimensions and over time** (the page's read). Read down each
-   member: a period without rows, a level that shifts from one period to the next, a
-   column that goes empty, a member that starts or stops. Read across members: one
-   that is far off the others. Each is a fact about the source (a unit, a migration,
-   a season) or a fault in it. A document or the steward says which.
-8. **Several sources of the same thing**: the same measure in the same unit and the
-   same dimension in the same codes, or a stated conversion and mapping. Measure it:
-   the typical value of a measure and the values of a dimension, source by source,
-   side by side.
+1. **What one row is** (`grain`) and which columns identify it (`key`), measured.
+2. **Fact or dimension** (`role` on the table), and for a fact its kind (`fact_type`).
+3. **The columns the output needs**, by role: the measures, the dimensions, the keys,
+   the time column. A text nobody groups by needs no role.
+4. **Each measure**: its `unit` and its `additivity`, and that the numbers of one row
+   that depend on each other agree.
+5. **Each key that points to another table**: the link measured both ways, and
+   whether joining over it multiplies rows.
+6. **Each dimension**: its values against the code list a document gives, and whether
+   the table keeps a history (`validity`).
+7. **Each measure by its dimensions and over time** (the page's read): a period
+   without rows, a level that shifts, a column that goes empty, a member far off the
+   others. Each is a fact about the source or a fault in it. A document or the steward
+   says which.
+8. **Several sources of the same thing**: the same unit and the same codes, or a
+   stated conversion and mapping, read side by side.
 
 ## Measure before you ask
 
