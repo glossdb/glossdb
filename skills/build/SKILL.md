@@ -48,8 +48,10 @@ Everything has its place:
 1. **Load what the target needs.** One build view per file. It selects, names and
    types columns; joining and the rules of the business come after, in the contract.
    State on it the table it fills and its `key`, and on the source what a delivery is
-   (the page, "A source"). State how you read each table: what one row is, and
-   whatever else of your framing the next agent needs.
+   (the page, "A source"). State how you read each table and column: the `grain`,
+   the table's `role`, each column's `role`, each measure's `unit` and `additivity`
+   (the skill `explore`, "Read each source as a model"). The output's views get the
+   same.
 2. **Shape in the contract's views, over the sources' tables.** A view is not stored:
    it shows the sources as they stand.
 3. **Whatever shapes a value is a stated fact.** A unit, which rows are in and which
@@ -71,6 +73,20 @@ Everything has its place:
    | a value that must exist in another table's column | `references` | relationship |
    | what identifies a row | `key` on the table | unique |
    | anything across rows or tables | a check: a view that returns the rows breaking it, with the rule and its severity in its comment (the page, "A check") | custom test |
+
+   Rules on one row do not see what happens across rows. For each fact table and
+   each output, these checks are the usual ones. Write those the data can carry:
+
+   - **Reconciliation.** For each additive measure, the output's total per period and
+     source equals the source's own total. A join that multiplies or loses rows shows
+     here and nowhere else.
+   - **Completeness.** Every period a source should have delivered has rows, for
+     each member that delivers.
+   - **Level.** A measure's typical value per member and period, against the same
+     member's other periods. A unit that changes or a rate applied twice shows as a
+     step.
+   - **Agreement.** Numbers of one row that depend on each other agree.
+   - **Freshness.** The newest value of the time column against the delivery.
 
    **Severity** is how much a broken row matters to those who read the data:
    `critical`, the figures are wrong and must not be used; `major`, a part of them is

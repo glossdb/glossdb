@@ -67,9 +67,13 @@ Nothing in it is marked as wrong. Whether a difference is what this source does 
 one delivery to the next, or a change in it, is your judgement as an engineer, from
 how the sources were framed when they were loaded (the stated facts on them say). The
 read sees one table as a whole: not rows that should have come and did not, not one
-part of a table, not what needs two columns or two tables. For a part of a table,
-slice it as you would in any analysis: the same measure by the table's dimensions and
-by its periods, now and at the snapshot before.
+part of a table, not what needs two columns or two tables. So read each stated
+measure by its dimensions and over time, now and at the snapshot before (the page,
+"The model", has the read and lists what is stated as measure, dimension and time).
+Read down each member for the periods this delivery brought: rows that are missing,
+a level that steps, a column that went empty, a code whose share moved to another. A
+table that did not change at all in a delivery that should have brought rows is a
+finding too.
 
 What a table was before this delivery: `FROM <source>.<table> AT (VERSION => <snapshot_id>)`,
 with the `snapshot_id` of your call.

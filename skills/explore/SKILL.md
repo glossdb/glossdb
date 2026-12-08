@@ -59,6 +59,52 @@ has reads for a loaded table that save you writing them: `gloss.key_candidate`,
 `gloss.key_repeats`, `gloss.value_overlap`, `gloss.orphans`, `gloss.text_shape` (the
 page lists them).
 
+## Read each source as a model
+
+Go through the tables the output needs in this order. Each answer is a stated fact
+when the table is loaded (the property in brackets; the page, "The model").
+
+1. **What one row is** (`grain`) and which columns identify it (`key`). Measure it:
+   the rows and the distinct keys are equal (`gloss.key_candidate`, `gloss.key_repeats`).
+2. **Fact or dimension** (`role` on the table). A fact records events or states and
+   carries numbers. A dimension describes what facts refer to.
+3. **Each column's role** (`role`): key, measure, dimension, time or attribute. The
+   time column is when the row's event happened; a due date is an attribute.
+4. **Each measure**: its `unit` and its `additivity`. Where one row holds numbers that
+   depend on each other (a quantity, a price and an amount; a net, a tax and a
+   gross), measure that they agree. It shows which column is which, and in what unit.
+5. **Each key that points to another table**: measure the link both ways
+   (`gloss.value_overlap`, `gloss.orphans`): how many values find a partner, and how
+   many rows a value has on each side. One row per value on the far side is a lookup
+   and keeps the rows as they are. More than one multiplies them, and every sum after
+   that join is too large.
+6. **Each dimension**: its values and how often each occurs, against the code list a
+   document gives. Where a dimension table keeps a history (valid from, valid to), say
+   which version a fact row refers to.
+7. **Each measure by its dimensions and over time** (the page's read). Read down each
+   member: a period without rows, a level that shifts from one period to the next, a
+   column that goes empty, a member that starts or stops. Read across members: one
+   that is far off the others. Each is a fact about the source (a unit, a migration,
+   a season) or a fault in it. A document or the steward says which.
+8. **Several sources of the same thing**: the same measure in the same unit and the
+   same dimension in the same codes, or a stated conversion and mapping. Measure it:
+   the typical value of a measure and the values of a dimension, source by source,
+   side by side.
+
+## Measure before you ask
+
+A person decides meaning, definitions and what a broken rule costs. The data settles
+the rest, so measure it and state what you measured.
+
+| The question | Settle it with |
+|---|---|
+| what identifies a row | `gloss.key_candidate`, `gloss.key_repeats` |
+| do two tables join, and does the join multiply rows | `gloss.value_overlap`, `gloss.orphans` |
+| which unit, which of two similar columns is which | the numbers of one row against each other; the typical value against another source's |
+| is a column a code, a number or a date | `gloss.text_shape`, its distinct values |
+| did something change in the source over time | the measure by dimension and period |
+| does a figure add up | the sum of the parts against the whole, in one query |
+
 ## What you leave
 
 Your reading of each source and what it rests on, what the sources can give for the

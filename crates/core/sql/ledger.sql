@@ -4,7 +4,9 @@ CREATE TABLE gloss.schema_comment (schema_name VARCHAR, comment JSON);       -- 
 CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR);  -- shape: the JSON types a value may have
 INSERT INTO gloss.property VALUES
   ('description', 'VARCHAR', 'what it means'), ('unit', 'VARCHAR', 'the unit of a number'), ('grain', 'VARCHAR', 'what one row is'),
-  ('key', 'ARRAY', 'the columns that identify a row'), ('owner', 'VARCHAR', 'who decides'), ('purpose', 'VARCHAR', 'what a contract is for'),
+  ('key', 'ARRAY', 'the columns that identify a row'),
+  ('role', 'VARCHAR', 'on a table: fact or dimension; on a column: key, measure, dimension, time or attribute'),
+  ('additivity', 'VARCHAR', 'on a measure: additive, semi-additive, ratio or non-additive'), ('owner', 'VARCHAR', 'who decides'), ('purpose', 'VARCHAR', 'what a contract is for'),
   ('usage', 'VARCHAR', 'how a contract is meant to be used'), ('limitations', 'VARCHAR', 'what a contract does not cover'),
   ('sla', 'OBJECT', 'how fresh a contract is kept'), ('source', 'OBJECT', 'where a source''s files are and what a delivery is: full, patch or append'),
   ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view: its rows break this rule; rule and severity'),

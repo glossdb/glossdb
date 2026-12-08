@@ -28,6 +28,9 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<contract>", "c"),
         ("<output>", "o"),
         ("<question id>", "q1"),
+        ("<period>", "k"),
+        ("<dimension>", "k"),
+        ("<measure>", "v"),
     ];
     // the page first, then the skills in the order of the work
     let skills = ["explore", "agree", "build", "reload", "audit"].map(|name| {

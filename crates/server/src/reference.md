@@ -219,6 +219,36 @@ and a fact on a column ends when the view no longer has that column.
 COMMENT ON COLUMN <source>.<table>.<column> IS '{"description": "<what it means>", "required": true}';
 ```
 
+### The model: what a table and a column are
+
+State how you read a table, so that the next agent and every check can build on it:
+
+| On | Property | Says |
+|---|---|---|
+| a table or view | `grain` | what one row is |
+| | `key` | the columns that identify a row |
+| | `role` | `fact`: events or states, carrying numbers. `dimension`: what facts refer to (an item, a site, a calendar) |
+| a column | `role` | `key`: identifies the row or points to another table. `measure`: a number one calculates with. `dimension`: a code or name one groups by. `time`: when the row's event happened. `attribute`: the rest |
+| a measure | `unit` | the unit of the number |
+| | `additivity` | `additive`: adds up over everything. `semi-additive`: a level at a point in time (stock, headcount), adds across members and not across periods. `ratio`: divide again from its parts. `non-additive`: a distinct count, a median |
+
+A measure is read by its dimensions and over time. This one read shows most of what a
+table as a whole hides: a period without rows, a level that shifts, a column that goes
+empty, a member that is off the others.
+
+```sql read
+SELECT <period> AS period, <dimension> AS member, count(*) AS rows, count(<measure>) AS filled,
+       sum(<measure>) AS total, median(<measure>) AS typical
+FROM <source>.<table> GROUP BY ALL ORDER BY member, period;
+```
+
+What is stated as a measure, a dimension or a time column, in the whole lake:
+
+```sql read
+SELECT schema_name, object_name, column_name, value AS role FROM gloss.fact_now
+WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
+```
+
 Six properties are filters on a column's values: `required`, `allowed_values`,
 `minimum`, `maximum`, `pattern`, `references`. `minimum` and `maximum` take a value or
 another column of the row: `{"column": "<other column>"}`. `references` states a

@@ -50,6 +50,15 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
    confirm or correct: the outputs, what one row is, the key, and every
    column by name with its type and meaning. Ask what is missing, too.
    A column the question does not show is one the owner did not see.
+
+   An output is read as figures: a measure, by dimensions, over time. So a proposal
+   settles, for each output, what one row is, its key and its time column, and for
+   each measure what counts into it and what does not, its unit, how it adds up
+   (`additivity`), and by which dimensions and periods the owner reads it. Ask the
+   owner what they do with the output, and compute two or three of those figures
+   yourself from the proposal before you put it to them. A term nobody settled shows
+   there: where you had to choose between two columns or decide what a word means to
+   get a figure, that choice is a question.
    The owner's readers use the names the owner gives.
 
    A question carries what you propose, so the owner answers by
