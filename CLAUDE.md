@@ -23,6 +23,7 @@ what was measured; this file says how we work on it.
 | `crates/core/tests` | the walk: one test per scenario of the design |
 | `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the page served to agents (`src/reference.md`) |
 | `skills/` | the product skills served to agents |
+| `kits/` | skills for a line of business (finance, supply chain, marketing), served only where a server is started with `--skills kits` |
 | `target/spike`, `target/design` | spikes and drafts; free, not committed |
 
 A file that fits nowhere here is a question to the project lead, with
@@ -44,12 +45,16 @@ one sentence on what it is and why the product needs it.
 
 The product and nothing else.
 
-- **No business meaning anywhere.** The served page uses placeholders
-  (`<schema>.<table>.<column>`). Tests use names without meaning.
+- **No business meaning in the core.** The served page and the core skills use
+  placeholders (`<schema>.<table>.<column>`). Tests use names without meaning.
+  What a line of business knows is a kit under `kits/`: text and statements on the
+  core's vocabulary, no code.
 - **No evaluation here.** Cases, runners, scorers and the briefings of
   test agents live in `../glossval`.
-- **Domain-specific instructions are a feature to design** with the
-  project lead, not an example to slip in.
+- **A kit is for a business of small to medium size** whose data team is the CFO and
+  their controllers. It names what the tables usually are, what always holds, the
+  words that mean two things and how the figures add up, and it can be held against
+  a contract that exists. It decides nothing for the owner.
 
 ## The design, in short
 

@@ -82,7 +82,10 @@ served over MCP (the skills extension) and readable as a resource at
 | [`audit`](skills/audit/SKILL.md) | how an output's values came about, from the lake alone |
 
 `--skills <dir>` serves the skills of a folder beside these, one folder
-per skill.
+per skill. `kits/` holds such skills for a line of business: `finance`,
+`supply-chain` and `marketing`. Each says what the tables usually are, what
+always holds, which words mean two things and how the figures add up, and can
+be held against a contract that exists. Serve them with `--skills kits`.
 
 ## As a person
 

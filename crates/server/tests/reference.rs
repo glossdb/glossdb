@@ -44,8 +44,14 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         );
         std::fs::read_to_string(path).unwrap()
     });
-    let served =
-        std::iter::once(glossdb_server::REFERENCE).chain(skills.iter().map(String::as_str));
+    // and the kits, the skills of a line of business that a server may serve beside them
+    let kits = ["finance", "supply-chain", "marketing"].map(|name| {
+        let path = format!("{}/../../kits/{name}/SKILL.md", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap()
+    });
+    let served = std::iter::once(glossdb_server::REFERENCE)
+        .chain(skills.iter().map(String::as_str))
+        .chain(kits.iter().map(String::as_str));
     let mut blocks = 0;
     for (i, part) in served.flat_map(|text| text.split("```").enumerate()) {
         // the odd parts are fenced; the first line says what kind of call the block is
