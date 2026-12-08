@@ -377,6 +377,20 @@ VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, 
 A person's answer is a row in `gloss.decision`. A fact that rests on it names it:
 `"decision": "<question id>"`.
 
+A question can come from anyone, not only from the agent that builds. Someone who reads
+an output and doubts a figure raises the same kind of question, with the rows that
+show it as its evidence and what it is about as its subjects. It ends in one of three
+ways, and the decision says which: the reading was right, a term of the contract
+changes, or the data was at fault.
+
+Who cannot decide a question says so in a remark, and the question stays open for the
+next person: "I do not know", "not mine, ask whoever keeps the source", a hint.
+`gloss.question_open` shows each open question with its `remarks` and who made them.
+
+```sql
+INSERT INTO gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
+```
+
 ```sql read
 FROM gloss.question_open;
 SELECT question_id, answer, note, value FROM gloss.decision;

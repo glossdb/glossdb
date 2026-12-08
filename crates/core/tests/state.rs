@@ -502,3 +502,37 @@ async fn a_row_view_goes_with_its_output() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["object_name"], "o2_checked");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a question",
+        "INSERT INTO gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't']], 'which?')",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "person:p",
+        "not mine",
+        "INSERT INTO gloss.remark VALUES ('q', 'I do not know; ask whoever keeps the source')",
+    )
+    .await
+    .unwrap();
+    let open = l
+        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.question_open")
+        .await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["said_by"], "person:p");
+    assert_eq!(open[0]["n"], 1);
+    l.write(
+        "person:o",
+        "decided",
+        "INSERT INTO gloss.decision (question_id, answer) VALUES ('q', 'confirmed')",
+    )
+    .await
+    .unwrap();
+    assert!(l.rows("FROM gloss.question_open").await.is_empty());
+}

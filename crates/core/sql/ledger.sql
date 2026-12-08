@@ -19,6 +19,8 @@ INSERT INTO gloss.property VALUES
 CREATE TABLE gloss.question (question_id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
 -- `value`: the fields a person settled, or what they changed in a proposed table.
 CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR, value JSON);
+-- What someone says on a question without deciding it: "I do not know", "not mine, ask …", a doubt, a hint. The question stays open.
+CREATE TABLE gloss.remark (question_id VARCHAR, remark VARCHAR);
 CREATE TABLE gloss.load (schema_name VARCHAR, note VARCHAR);                 -- "read this source's files again"
 -- Written by the loop: what was computed, and the snapshot it read (built_snapshot_id).
 CREATE TABLE gloss.result (kind VARCHAR, schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR,

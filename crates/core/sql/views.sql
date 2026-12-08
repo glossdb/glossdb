@@ -116,9 +116,13 @@ FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND f.ob
 
 -- The owner's side. All of it is read; nothing is stored for it.
 
--- A question nobody has decided yet: every column of gloss.question, with who asked and when.
+-- A question nobody has decided yet: every column of gloss.question, with who asked and when, and what was
+-- said on it since without deciding it.
 CREATE VIEW gloss.question_open AS
-SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.author AS asked_by, n.snapshot_id
+SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.author AS asked_by, n.snapshot_id,
+       (SELECT list({'by': m.author, 'remark': r.remark} ORDER BY r.snapshot_id)
+        FROM gloss.remark r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes m ON m.snapshot_id = r.snapshot_id
+        WHERE r.question_id = q.question_id) AS remarks
 FROM gloss.question q JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = q.snapshot_id
 WHERE q.question_id NOT IN (SELECT question_id FROM gloss.decision);
 
