@@ -324,6 +324,13 @@ that the limit is right. A date is not a code: do not list its values as allowed
 A check is a view in `_checks` whose rows are what is wrong, with a `check` comment. Run
 its query in a `read` before you add it.
 
+One check is one rule on one table or one output. The same rule on a second table is a
+second check: each is red or green by itself, counts by itself in the contract's state,
+and names the one table whose owner has to act. A rule between two tables (a
+relationship, a total against its source) reads those two. Do not stack tables with
+`UNION ALL` to make one check of many: such a check is red for all of them when one
+breaks, and nobody can tell from it which.
+
 ```sql
 CREATE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
 COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in words>", "severity": "major", "dimension": "completeness"}}';

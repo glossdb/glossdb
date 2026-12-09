@@ -78,7 +78,8 @@ Everything has its place:
    | anything across rows or tables | a check: a view that returns the rows breaking it, with the rule, its severity and the dimension of quality it measures in its comment (the page, "A check") | custom test |
 
    Rules on one row do not see what happens across rows. For each fact table and
-   each output, write the checks across rows that the data can carry (`practice`,
+   each output, write the checks across rows that the data can carry, one check per
+   rule and table (`practice`,
    section 5, has each as a statement): the output's totals against its sources'
    (reconciliation), every expected period and member has rows, the level of each
    measure and the distribution of each coded column over time, numbers of one row that agree, how

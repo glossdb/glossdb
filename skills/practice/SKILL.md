@@ -304,6 +304,12 @@ A check says which dimension of quality it measures (`"dimension"` beside `rule`
 A check is a view that returns the rows breaking its rule, with the columns needed
 to find them again.
 
+One check, one rule, one table or output. Twenty tables that must not hold a row twice
+are twenty checks, named after their table, not one view that stacks the tables with
+`UNION ALL`. Each then turns red alone, is counted alone under its dimension, and
+points at the one table to repair. Only a rule that is about two tables, a
+relationship or a reconciliation, reads two.
+
 **Whole rows twice** (a key need not be stated for this):
 
 ```sql read
