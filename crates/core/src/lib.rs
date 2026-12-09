@@ -117,7 +117,16 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
                         .collect(),
                 );
             }
-            if let Err(why) = door::reading(&query, &names, &columns) {
+            let t = std::time::Instant::now();
+            let read = door::reading(&query, &names, &columns);
+            // where a slow call's time went: polyglot's analysis grows faster than the query with a wide UNION
+            tracing::debug!(
+                ms = t.elapsed().as_secs_f64() * 1000.0,
+                characters = query.len(),
+                read = read.is_ok(),
+                "view read at the door"
+            );
+            if let Err(why) = read {
                 return Ok(Err(why));
             }
         }

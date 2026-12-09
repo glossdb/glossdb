@@ -39,6 +39,51 @@ value. Both stay for now.
   with its code and the statement's number; a load the engine stopped.
 - Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
   where a bottleneck is found (an issue).
+- A view read at the door is a debug event, `view read at the door`, with `ms`,
+  `characters` (the length of the view's query) and `read` (whether polyglot could
+  read it). No metric for it: the two above come first.
+
+## Measured: reading views (9 December 2026)
+
+A release build on a laptop, on a test lake of 143 tables and 358 views. polyglot-sql
+from our fork (0.14.6 with our three changes).
+
+| What | Time |
+|---|---|
+| The engine gives the columns of every view (`duckdb_columns()`, so `gloss.column`), first time after the process starts or after a call that changed a table's or view's definition | about 330 ms, near 1 ms per view |
+| The same again, also after calls that only changed rows | about 6 ms |
+| `gloss.lineage` of an output over 8 tables, 2 views deep | 70 to 90 ms |
+| `gloss.dependent` of a table's column, 26 views above the table | 270 to 300 ms |
+| `gloss.hop` over all 358 views at once | about 290 ms |
+
+Where the time goes:
+
+- The first row is the engine binding each view. It is paid by the first read that asks
+  for view columns, not by the writing call.
+- `gloss.dependent` and the read over all views cost the same because two views carry
+  nearly all of it: two checks of 40 and 47 parts of `UNION ALL`, 136 ms and 150 ms each
+  in polyglot. Every other view on the way takes 3 to 10 ms. Views are read in parallel.
+- polyglot's time grows faster than the query with the number of parts of a `UNION ALL`:
+
+  | Parts of `UNION ALL`, two columns each | polyglot | of it outside its set-operation facts |
+  |---|---|---|
+  | 50 | 0.15 s | not measured |
+  | 100 | 0.9 s | 0.14 s |
+  | 200 | 7.3 s | 0.5 s |
+  | 400 | 286 s | 2.0 s |
+  | 513 and more | refused in milliseconds by polyglot's depth guard (512) | |
+
+  Most of it is in `collect_set_operation_facts` (`query_analysis.rs`): at each level of
+  the chain it works out the projections of the whole chain below again. We do not use
+  that part of the answer, and polyglot has no option to leave it out. The engine's own
+  parser reads the 400 parts in 5 ms.
+- From 65 parts on, polyglot's lineage stops at a name inside the query
+  (`MAX_LINEAGE_DEPTH`, reported as tobilg/polyglot#604). The reads say so with `basis`
+  `not read`.
+
+What this means in use: a view with a few hundred parts of `UNION ALL` makes the call
+that creates it wait for seconds to minutes, inside the call's deadline, and makes each
+lineage read that passes it wait as long. Nothing here is tuned.
 
 ## The stack
 
