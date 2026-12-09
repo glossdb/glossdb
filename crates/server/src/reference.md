@@ -155,7 +155,10 @@ A top-level schema is a source or a data contract. Say which in its
 - `<schema>._gloss` holds what the lake keeps about this one source or contract and
   the engine has no place for: what is stated on the schema itself (`schema_comment`),
   its loads (`load`), the questions about it and their answers (`question`, `decision`,
-  `remark`), and what the server did for it (`result`, `run`). The server adds it in
+  `remark`), what the server read from each of its views when the view was made
+  (`reading`: the statement as you sent it, the view's columns, the tables and views
+  its query names, and per output column the columns it comes from), and what the
+  server did for it (`result`, `run`). The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
   `gloss.<table>` reads that table of every schema, with `schema_name` and

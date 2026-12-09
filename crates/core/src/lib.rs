@@ -5,6 +5,8 @@
 
 use serde::Deserialize;
 
+mod door;
+
 use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
 
 macro_rules! sql {
@@ -56,6 +58,7 @@ pub struct Statement {
     pub text: String,
     pub transaction: bool,
     pub creates: bool,
+    pub alters: bool,
 }
 fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
     let pieces = db.pieces(text)?.into_iter();
@@ -64,22 +67,74 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
             text,
             transaction: kind == glossdb_engine::StatementType::Transaction,
             creates: kind == glossdb_engine::StatementType::Create,
+            alters: kind == glossdb_engine::StatementType::Alter,
         })
         .collect())
 }
 
-/// The source or contract a statement has just made: `CREATE SCHEMA <name>`, as polyglot reads it. None for
-/// every other statement, for a part (`<schema>._build`) and for a statement polyglot does not read.
-fn schema_made(statement: &str) -> Option<String> {
-    use polyglot_sql::{DialectType, Expression, parse_one};
-    let Ok(Expression::CreateSchema(made)) = parse_one(statement, DialectType::DuckDB) else {
-        return None;
-    };
-    match made.name.as_slice() {
-        [name] => Some(name.name.clone()),
-        [catalog, name] if catalog.name.eq_ignore_ascii_case("lake") => Some(name.name.clone()),
-        _ => None,
+#[derive(Deserialize)]
+struct Column {
+    column_name: String,
+    column_type: String,
+}
+
+/// What the server does for a statement the engine has just run, in the same transaction. A new source or
+/// contract gets its part for the metadata about it, so the statements after this one may write there. A view
+/// is read: what its query reads, column by column, is kept in that metadata; a renamed view takes its reading
+/// along. `Err` holds why a view could not be read.
+fn at_the_door(s: &Session, statement: &str) -> Result<Result<(), String>, Error> {
+    match door::made(statement) {
+        Some(door::Made::Schema(schema)) => {
+            s.set("schema_name", &schema.as_str())?;
+            s.run(sql!("metadata/named"), &[])?;
+            generated(s, sql!("metadata/parts"))?;
+        }
+        Some(door::Made::View { view, query })
+            if ![OWN, "main"].contains(&view.schema.as_str()) =>
+        {
+            let names = match door::names(&query) {
+                Ok(names) => names,
+                Err(why) => return Ok(Err(why)),
+            };
+            // what the engine knows of each table and view the query names, the call's own among them
+            let mut columns = Vec::new();
+            for named in &names {
+                let asked = format!(
+                    "SELECT column_name, column_type FROM (DESCRIBE FROM {})",
+                    named.sql()
+                );
+                let known = s.read::<Column>(&asked, &[]).unwrap_or_default();
+                columns.push(
+                    known
+                        .into_iter()
+                        .map(|c| (c.column_name, c.column_type))
+                        .collect(),
+                );
+            }
+            let reading = match door::reading(&query, &names, &columns) {
+                Ok(reading) => reading,
+                Err(why) => return Ok(Err(why)),
+            };
+            s.set("schema_name", &view.schema.as_str())?;
+            s.set("part", &view.part.as_str())?;
+            s.set("object_name", &view.name.as_str())?;
+            s.set("statement", &statement.trim())?;
+            s.set("reads", &door::reads(&names).to_string().as_str())?;
+            s.set("reading", &reading.to_string().as_str())?;
+            generated(s, sql!("door/reading"))?;
+        }
+        Some(door::Made::Renamed { from, to })
+            if ![OWN, "main"].contains(&from.schema.as_str()) =>
+        {
+            s.set("schema_name", &from.schema.as_str())?;
+            s.set("part", &from.part.as_str())?;
+            s.set("from_name", &from.name.as_str())?;
+            s.set("object_name", &to.name.as_str())?;
+            generated(s, sql!("door/renamed"))?;
+        }
+        _ => {}
     }
+    Ok(Ok(()))
 }
 
 pub struct Call {
@@ -182,14 +237,10 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
             e
         };
         rows.push(s.run(&statement.text, &[]).map_err(at)?);
-        // a new source or contract gets its part for the metadata about it, in the call that made it: the
-        // statements after this one may write there
-        if statement.creates
-            && let Some(schema) = schema_made(&statement.text)
+        if (statement.creates || statement.alters)
+            && let Err(why) = at_the_door(s, &statement.text).map_err(at)?
         {
-            s.set("schema_name", &schema.as_str()).map_err(at)?;
-            s.run(sql!("metadata/named"), &[]).map_err(at)?;
-            generated(s, sql!("metadata/parts")).map_err(at)?;
+            tracing::debug!(statement = i + 1, why, "a view was not read at the door");
         }
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {
@@ -470,6 +521,16 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
         note(t, &step.run);
         if let Ok(rows) = ran {
             *wrote += rows;
+            // a row view the server wrote is read like a caller's view
+            if step.kind == "filters"
+                && let Err(why) = at_the_door(s, &step.run)?
+            {
+                tracing::warn!(
+                    view = step.object_name,
+                    why,
+                    "a row view was not read at the door"
+                );
+            }
         }
         if let Err(e) = ran {
             if e.code != Code::Statement {

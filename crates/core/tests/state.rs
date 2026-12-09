@@ -623,3 +623,73 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
     .unwrap();
     assert!(l.rows("FROM gloss.question_open").await.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_is_read_in_the_call_that_makes_it_and_a_rename_carries_the_reading() {
+    let l = lake();
+    l.source().await;
+    let made = l
+        .write(
+            "agent:a",
+            "an output over a step",
+            "CREATE SCHEMA c; CREATE SCHEMA c._build;
+             CREATE VIEW c._build.step AS SELECT k, v * 2 AS double FROM s.t WHERE n <> 'x';
+             CREATE VIEW c.o AS SELECT b.k, b.double, t.n FROM c._build.step b JOIN lake.s.t t ON t.k = b.k",
+        )
+        .await
+        .unwrap();
+    // one row per view, written in the caller's snapshot
+    let read = l
+        .rows(
+            "SELECT part, object_name, snapshot_id, statement, columns::VARCHAR AS columns,
+                    list_sort(list_transform(reads::JSON[], lambda r: concat_ws('.', r->>'schema_name', nullif(r->>'part', ''), r->>'object_name'))) AS reads,
+                    (SELECT list(u->>'column' ORDER BY 1) FROM unnest((reading->'projections'->1->'upstream')::JSON[]) x(u)) AS double_from,
+                    (SELECT list(DISTINCT c->>'context' ORDER BY 1) FROM unnest((reading->'columnUses')::JSON[]) x(c)) AS used_in
+             FROM gloss.reading WHERE schema_name = 'c' ORDER BY part, object_name",
+        )
+        .await;
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0]["object_name"], "o");
+    assert_eq!(read[0]["snapshot_id"], made.snapshot_id.unwrap());
+    assert_eq!(
+        read[0]["reads"],
+        serde_json::json!(["c._build.step", "s.t"])
+    );
+    assert_eq!(read[0]["used_in"], serde_json::json!(["join"]));
+    assert!(read[0]["columns"].as_str().unwrap().contains("\"double\""));
+    assert!(
+        read[0]["statement"]
+            .as_str()
+            .unwrap()
+            .starts_with("CREATE VIEW c.o")
+    );
+    assert_eq!(read[1]["object_name"], "step");
+    assert_eq!(read[1]["double_from"], serde_json::json!(["v"]));
+    assert_eq!(read[1]["used_in"], serde_json::json!(["filter"]));
+    l.write("agent:a", "a better name", "ALTER VIEW c.o RENAME TO out")
+        .await
+        .unwrap();
+    let carried = l
+        .rows("SELECT object_name, reads::VARCHAR AS reads FROM gloss.reading WHERE schema_name = 'c' AND part = '' ORDER BY rowid")
+        .await;
+    assert_eq!(carried.len(), 2);
+    assert_eq!(carried[1]["object_name"], "out");
+    assert_eq!(carried[1]["reads"], carried[0]["reads"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a filter",
+        "COMMENT ON COLUMN s.t.v IS '{\"required\": true}'",
+    )
+    .await
+    .unwrap();
+    let read = l
+        .rows("SELECT reads->0->>'object_name' AS reads FROM gloss.reading WHERE (schema_name, part, object_name) = ('s', '_checks', 't_checked') ORDER BY rowid DESC LIMIT 1")
+        .await;
+    assert_eq!(read[0]["reads"], "t");
+}

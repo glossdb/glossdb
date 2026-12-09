@@ -29,6 +29,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
 | A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. After the call: writes the views `gloss.<table>` again so that they name the schemas there are |
+| A view is created, replaced or renamed | in the call, right after the engine ran the statement: reads the view with polyglot-sql and keeps the reading in `<schema>._gloss.reading`; a renamed view's reading is written again under the new name |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
@@ -45,7 +46,7 @@ It decides whether the server looks at it at all after a call.
 | `<source>._checks` | its checks, and the row view per table we generate | none |
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks and row views | none |
-| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results, runs). 7 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
+| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server read from each of its views at the door, what the server did for it (results, runs). 8 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
 | `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), our views and macros; `gloss.<table>` is a view over that table of every `_gloss` | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
@@ -73,7 +74,8 @@ writes them.
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | 2 views |
-| Schema comment, question, remark, decision, load request, result, run, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 7 tables per schema and 1 in `gloss`, written by inserts; 7 generated views over all schemas |
+| Schema comment, question, remark, decision, load request, reading, result, run, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 8 tables per schema and 1 in `gloss`, written by inserts; 8 generated views over all schemas |
+| **A view read at the door**: the statement as sent, the view's columns, the tables and views its query names, and per output column the columns its value comes from and the columns its joins, filters and groups use | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction); the engine's `DESCRIBE` of the view itself | 1 row per view and snapshot in `<schema>._gloss.reading`; a rename copies it. The row views the server writes are read the same way |
 | The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.not_stated`: what of it nobody stated for an output and what it reads |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
