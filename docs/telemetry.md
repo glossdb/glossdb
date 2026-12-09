@@ -59,15 +59,20 @@ from our fork (0.14.6 with our three changes).
 
 Where the time goes:
 
-- The engine binds only the views a read names, when schema and object stand in the
-  `WHERE` as conditions of their own with values or a macro's parameters. A row
-  comparison (`(schema_name, object_name) = (…)`), a join, a subquery or `json_each`
-  beside the rows does not reach it, and every view is bound. Until 10 December our
-  own reads did that: `gloss.column` and `gloss.object_fact` paid the first row for one
-  schema's facts (350 ms, now 15 to 40 ms) and for `gloss.check_state` (350 ms, now 10 ms).
-- Still binding every view, because they know their views only from a join:
-  `gloss.hop` (so `gloss.lineage`, `gloss.dependent`), `gloss.column_gone`,
-  `gloss.not_stated`, and `gloss.object_fact` read without a schema.
+- The engine binds only the views a read names, when the names stand in the `WHERE` as
+  conditions of their own with values or a macro's parameters. A row comparison
+  (`(schema_name, object_name) = (…)`), a join, a subquery or `json_each` beside the
+  rows does not reach it, and every view is bound.
+- The engine names a part of a schema by the part alone (`_checks`) and says whose it is
+  in `duckdb_schemas()`. So a schema with its parts cannot be named to the engine as a
+  value: `gloss.column` for one schema, and with it one schema's facts on view columns
+  (`gloss.object_fact`, `gloss.fact`), bind every view. Named by object (`object_name =
+  '…'`) it binds only views of that name: 10 ms.
+- Not binding any view: facts on tables and views themselves, so `gloss.check_state`
+  (10 ms) and `gloss.key_now` (20 ms); the columns of tables (`kind = 'table'`).
+- Binding every view: `gloss.hop` (so `gloss.lineage`, `gloss.dependent`),
+  `gloss.column_gone`, `gloss.not_stated`, and facts on columns read by schema or for
+  the whole lake.
 - `gloss.dependent` and the read over all views cost the same because two views carry
   nearly all of it: two checks of 40 and 47 parts of `UNION ALL`, 136 ms and 150 ms each
   in polyglot. Every other view on the way takes 3 to 10 ms. Views are read in parallel.

@@ -226,3 +226,40 @@ async fn a_lineage_that_is_not_whole_says_so() {
         assert!(whole || said, "{column} in {read:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_in_a_part_of_a_schema_has_its_columns_under_its_schema_and_part() {
+    let l = lake();
+    l.source().await;
+    // the engine names a part of a schema by the part alone; two schemas with a view of one name in the same part
+    l.write(
+        "agent:a",
+        "two contracts, each with a step of the same name",
+        "CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE VIEW c._build.step AS SELECT k, v FROM s.t;
+         CREATE SCHEMA d; CREATE SCHEMA d._build; CREATE VIEW d._build.step AS SELECT n FROM s.t;
+         CREATE VIEW c.o AS SELECT * FROM c._build.step",
+    )
+    .await
+    .unwrap();
+    let columns = l
+        .rows("SELECT schema_name || '.' || part || '.' || object_name AS view, list(column_name ORDER BY column_order)::VARCHAR AS columns FROM gloss.column WHERE kind = 'view' AND object_name IN ('step', 'o') GROUP BY ALL ORDER BY 1")
+        .await;
+    let got: Vec<(&str, &str)> = columns
+        .iter()
+        .map(|r| (r["view"].as_str().unwrap(), r["columns"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("c..o", "[k, v]"),
+            ("c._build.step", "[k, v]"),
+            ("d._build.step", "[n]")
+        ]
+    );
+    // so a star over a view in a part is followed to the table
+    let lineage = l
+        .rows("SELECT column_name, in_object || '.' || in_column AS source FROM gloss.lineage('c', 'o') WHERE basis = 'value' ORDER BY 1")
+        .await;
+    assert_eq!(lineage.len(), 2, "{lineage:?}");
+    assert_eq!(lineage[1]["source"], "t.v");
+}

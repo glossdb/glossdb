@@ -1,20 +1,20 @@
 -- Reads over DuckLake's own record and our metadata. Nothing here is stored.
 -- The columns of each live table and view, in order. DuckLake records a table's columns and not a view's: those are
 -- the engine's, as it binds the view now. A view the engine no longer accepts has none here.
--- The engine binds only the views a read names, when the read names them the way it can use: `schema_name = '…'`,
--- `object_name = '…'`, `kind = 'table'` as conditions of their own joined by AND, with values or a macro's
--- parameters. A row comparison (`(schema_name, object_name) = (…)`) or a join does not reach it, and it binds every
--- view of the lake (measured: 1 ms per view). So the view's schema and part are taken from the engine's own name.
+-- The engine names a part of a schema by the part alone (`_checks`) and says whose it is in duckdb_schemas().
+-- The engine binds only the views a read names, when the read names them the way it can use: `object_name = '…'`,
+-- `kind = 'table'` as conditions of their own joined by AND, with values or a macro's parameters. A row comparison
+-- (`(schema_name, object_name) = (…)`), a join or a condition on `schema_name` does not reach it, and it binds
+-- every view of the lake (measured: 1 ms per view).
 CREATE VIEW gloss.column AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, 'table' AS kind
 FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live
 UNION ALL
 SELECT c.schema_name, c.part, c.object_name, c.column_name, c.column_index, lower(c.data_type), 'view'
-FROM (SELECT regexp_replace(schema_name, '\._(build|checks|gloss)$', '') AS schema_name,
-             coalesce(regexp_extract(schema_name, '\.(_build|_checks|_gloss)$', 1), '') AS part,
-             table_name AS object_name, column_name, column_index, data_type
-      FROM duckdb_columns() WHERE database_name = 'lake') c
+FROM (SELECT coalesce(s.parent_schema, c.schema_name) AS schema_name, CASE WHEN s.parent_schema IS NULL THEN '' ELSE c.schema_name END AS part,
+             c.table_name AS object_name, c.column_name, c.column_index, c.data_type
+      FROM duckdb_columns() c JOIN duckdb_schemas() s ON s.oid = c.schema_oid WHERE c.database_name = 'lake') c
 WHERE EXISTS (FROM gloss.object o WHERE o.live AND o.kind = 'view' AND o.schema_name = c.schema_name AND o.part = c.part AND o.object_name = c.object_name);
 
 -- Every comment ever stated on a table or view or on a column of either, by name: DuckLake's record.
