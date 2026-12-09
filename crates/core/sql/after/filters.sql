@@ -6,7 +6,7 @@
 -- A row view whose table or output is gone is dropped.
 WITH f AS (
   SELECT schema_name, object_name, column_name, property, value, CASE WHEN property <> 'references' THEN coalesce(value->>'column', value->'when'->>'column') END AS other
-  FROM gloss.fact_now
+  FROM gloss.object_fact
   WHERE part = '' AND column_name <> '' AND property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')),
 g AS (
   SELECT o.schema_name, o.object_name, o.snapshot_id,
@@ -36,7 +36,7 @@ WHERE coalesce((SELECT w.sql FROM gloss.object v JOIN __ducklake_metadata_lake.d
                 WHERE v.live AND v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (g.schema_name, '_checks', g.object_name || '_checked')), '')
       <> json_deserialize_sql(json_serialize_sql(g.body))
   -- a view the engine refused is tried again when the table changes, not in every pass
-  AND NOT EXISTS (FROM gloss.result_now r WHERE r.kind = 'filters' AND r.error IS NOT NULL AND r.built_snapshot_id >= (SELECT u.changed_snapshot_id FROM _gloss_unit u WHERE u.schema_name = g.schema_name)
+  AND NOT EXISTS (FROM _gloss_result r WHERE r.kind = 'filters' AND r.error IS NOT NULL AND r.built_snapshot_id >= (SELECT u.changed_snapshot_id FROM _gloss_unit u WHERE u.schema_name = g.schema_name)
                   AND (r.schema_name, r.part, r.object_name) = (g.schema_name, '_checks', g.object_name || '_checked'))
 UNION ALL
 SELECT 'filters', v.schema_name, v.part, v.object_name, 'DROP VIEW ' || gloss.sql_name(v.schema_name, v.part, v.object_name)

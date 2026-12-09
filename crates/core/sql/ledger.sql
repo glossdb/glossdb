@@ -27,7 +27,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
 
 -- The metadata about one source or contract: these tables, in its part `<schema>._gloss`. The part is made with
--- the schema. `gloss.<table>` is a view over all of them, with `schema_name` and `snapshot_id`.
+-- the schema. `gloss.rows('<schema>', '<table>')` reads one of them with each row's `snapshot_id` and `rowid`.
 CREATE MACRO gloss.metadata() AS TABLE FROM (VALUES
   -- written by people and agents
   ('schema_comment', MAP {'comment': 'JSON'}),            -- what is stated on the schema itself: DuckLake takes no comment on a schema

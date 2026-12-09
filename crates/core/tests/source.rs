@@ -93,6 +93,37 @@ async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_call_is_told_what_failed_where_the_server_worked_after_it_and_not_elsewhere() {
+    let l = lake();
+    let file = l.file("r.csv", "k,v\n7,1\n7,2\n");
+    let failed = l.write("agent:a", "a source", &format!(
+        "CREATE SCHEMA r;
+         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA r._build;
+         CREATE VIEW r._build.t AS FROM read_csv('{file}');
+         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
+         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
+    assert_eq!(failed.failed_after_call.len(), 1);
+    // a call about another source: the server does not work on `r`, and the answer does not name it
+    let other = l.source().await;
+    assert!(other.failed_after_call.is_empty());
+    // the failure still stands and is read by the source's name
+    let stands = l
+        .rows("SELECT kind FROM gloss.result_now('r') WHERE error IS NOT NULL")
+        .await;
+    assert_eq!(stands.len(), 1);
+    // a call that asks for the load again is told again
+    let again = l
+        .write(
+            "person:p",
+            "again",
+            "INSERT INTO r._gloss.load VALUES ('second')",
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.failed_after_call.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_delivery_that_repeats_its_key_stops_the_load_and_leaves_the_table() {
     let l = lake();
     l.source().await;
@@ -149,7 +180,7 @@ async fn a_call_that_records_a_question_starts_no_work() {
     let answer = l.write("agent:a", "only a person knows", "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
     assert_eq!(answer.passes, 1);
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.question_open")
+        l.rows("SELECT count(*) AS n FROM gloss.question_open('s')")
             .await[0]["n"],
         1
     );
@@ -161,7 +192,7 @@ async fn a_call_that_records_a_question_starts_no_work() {
     .await
     .unwrap();
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.question_open")
+        l.rows("SELECT count(*) AS n FROM gloss.question_open('s')")
             .await[0]["n"],
         0
     );
@@ -407,7 +438,10 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
     )
     .await
     .unwrap();
-    let states = l.rows("SELECT up_to_date FROM gloss.build_state").await;
+    let states = l
+        .rows("FROM gloss.build_state('s') UNION ALL FROM gloss.build_state('c')")
+        .await;
+    assert_eq!(states.len(), 2);
     assert!(states.iter().all(|r| r["up_to_date"] == true));
     // a later load is still read
     l.file("u.csv", "k,t\n1,1\n2,9\n3,3\n");

@@ -33,23 +33,23 @@ so.
 
 | Question | Read |
 |---|---|
-| Which facts are stated on this output and on what it reads? | `gloss.fact_now`, for the output and each row of `gloss.reads` |
-| Who stated each, why, since when? | `author`, `reason`, `snapshot_id` of `gloss.fact_now`; the time is the snapshot's in `lake.snapshots()` |
-| What does each term of the contract rest on? | `basis` of `gloss.term`: `decided`, `measured` or `assumed` |
-| Which did a person decide? | `decision` of `gloss.term`, then `gloss.decision` and its question |
+| Which facts are stated on this output and on what it reads? | `gloss.fact('<schema>')`, for the output's contract and for the schema of each row of `gloss.reads` |
+| Who stated each, why, since when? | `author`, `reason`, `snapshot_id` of `gloss.fact('<schema>')`; the time is the snapshot's in `lake.snapshots()` |
+| What does each term of the contract rest on? | `basis` of `gloss.fact('<contract>')`: `decided`, `measured` or `assumed` |
+| Which did a person decide? | `decision` of `gloss.fact('<contract>')`, then `<contract>._gloss.decision` and its question |
 | What do the checks find, and how much does each matter? | `gloss.check_state`: `severity`, and `sql`, the query that counts its rows now |
 | Which rows break a stated filter? | the row view `<schema>._checks.<table>_checked` |
-| What waits for a person? | `gloss.question_open` |
-| How does a contract stand? | `gloss.contract_state`; the document is `gloss.odcs` |
+| What waits for a person? | `gloss.question_open('<schema>')`, for each source and contract |
+| How does a contract stand? | `gloss.contract_state('<contract>')`; the document is `gloss.odcs('<contract>')` |
 | Is a view built on a column that is gone? | `gloss.column_gone` |
-| Is a stated fact not understood? | `gloss.fact_shape` |
-| What is each table and column: a fact or a dimension, a measure, how it adds up, what empty means? | `role`, `fact_type`, `additivity`, `unit`, `empty_means` in `gloss.fact_now`; what nobody stated is in `gloss.not_stated` |
+| Is a stated fact not understood? | `problem` of `gloss.fact('<schema>')` |
+| What is each table and column: a fact or a dimension, a measure, how it adds up, what empty means? | `role`, `fact_type`, `additivity`, `unit`, `empty_means` in `gloss.fact('<schema>')`; what nobody stated is in `gloss.not_stated` |
 | How does the contract hold, by dimension of quality? | `dimension` of `gloss.check_state`, with each check's `sql` |
 | Who changed what, and why? | `lake.snapshots()`: author, message, what changed |
 | How was it at an earlier time? | `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` for a table, an output, a check or a row view |
 
 ```sql read
-SELECT object_name, column_name, property, value, author, reason, decision, basis FROM gloss.term WHERE schema_name = '<contract>';
+SELECT object_name, column_name, property, value, author, reason, decision, basis FROM gloss.fact('<contract>') WHERE part = '';
 SELECT snapshot_id, snapshot_time, author, commit_message FROM lake.snapshots() ORDER BY snapshot_id DESC LIMIT 20;
 ```
 

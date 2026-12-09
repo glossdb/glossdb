@@ -19,8 +19,7 @@
   <h2>{{ q.question_html | safe }}</h2>
   {% if q.evidence_html %}<p class="evidence">{{ q.evidence_html | safe }}</p>{% endif %}
   {% if q.problem %}<p class="problem">{{ q.problem }}</p>{% endif %}
-  <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.token }}" fx-swap="outerHTML">
-    <input type="hidden" name="schema_name" value="{{ q.schema }}">
+  <form fx-action="card:{{ q.schema }}/ask" fx-method="POST" fx-target="#q-{{ q.token }}" fx-swap="outerHTML">
     <input type="hidden" name="question_id" value="{{ q.id }}">
     <input type="hidden" name="token" value="{{ q.token }}">
     {% if q.shown %}<input type="hidden" name="shown" value="{{ q.shown }}">{% endif %}

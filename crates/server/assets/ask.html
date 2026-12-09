@@ -84,6 +84,8 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   const count = document.getElementById("count");
   const tell = document.getElementById("tell");
   let told = false;
+  // the source or contract whose questions are shown: the page's own, or the one the agent's call named
+  let schema = globalThis.CARD_SCHEMA ?? null;
 
   // the card's own tool, which the model is not offered. It works as a
   // route does: a path, GET to read it and POST to send it a form; the
@@ -143,7 +145,8 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   tell.addEventListener("click", say);
 
   async function load() {
-    main.innerHTML = await card("ask", "GET", {});
+    if (!schema) return;
+    main.innerHTML = await card(`${schema}/ask`, "GET", {});
     state();
   }
 
@@ -152,7 +155,8 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     if (ctx?.styles?.variables && applyHostStyleVariables) applyHostStyleVariables(ctx.styles.variables);
   }
   app.onhostcontextchanged = host;
-  app.ontoolresult = () => { told = false; load(); };
+  app.ontoolinput = (input) => { schema = input?.arguments?.schema ?? schema; };
+  app.ontoolresult = (result) => { schema = result?.structuredContent?.schema ?? schema; told = false; load(); };
   await app.connect();
   host(app.getHostContext?.());
   await load();

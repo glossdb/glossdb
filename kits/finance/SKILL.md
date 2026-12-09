@@ -89,6 +89,6 @@ owner, with the readings and what each does to a figure. A measure without its
 additivity or its sign is a fact to state. Change nothing the owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, basis FROM gloss.term WHERE schema_name = '<contract>';
+SELECT object_name, column_name, property, value, basis FROM gloss.fact('<contract>') WHERE part = '';
 SELECT object_name, rule, severity, dimension FROM gloss.check_state WHERE schema_name = '<contract>';
 ```

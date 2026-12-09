@@ -138,8 +138,8 @@ in the answer names the statement and the rows it answered: nothing is hidden wi
 a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
 row that is larger by itself (a whole file from `read_text`) is cut the same way:
 read a part of it with `substr`. On a
-lake with many tables `gloss.fact_now`, `gloss.term` and `gloss.reads` are thousands
-of rows: read them for one schema or one table (`WHERE schema_name = '<source>'`).
+lake with many tables `gloss.reads` is thousands of rows: read it for one schema or
+one table (`WHERE schema_name = '<source>'`).
 
 For what the engine itself knows of tables, views and columns, read DuckDB's own
 catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
@@ -166,8 +166,9 @@ A top-level schema is a source or a data contract. Say which in its
   server did for it (`result`, `run`). The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
-  `gloss.<table>` reads that table of every schema, with `schema_name` and
-  `snapshot_id` beside its columns.
+  `gloss.rows('<schema>', '<table>')` reads one of these tables with each row's
+  `snapshot_id` and `rowid` beside its columns. No read goes over every schema:
+  what is kept about a source or contract is asked for by its name.
 
 A source, with one file that fills one table by its key:
 
@@ -287,10 +288,10 @@ rightly without one. A number is not: nobody can tell whether to sum it.
 FROM gloss.not_stated ORDER BY ALL;
 ```
 
-What is stated as a measure, a dimension or a time column, in the whole lake:
+What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT schema_name, object_name, column_name, value AS role FROM gloss.fact_now
+SELECT object_name, column_name, value AS role FROM gloss.fact('<source>')
 WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
 ```
 
@@ -387,14 +388,15 @@ Read the rest when you need it. The columns of each read:
 | Read | Columns |
 |---|---|
 | `gloss.object`: every table and view the lake holds or held (`live`), by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id, live` |
-| `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
-| `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
+| `gloss.fact('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
 | `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.build_state`: is what the server built for a source or contract up to date (`changed_snapshot_id` is the last change only while it is not) | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date, reads_out_of_date` |
+| `gloss.build_state('<schema>')`: is what the server built for a source or contract up to date (`changed_snapshot_id` is the last change only while it is not) | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date` |
 | `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
-| `gloss.fact_shape`: facts that are not understood | `schema_name, part, object_name, column_name, property, value, author, problem` |
-| `gloss.contract_state`: how each contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
-| `gloss.odcs`: each contract as an Open Data Contract Standard document | `schema_name, document` |
+| `gloss.contract_state('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
+| `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
+| `gloss.question_open('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
+| `gloss.result_now('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
+| `gloss.rows('<schema>', '<table>')`: one table of `<schema>._gloss` with who wrote each row | `schema_name, snapshot_id, rowid`, then the table's columns |
 | `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 
@@ -441,18 +443,23 @@ and did not, a change in one part of a table, or what needs two columns or two t
 `part` is `''`, `_build`, `_checks` or `_gloss`. A comment on a schema goes into
 `<schema>._gloss.schema_comment` (`comment`): the engine takes no `COMMENT ON SCHEMA`.
 That table keeps every comment the schema ever had; the one that holds is the latest, and
-`gloss.fact_now` and `gloss.term` show only that one. Read a schema's facts there.
+`gloss.fact('<schema>')` shows only that one, with `object_name` `''`. Read a schema's
+facts there. The reads that take a name read only that source or contract; the name is
+written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.build_state; FROM gloss.column_gone;
-FROM gloss.fact_shape; FROM gloss.contract_state; FROM gloss.odcs; FROM gloss.reads;
+FROM gloss.fact('<source>'); FROM gloss.fact('<contract>') WHERE basis = 'assumed'; FROM gloss.fact('<source>') WHERE problem IS NOT NULL;
+FROM gloss.build_state('<source>'); FROM gloss.contract_state('<contract>'); FROM gloss.odcs('<contract>');
+FROM gloss.check_state; FROM gloss.column_gone; FROM gloss.reads;
+SELECT schema_name FROM gloss.schema_path WHERE live AND part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```
 
 ## 8. What only a person knows
 
 Do not guess what only a person knows. Write a question, state what you assume
-meanwhile, and go on. The `ask` tool puts the open questions before the person.
+meanwhile, and go on. The `ask` tool puts the open questions of one source or contract
+before the person: it takes the `schema`.
 
 ```sql
 INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)
@@ -473,14 +480,14 @@ changes, or the data was at fault.
 
 Who cannot decide a question says so in a remark, and the question stays open for the
 next person: "I do not know", "not mine, ask whoever keeps the source", a hint.
-`gloss.question_open` shows the open questions of every source and contract, each with
-its `schema_name`, its `remarks` and who made them.
+`gloss.question_open('<source>')` shows the open questions of a source or contract, each
+with its `remarks` and who made them.
 
 ```sql
 INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
 ```
 
 ```sql read
-FROM gloss.question_open;
-SELECT schema_name, question_id, answer, note, value FROM gloss.decision;
+FROM gloss.question_open('<source>');
+SELECT question_id, answer, note, value FROM <source>._gloss.decision;
 ```

@@ -22,7 +22,15 @@ pub const APP_MIME: &str = "text/html;profile=mcp-app";
 /// whether the card reads it (`GET`) or sends a form to it (`POST`).
 pub const ASK: &str = "ask";
 pub const CARD: &str = "card";
+/// A card's path: the source or contract its questions are in, then what is shown, as `/<schema>/ask` is the page.
 pub const ASK_PATH: &str = "ask";
+
+/// The schema of a card's path `<schema>/ask`.
+pub fn schema_of(path: &str) -> Option<&str> {
+    path.strip_suffix(ASK_PATH)?
+        .strip_suffix('/')
+        .filter(|schema| !schema.is_empty())
+}
 
 /// The HTML the server renders for a card, by its template. A name that
 /// ends in `.html` has every value escaped unless the template says
@@ -176,13 +184,12 @@ pub(crate) async fn rows(lake: &Lake, person: &str, sql: &str) -> Result<Vec<Val
 /// The ids a person may meet in an agent's text, each with the question it stands for.
 type Refs = Vec<(String, String)>;
 
-async fn refs(lake: &Lake, person: &str) -> Result<Refs, String> {
-    let named = rows(
-        lake,
-        person,
-        "SELECT q.question_id, q.question FROM gloss.question q",
-    )
-    .await?;
+async fn refs(lake: &Lake, person: &str, schema: &str) -> Result<Refs, String> {
+    let asked = format!(
+        "SELECT question_id, question FROM gloss.rows({}, 'question')",
+        quoted(schema)
+    );
+    let named = rows(lake, person, &asked).await?;
     Ok(named
         .iter()
         .filter_map(|row| {
@@ -219,10 +226,18 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-/// Every question with its decision, each from the schema it was asked in.
-const QUESTIONS: &str = "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
-     d.value \
-     FROM gloss.question q LEFT JOIN gloss.decision d ON (d.schema_name, d.question_id) = (q.schema_name, q.question_id)";
+/// The questions of one source or contract, each with its decision, in the order they were asked.
+fn questions_of(schema: &str, which: &str) -> String {
+    format!(
+        "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
+         d.value \
+         FROM gloss.rows({0}, 'question') q LEFT JOIN gloss.rows({0}, 'decision') d ON d.question_id = q.question_id \
+         {which} ORDER BY q.snapshot_id, q.rowid",
+        quoted(schema)
+    )
+}
+
+const OPEN: &str = "WHERE d.question_id IS NULL";
 
 /// One question as its template takes it.
 fn view(
@@ -266,11 +281,12 @@ fn view(
 async fn articles(
     lake: &Lake,
     person: &str,
+    schema: &str,
     rows: &[Value],
     now: bool,
     problem: Option<&str>,
 ) -> Result<String, String> {
-    let refs = refs(lake, person).await?;
+    let refs = refs(lake, person, schema).await?;
     let mut questions = Vec::new();
     for row in rows {
         // an open question shows its table as it stands now
@@ -285,28 +301,15 @@ async fn articles(
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
-/// The open questions, each with its form.
-pub async fn questions(lake: &Lake, person: &str) -> Result<String, String> {
-    let open = rows(
-        lake,
-        person,
-        &format!(
-            "{QUESTIONS} WHERE d.question_id IS NULL ORDER BY q.snapshot_id, q.schema_name, q.rowid"
-        ),
-    )
-    .await?;
-    articles(lake, person, &open, false, None).await
+/// The open questions of a source or contract, each with its form.
+pub async fn questions(lake: &Lake, person: &str, schema: &str) -> Result<String, String> {
+    let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
+    articles(lake, person, schema, &open, false, None).await
 }
 
-/// How many questions no person has answered.
-pub async fn open_count(lake: &Lake, person: &str) -> Result<usize, String> {
-    Ok(rows(
-        lake,
-        person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL"),
-    )
-    .await?
-    .len())
+/// How many questions of a source or contract no person has answered.
+pub async fn open_count(lake: &Lake, person: &str, schema: &str) -> Result<usize, String> {
+    Ok(rows(lake, person, &questions_of(schema, OPEN)).await?.len())
 }
 
 /// A form of the card came back: the person's decision is stored, and
@@ -314,6 +317,7 @@ pub async fn open_count(lake: &Lake, person: &str) -> Result<usize, String> {
 pub async fn answer(
     lake: &Lake,
     person: &str,
+    schema: &str,
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
     let field = |name: &str| {
@@ -322,15 +326,11 @@ pub async fn answer(
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
-    let (schema, id) = (field("schema_name"), field("question_id"));
+    let id = field("question_id");
     if id.is_empty() || field("token") != token(&asked(schema, id)) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let one = format!(
-        "{QUESTIONS} WHERE (q.schema_name, q.question_id) = ({}, {})",
-        quoted(schema),
-        quoted(id)
-    );
+    let one = questions_of(schema, &format!("WHERE q.question_id = {}", quoted(id)));
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
@@ -348,7 +348,7 @@ pub async fn answer(
         ("*", _, _) | (_, None, None) => {
             if note.is_none() {
                 let problem = Some("Write your answer, then save.");
-                return articles(lake, person, &before, false, problem).await;
+                return articles(lake, person, schema, &before, false, problem).await;
             }
             let proposed = assumed || table.is_some();
             (if proposed { "corrected" } else { "answered" }, None)
@@ -358,7 +358,7 @@ pub async fn answer(
             // the table changed under the card: the person looks again
             if field("shown") != stamp(&table.shown()) {
                 let problem = Some("The table changed since this card was shown. Look again.");
-                return articles(lake, person, &before, false, problem).await;
+                return articles(lake, person, schema, &before, false, problem).await;
             }
             let mut changed = table.answered(arguments);
             let as_proposed = changed.as_object().is_some_and(serde_json::Map::is_empty);
@@ -377,7 +377,7 @@ pub async fn answer(
             Ok((value, _)) => ("answered", Some(value)),
             // the form again, saying what to change
             Err(problem) => {
-                return articles(lake, person, &before, false, Some(&problem)).await;
+                return articles(lake, person, schema, &before, false, Some(&problem)).await;
             }
         },
     };
@@ -395,18 +395,13 @@ pub async fn answer(
             .map_err(|e| e.message)?;
     }
     let after = rows(lake, person, &one).await?;
-    articles(lake, person, &after, true, None).await
+    articles(lake, person, schema, &after, true, None).await
 }
 
 /// The open questions the card cannot show as written, each with why:
 /// what an agent is told when it puts them before a person.
-pub async fn unreadable(lake: &Lake, person: &str) -> Result<Vec<String>, String> {
-    let open = rows(
-        lake,
-        person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL"),
-    )
-    .await?;
+pub async fn unreadable(lake: &Lake, person: &str, schema: &str) -> Result<Vec<String>, String> {
+    let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
     let mut problems = Vec::new();
     for row in &open {
         let id = text(row, "question_id").unwrap_or_default();
@@ -446,9 +441,12 @@ pub async fn fragment(
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
     let argument = |name: &str| arguments.get(name).and_then(Value::as_str);
-    match (argument("path"), argument("method").unwrap_or("GET")) {
-        (Some(ASK_PATH), "GET") => questions(lake, person).await,
-        (Some(ASK_PATH), "POST") => answer(lake, person, arguments).await,
+    match (
+        argument("path").and_then(schema_of),
+        argument("method").unwrap_or("GET"),
+    ) {
+        (Some(schema), "GET") => questions(lake, person, schema).await,
+        (Some(schema), "POST") => answer(lake, person, schema, arguments).await,
         _ => Err("the card asked for something this server does not show".to_string()),
     }
 }

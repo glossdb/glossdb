@@ -30,3 +30,10 @@ FROM (SELECT table_id AS id, 'table' AS kind, arg_max(schema_id, begin_snapshot)
       SELECT view_id, 'view', arg_max(schema_id, begin_snapshot), arg_max(view_name, begin_snapshot), max(begin_snapshot), bool_or(end_snapshot IS NULL)
       FROM __ducklake_metadata_lake.ducklake_view GROUP BY 1) o
 JOIN gloss.schema_path p USING (schema_id);
+
+-- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`), each with the snapshot that wrote it
+-- and its place among the rows written: DuckLake's change feed of the table, which holds only inserts. The schema
+-- is named first, and only its table is read.
+CREATE MACRO gloss.rows(of, t) AS TABLE
+SELECT of AS schema_name, * EXCLUDE (change_type)
+FROM ducklake_table_changes('lake', gloss.ident(of) || '._gloss', t, TIMESTAMPTZ '1970-01-01', now()) WHERE change_type = 'insert';

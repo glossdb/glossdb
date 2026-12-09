@@ -32,7 +32,7 @@ Read `doc://glossdb/reference.md` before the first write.
 ## The target comes first
 
 Build to what was agreed: a data contract, a schema whose outputs are
-views and whose terms are stated facts (`gloss.term`). Where no
+views and whose terms are stated facts (`gloss.fact('<contract>')`). Where no
 contract is agreed for what you were asked to build, agree one first:
 the skill `agree`.
 
@@ -95,14 +95,14 @@ Everything has its place:
 6. **State what you assume, and ask what the data cannot settle** (the page, "What
    this lake is for"). A question carries the columns it concerns, what the data
    shows and a form with your assumption as its `default`. State the assumption you
-   work with as a fact, call `ask`, and go on when they answered. Where nobody
+   work with as a fact, call `ask` with the contract as its `schema`, and go on when they answered. Where nobody
    answers now, go on with the assumption; the question waits in the lake.
 
 ## When a person has answered
 
 ```sql read
-SELECT schema_name, question_id, q.subjects, q.question, d.answer, d.value, d.note
-FROM gloss.decision d JOIN gloss.question q USING (schema_name, question_id);
+SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
+FROM <contract>._gloss.decision d JOIN <contract>._gloss.question q USING (question_id);
 ```
 
 Where an answer corrects your assumption, change the stated fact, and
@@ -115,8 +115,8 @@ An output its owner can sign, and a lake the next agent can carry on from withou
 you. Read it once as they will:
 
 ```sql read
-SELECT object_name, column_name, property, value, decision, basis FROM gloss.term WHERE schema_name = '<contract>';
-FROM gloss.contract_state; FROM gloss.question_open; FROM gloss.check_state; FROM gloss.fact_shape;
+SELECT object_name, column_name, property, value, decision, basis, problem FROM gloss.fact('<contract>') WHERE part = '';
+FROM gloss.contract_state('<contract>'); FROM gloss.question_open('<contract>'); FROM gloss.check_state;
 FROM gloss.not_stated;
 ```
 

@@ -37,7 +37,7 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
 - **Its terms are stated facts**, each where it belongs: in
   `<contract>._gloss.schema_comment` what holds for the whole contract (purpose,
   owner), on a view what one row is and its key, on a column what it
-  means and the filters it must hold. `gloss.term` lists them with what
+  means and the filters it must hold. `gloss.fact('<contract>')` lists them with what
   each rests on: `decided` (a person's decision), `measured` (a filter
   the lake counts) or `assumed`.
 
@@ -91,7 +91,8 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
      and put the output back once.
 3. **Write the proposal into the lake** in one call: the schema, its
    comment, each view and the comments on it and its columns. Then put
-   the questions, several in one call, and call the tool `ask`: it puts
+   the questions, several in one call, and call the tool `ask` with the
+   contract as its `schema`: it puts
    them before the owner, who answers there. `subjects` lists
    everything the question puts before the owner: the schema, each
    output, each column.
@@ -107,8 +108,8 @@ VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the outp
    again as agreed, with the decision it rests on:
    `"decision": "<question id>"`. Where the answer changes a column or
    a type, change the view.
-5. **Read what is open**: `gloss.term` where `basis = 'assumed'`, and
-   `gloss.question_open`. A term the owner could not settle stays open
+5. **Read what is open**: `gloss.fact('<contract>')` where `basis = 'assumed'`, and
+   `gloss.question_open('<contract>')`. A term the owner could not settle stays open
    with your proposal stated; say so in the report.
 
 **A contract is agreed by its owner looking at it.** You propose it,
@@ -146,6 +147,6 @@ Close with the contract in five lines and what a person still has to decide. The
 contract as a document of the Open Data Contract Standard:
 
 ```sql read
-SELECT document FROM gloss.odcs WHERE schema_name = '<contract>';
-FROM gloss.contract_state;
+SELECT document FROM gloss.odcs('<contract>');
+FROM gloss.contract_state('<contract>');
 ```

@@ -32,20 +32,22 @@ delivery stand on, and a person must be able to disagree with it.
 Read before you load. Another session may have done the work.
 
 ```sql read
-SELECT schema_name, comment FROM gloss.schema_comment;
 SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND schema_name <> 'gloss' AND part <> '_gloss';
-SELECT schema_name, count(DISTINCT object_name) AS objects, count(*) AS facts FROM gloss.fact_now GROUP BY ALL;
-SELECT part, object_name, column_name, property, value, author, reason FROM gloss.fact_now WHERE schema_name = '<source>';
-FROM gloss.check_state;
-FROM gloss.question_open;
-FROM gloss.build_state;
+SELECT part, object_name, column_name, property, value, author, reason, basis FROM gloss.fact('<source>');
+FROM gloss.check_state WHERE schema_name = '<source>';
+FROM gloss.question_open('<source>');
+FROM gloss.build_state('<source>');
 ```
+
+The first read names the sources and contracts there are. What is stated about one,
+its open questions and its decisions are asked for by its name, one source at a time:
+the facts with `object_name` `''` are those on the source itself.
 
 `gloss.check_state` gives each check with the query that returns its
 state (`sql`): run it to see the rows the check finds now.
 
 What others stated and decided before you is where you start. Read which of your kind
-of assumption a person corrected (`gloss.decision`, `answer`): it says what to ask
+of assumption a person corrected (`<source>._gloss.decision`, `answer`): it says what to ask
 sooner in this lake.
 
 ## What a source holds

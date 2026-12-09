@@ -118,7 +118,7 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
         1
     );
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.contract_state WHERE schema_name = 'c'")
+        l.rows("SELECT count(*) AS n FROM gloss.contract_state('c')")
             .await[0]["n"],
         1
     );
@@ -175,7 +175,7 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         .await
         .unwrap();
     assert!(words.state_after_call.facts_not_understood.is_empty());
-    let fact = l.rows("SELECT property FROM gloss.fact_now WHERE schema_name = 's' AND part = '' AND object_name = 't' AND column_name = ''").await;
+    let fact = l.rows("SELECT property FROM gloss.fact('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
     assert_eq!(fact[0]["property"], "description");
     let wrong = l
         .write(
@@ -253,7 +253,7 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
             .await[0]["n"],
         1
     );
-    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.fact_now WHERE schema_name = 's' AND object_name = 'y' AND property = 'description'").await[0]["n"], 1);
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.fact('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -418,7 +418,7 @@ async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() 
         .rows(
             "SELECT document->'schema'->0->>'name' AS output, document->'schema'->0->>'physicalType' AS kind,
                     json_array_length(document->'schema'->0->'properties')::INT AS columns
-             FROM gloss.odcs WHERE schema_name = 'c'",
+             FROM gloss.odcs('c')",
         )
         .await;
     assert_eq!(doc[0]["output"], "o");
@@ -447,7 +447,7 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
     .unwrap();
     let doc = l
         .rows(
-            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs WHERE schema_name = 'c')
+            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs('c'))
              SELECT p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
                     p->1->>'logicalType' AS code_type, p->1->'enum'->1->>'value' AS second_value,
                     p->1->'logicalTypeOptions'->>'pattern' AS pattern,
@@ -455,7 +455,7 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
                     p->2->'customProperties'->0->>'value' AS unit_stated,
                     p->2->'customProperties'->2->>'value' AS adds, p->2->>'transformLogic' AS made,
                     p->1->'enum'->1->>'label' AS second_label, p->1->'enum'->0->>'label' AS first_label,
-                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs WHERE schema_name = 'c') AS quality_of,
+                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs('c')) AS quality_of,
                     json_type(p->3->'logicalTypeOptions'->'minimum') AS date_limit,
                     (p->0->'logicalTypeOptions') IS NULL AS no_empty_options
              FROM p",
@@ -527,7 +527,8 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     )
     .await
     .unwrap();
-    let terms = "SELECT column_name FROM gloss.term WHERE schema_name = 'c' AND column_name <> '' ORDER BY 1";
+    let terms =
+        "SELECT column_name FROM gloss.fact('c') WHERE part = '' AND column_name <> '' ORDER BY 1";
     assert_eq!(l.rows(terms).await.len(), 2);
     l.write(
         "agent:a",
@@ -610,7 +611,7 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
     .await
     .unwrap();
     let open = l
-        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.question_open")
+        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.question_open('s')")
         .await;
     assert_eq!(open.len(), 1);
     assert_eq!(open[0]["said_by"], "person:p");
@@ -622,7 +623,7 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
     )
     .await
     .unwrap();
-    assert!(l.rows("FROM gloss.question_open").await.is_empty());
+    assert!(l.rows("FROM gloss.question_open('s')").await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -646,7 +647,7 @@ async fn a_view_is_read_in_the_call_that_makes_it_and_a_rename_carries_the_readi
                     list_sort(list_transform(reads::JSON[], lambda r: concat_ws('.', r->>'schema_name', nullif(r->>'part', ''), r->>'object_name'))) AS reads,
                     (SELECT list(u->>'column' ORDER BY 1) FROM unnest((reading->'projections'->1->'upstream')::JSON[]) x(u)) AS double_from,
                     (SELECT list(DISTINCT c->>'context' ORDER BY 1) FROM unnest((reading->'columnUses')::JSON[]) x(c)) AS used_in
-             FROM gloss.reading WHERE schema_name = 'c' ORDER BY part, object_name",
+             FROM gloss.rows('c', 'reading') ORDER BY part, object_name",
         )
         .await;
     assert_eq!(read.len(), 2);
@@ -671,7 +672,7 @@ async fn a_view_is_read_in_the_call_that_makes_it_and_a_rename_carries_the_readi
         .await
         .unwrap();
     let carried = l
-        .rows("SELECT object_name, reads::VARCHAR AS reads FROM gloss.reading WHERE schema_name = 'c' AND part = '' ORDER BY rowid")
+        .rows("SELECT object_name, reads::VARCHAR AS reads FROM gloss.rows('c', 'reading') WHERE part = '' ORDER BY rowid")
         .await;
     assert_eq!(carried.len(), 2);
     assert_eq!(carried[1]["object_name"], "out");
@@ -690,7 +691,7 @@ async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
     .await
     .unwrap();
     let read = l
-        .rows("SELECT reads->0->>'object_name' AS reads FROM gloss.reading WHERE (schema_name, part, object_name) = ('s', '_checks', 't_checked') ORDER BY rowid DESC LIMIT 1")
+        .rows("SELECT reads->0->>'object_name' AS reads FROM gloss.rows('s', 'reading') WHERE (part, object_name) = ('_checks', 't_checked') ORDER BY rowid DESC LIMIT 1")
         .await;
     assert_eq!(read[0]["reads"], "t");
 }

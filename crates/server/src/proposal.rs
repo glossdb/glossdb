@@ -59,17 +59,19 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// What a person answered on each table put before them, the newest
-/// answer of each: its table and its value, which holds what they were
-/// shown.
-async fn answers(lake: &Lake, person: &str) -> Result<Vec<(String, Value)>, String> {
+/// What a person answered on each table of a source or contract put before them, the newest answer of each: its
+/// table and its value, which holds what they were shown.
+async fn answers(lake: &Lake, person: &str, schema: &str) -> Result<Vec<(String, Value)>, String> {
     let decided = rows(
         lake,
         person,
-        "SELECT q.proposal AS tbl, arg_max(d.value, d.snapshot_id) AS value \
-         FROM gloss.question q JOIN gloss.decision d ON (d.schema_name, d.question_id) = (q.schema_name, q.question_id) \
-         WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
-         GROUP BY q.proposal",
+        &format!(
+            "SELECT q.proposal AS tbl, arg_max(d.value, d.snapshot_id) AS value \
+             FROM gloss.rows({0}, 'question') q JOIN gloss.rows({0}, 'decision') d ON d.question_id = q.question_id \
+             WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
+             GROUP BY q.proposal",
+            quoted(schema)
+        ),
     )
     .await?;
     Ok(decided
@@ -119,9 +121,10 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         person,
         &format!(
             "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
-               property AS key, value::VARCHAR AS value FROM gloss.fact_now \
-             WHERE part = '' AND schema_name || '.' || object_name = {0} ORDER BY 1, 2",
-            quoted(table)
+               property AS key, value::VARCHAR AS value FROM gloss.fact({}) \
+             WHERE part = '' AND object_name = {} ORDER BY 1, 2",
+            quoted(schema),
+            quoted(name)
         ),
     )
     .await?;
@@ -135,9 +138,9 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
             })
             .collect()
     };
-    let answers = answers(lake, person).await?;
-    // a column is seen where a person was shown one of this name, type
-    // and facts, in this table or another, and left it as it was
+    let answers = answers(lake, person, schema).await?;
+    // a column is seen where a person was shown one of this name, type and facts, in this table or another of
+    // the same source or contract, and left it as it was
     let seen_in = |name: &str, data_type: &str, facts: &Map<String, Value>| -> Option<String> {
         let as_shown = json!({ "column": name, "type": data_type, "facts": facts });
         let mut found: Vec<&str> = answers

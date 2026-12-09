@@ -28,14 +28,23 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
-| A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. After the call: writes the views `gloss.<table>` again so that they name the schemas there are |
+| A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
 | A view is created, replaced or renamed | in the call, right after the engine ran the statement: reads the view with polyglot-sql and keeps the reading in `<schema>._gloss.reading`; a view that cannot be read stops the call, which is rolled back; a renamed view's reading is written again under the new name |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
-"Is it current" is one comparison per source and contract (`gloss.build_state`): its last run is
-not older than the last change in its own schema and in what its views read elsewhere.
-It decides whether the server looks at it at all after a call.
+"Is it current" is one comparison per source and contract (`gloss.build_state('<schema>')`):
+its last run is not older than the last change in its own schema and in what its views
+read elsewhere.
+
+**After a call the server starts from what happened.** DuckLake's record of the snapshots
+since the last finished pass names the tables and views that changed, came or went. Their
+schemas, and the schemas whose views read them (`gloss.reads`), are the ones the pass
+asks whether they are current, each by its name; of those, the ones that are not get
+their metadata read (`load`, `result`, `run`, the schema's comment) and their work done.
+The metadata of a source nothing happened in is not read. A process that has finished no
+pass yet asks every source and contract once. What the server could not do is reported
+for the sources and contracts it worked on after the call.
 
 ## The layout in the lake
 
@@ -47,7 +56,7 @@ It decides whether the server looks at it at all after a call.
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks and row views | none |
 | `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server read from each of its views at the door, what the server did for it (results, runs). 8 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
-| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), our views and macros; `gloss.<table>` is a view over that table of every `_gloss` | `gloss/…` (small; inlined in the catalog by default) |
+| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), our views and macros. No stored object reads the metadata of every schema: a read takes the schema (`gloss.fact('<schema>')`, `gloss.rows('<schema>', '<table>')`), and the server generates its statements for the schemas of a pass | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
 puts a top-level schema's files under its name and a nested schema's under a generated
@@ -63,10 +72,15 @@ sources looks alike there. Schemas and their parts are read from DuckLake's own 
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
 it, in the caller's transaction, so the statements after it can write there. After each
-committed call one step reads DuckLake's record: a schema without its part gets it, and
-the views `gloss.<table>` over every schema's metadata are written again when a schema
-came or went. A view cannot name tables it finds when it runs; this is why the server
-writes them.
+committed call one step reads DuckLake's record: a schema without its part gets it.
+
+**A read of the metadata names its schema first.** `gloss.rows('<schema>', '<table>')` is
+DuckLake's change feed of one metadata table, which holds only inserts: each row with
+the snapshot that wrote it and its place among the rows. The reads built on it
+(`gloss.fact`, `gloss.question_open`, `gloss.contract_state`, `gloss.odcs`,
+`gloss.build_state`) are macros in `gloss`, one definition each, that take the source or
+contract. The engine takes that name as a literal only, not from a row, so the server
+generates one statement over the schemas of a pass.
 
 ## The structures
 
@@ -80,7 +94,7 @@ writes them.
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
-| Is it current | `snapshots().changes`, the graph, `gloss.run` | `gloss.build_state` |
+| Is it current | `snapshots().changes`, the graph, `<schema>._gloss.run` | `gloss.build_state('<schema>')` |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |
 
 The graph is worked out whole, once per question, from the views as they stand; nothing

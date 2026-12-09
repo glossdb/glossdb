@@ -97,27 +97,27 @@ be held against a contract that exists. Serve them with `--skills kits`.
 Statements go to `/read`, or to `/write` with the reason as `?reason=`:
 
 ```bash
-curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary 'FROM gloss.fact_now'
+curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.fact('<schema>')"
 ```
 
 What arrives here is recorded as a person's. On either interface a
 caller names itself in the header `x-glossdb-actor`; without sign-in
-that name is not verified. `/card/ask` is the card with the open
-questions, as a page.
+that name is not verified. `/<schema>/ask` is the card with the open
+questions of a source or contract, as a page.
 
 ## What the lake answers
 
 | Question | Read |
 |---|---|
-| Which facts are stated, by whom, why? | `gloss.fact_now` |
+| Which facts are stated on a source or contract, by whom, why, and what does each rest on? | `gloss.fact('<schema>')` |
 | What of the model did nobody state yet? | `gloss.not_stated` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
 | What does each check find now, and which dimension of quality does it measure? | `gloss.check_state` gives its query |
 | Which rows break a stated filter? | `<schema>._checks.<table>_checked` |
 | What does a view read, through every view between? | `gloss.reads` |
 | Is a view built on a column that is gone? | `gloss.column_gone` |
-| How does a contract stand, and what is it as a document? | `gloss.contract_state`, `gloss.odcs` |
-| What waits for a person? | `gloss.question_open` |
+| How does a contract stand, and what is it as a document? | `gloss.contract_state('<contract>')`, `gloss.odcs('<contract>')` |
+| What waits for a person? | `gloss.question_open('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout

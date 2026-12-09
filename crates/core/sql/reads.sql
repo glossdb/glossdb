@@ -93,7 +93,7 @@ ty AS (SELECT c.column_name AS col,
                 OR EXISTS (FROM gloss.key_now k WHERE k.schema_name = gloss.name_parts(t)[1] AND k.object_name = gloss.name_parts(t)[2] AND list_contains(k.key, c.column_name)) AS code,
               any_value(c.column_type) IN ('date') OR any_value(c.column_type) LIKE 'timestamp%' AS date,
               any_value(c.column_type) NOT IN ('varchar', 'boolean', 'date', 'blob', 'uuid') AND any_value(c.column_type) NOT LIKE 'timestamp%' AS number
-       FROM gloss.column_now c LEFT JOIN gloss.fact_now f
+       FROM gloss.column_now c LEFT JOIN gloss.object_fact f
          ON (f.schema_name, f.part, f.object_name, f.column_name) = (c.schema_name, c.part, c.object_name, c.column_name) AND f.property IN ('unit', 'allowed_values', 'references')
        WHERE c.part = '' AND c.schema_name = gloss.name_parts(t)[1] AND c.object_name = gloss.name_parts(t)[2] GROUP BY 1),
 u AS (SELECT 'came' AS side, col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM came) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))

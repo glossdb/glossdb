@@ -23,8 +23,6 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error>
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
-        // the views over every schema's metadata, of no schema yet: the views after them read these
-        generated(s, sql!("metadata/unions"))?;
         s.script(sql!("views"))?;
         s.script(sql!("reads"))
     };
@@ -344,24 +342,16 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
     done
 }
 
-/// The metadata follows the schemas there are, by DuckLake's record: a schema without its part gets it, and the
-/// views over every schema's metadata name the schemas that exist. One transaction, and none where nothing differs.
+/// A schema without its part for the metadata gets it, by DuckLake's record: one made in a way the server did not
+/// see at the door. One transaction, and none where no part is missing.
 fn metadata(s: &Session) -> Result<(), Error> {
     timed(s, sql!("metadata/due"))?;
     let t = std::time::Instant::now();
-    let mut steps = s.read::<Run>(sql!("metadata/parts"), &[])?;
+    let steps = s.read::<Run>(sql!("metadata/parts"), &[])?;
     note(t, "generator: metadata parts");
     let t = std::time::Instant::now();
-    steps.extend(s.read::<Run>(sql!("metadata/unions"), &[])?);
-    note(t, "generator: metadata views");
-    let t = std::time::Instant::now();
     if !steps.is_empty() {
-        begin(
-            s,
-            "server",
-            "the metadata follows the schemas there are",
-            "",
-        )?;
+        begin(s, "server", "a schema gets its part for the metadata", "")?;
         for step in &steps {
             s.run(&step.run, &[])?;
         }
@@ -461,7 +451,12 @@ fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State,
         }
         note(t, &f.run);
     }
-    Ok((passes, state, s.rows(sql!("answer/failed"), &[])?))
+    // what the server could not do, for the sources and contracts it worked on after this call
+    let mut failed = Vec::new();
+    for read in s.read::<Run>(sql!("answer/failed"), &[])? {
+        failed.extend(s.rows(&read.run, &[])?);
+    }
+    Ok((passes, state, failed))
 }
 
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
@@ -512,6 +507,8 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
     use std::sync::atomic::Ordering::SeqCst;
     or_rolled_back(s, metadata(s))?;
+    s.set("mark", &mark.snapshot.load(SeqCst))?;
+    s.run(sql!("after/worked"), &[])?;
     let mut passes = 1;
     while or_rolled_back(s, pass(s, mark))? {
         passes += 1;
@@ -597,9 +594,12 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
     let t = std::time::Instant::now();
     begin(s, "server", "brought up to date", "")?;
     note(t, "-- pass: begin and message");
-    for file in [sql!("after/base"), sql!("after/unit")] {
+    for file in [sql!("after/base"), sql!("after/candidate")] {
         timed(s, file)?;
     }
+    let t = std::time::Instant::now();
+    generated(s, sql!("after/unit"))?;
+    note(t, "generator: the sources and contracts of this pass");
     if s.one::<Base>("SELECT count(*) AS base FROM _gloss_unit", &[])?
         .base
         == 0
@@ -607,8 +607,10 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
         s.run("ROLLBACK", &[])?;
         return Ok(false);
     }
+    let t = std::time::Instant::now();
+    generated(s, sql!("after/fact"))?;
+    note(t, "generator: the metadata of this pass");
     for file in [
-        sql!("after/fact"),
         sql!("after/reads"),
         sql!("after/kept"),
         sql!("after/build_due"),

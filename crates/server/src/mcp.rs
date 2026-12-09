@@ -105,12 +105,11 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 /// a card itself calls. A host shows the card named in `_meta` beside
 /// the conversation; the card's own tools are not offered to the model.
 fn card_tools() -> Vec<Tool> {
-    let none = || object(serde_json::json!({ "type": "object", "properties": {} }));
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions before the person, as a card in the conversation. Write the \
-         questions into `<schema>._gloss.question` first, each in the source or contract it is \
-         about, then call this. A question has its `subjects`, \
+        "Put the open questions of one source or contract before the person, as a card in the \
+         conversation. Write the questions into `<schema>._gloss.question` first, then call this \
+         with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
          MCP describes the form of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \
          \"string\", \"title\": \"…\", \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": \
@@ -122,13 +121,16 @@ fn card_tools() -> Vec<Tool> {
          on each column and says what is missing. Use it for an output and its columns; it needs \
          no form. (3) Neither: the person answers in their own words. Every question lets the \
          person write a remark or say that they do not know, so add no field for that. Write \
-         for a person: no ids. Each answer is their decision in `<schema>._gloss.decision`, and \
-         `gloss.decision` reads those of every schema: `value` \
+         for a person: no ids. Each answer is their decision in `<schema>._gloss.decision`: `value` \
          holds the fields as JSON, or for a proposal what they changed (`drop`, `rename`, \
          `notes`, `missing`); `note` what they wrote beside or in place of that. After the \
          call, end your turn: the person's next message says that they answered. Then read \
-         `gloss.decision` and go on.",
-        none(),
+         `<schema>._gloss.decision` and go on.",
+        object(serde_json::json!({
+            "type": "object",
+            "properties": { "schema": { "type": "string", "description": "The source or contract whose open questions are shown." } },
+            "required": ["schema"]
+        })),
     );
     ask.meta = Some(MetaObject(object(serde_json::json!({
         "ui": { "resourceUri": card::ASK_URI },
@@ -166,26 +168,42 @@ impl LakeMcp {
         let arguments = request.arguments.as_ref().unwrap_or(&none);
         let name: &str = &request.name;
         Some(match name {
-            card::ASK => match card::open_count(&self.lake, &person).await {
-                Ok(0) => CallToolResult::success(vec![ContentBlock::text(
-                    "No question is open. Write the questions into <schema>._gloss.question first.",
-                )]),
-                Ok(open) => match card::unreadable(&self.lake, &person).await {
-                    Ok(unreadable) if !unreadable.is_empty() => {
-                        CallToolResult::error(vec![ContentBlock::text(format!(
-                            "The card cannot show these as written. Write them again:\n{}",
-                            unreadable.join("\n")
-                        ))])
-                    }
-                    _ => CallToolResult::success(vec![ContentBlock::text(format!(
-                        "{open} open questions are before the person in a card. End your turn and \
-                     wait for their message; then read gloss.decision. Where nobody is there to \
-                     answer now, go on with what you stated as your assumption: the questions \
-                     wait in the lake for whoever decides them, and your report names them."
+            card::ASK => {
+                let Some(schema) = arguments.get("schema").and_then(|v| v.as_str()) else {
+                    return Some(CallToolResult::error(vec![ContentBlock::text(
+                        "Say whose questions: `schema` names the source or contract.",
+                    )]));
+                };
+                match card::open_count(&self.lake, &person, schema).await {
+                    Ok(0) => CallToolResult::success(vec![ContentBlock::text(format!(
+                        "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
                     ))]),
-                },
-                Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
-            },
+                    Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
+                        Ok(unreadable) if !unreadable.is_empty() => {
+                            CallToolResult::error(vec![ContentBlock::text(format!(
+                                "The card cannot show these as written. Write them again:\n{}",
+                                unreadable.join("\n")
+                            ))])
+                        }
+                        _ => {
+                            let mut shown = CallToolResult::success(vec![ContentBlock::text(
+                                format!(
+                                    "{open} open questions of {schema} are before the person in a card. End your \
+                                 turn and wait for their message; then read {schema}._gloss.decision. Where \
+                                 nobody is there to answer now, go on with what you stated as your assumption: \
+                                 the questions wait in the lake for whoever decides them, and your report \
+                                 names them."
+                                ),
+                            )]);
+                            // the card reads from this whose questions it shows
+                            shown.structured_content =
+                                Some(serde_json::json!({ "schema": schema }));
+                            shown
+                        }
+                    },
+                    Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+                }
+            }
             card::CARD => {
                 let html = card::fragment(&self.lake, &person, arguments).await;
                 let mut result = CallToolResult::success(vec![ContentBlock::text("shown")]);

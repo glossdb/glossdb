@@ -41,7 +41,7 @@ is a field beside the code.
 | `.filters_broken` | per touched table and stated filter that rows break: `table`, `filter`, `rows` |
 | `.facts_not_understood` | a stated fact whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
 | `.views_broken` | every view above what the call touched that the engine no longer accepts: `view`, `error` |
-| `failed_after_call` | what the server could not do after the call: a load the engine stopped, with `error` |
+| `failed_after_call` | what the server could not do for the sources and contracts it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.result_now('<schema>')` |
 
 A reading call answers with `results`: per statement, its rows.
 
@@ -75,9 +75,11 @@ A reading call answers with `results`: per statement, its rows.
 6. Nothing about the data is cached. The state is the query: now, or as of a snapshot
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
-7. The reads: `gloss.fact_now` (facts with who and why), `gloss.check_state` (each check
-   and its query), `gloss.build_state`, `gloss.column_gone`, `gloss.fact_shape`, `gloss.question_open`,
-   `gloss.term`, `gloss.contract_state`, `gloss.odcs`, `lake.snapshots()`.
+7. The reads. Those about one source or contract take its name: `gloss.fact('<schema>')`
+   (facts with who and why, what each rests on, and a `problem` where one is not
+   understood), `gloss.build_state('<schema>')`, `gloss.question_open('<schema>')`,
+   `gloss.contract_state('<contract>')`, `gloss.odcs('<contract>')`. Over the lake:
+   `gloss.check_state` (each check and its query), `gloss.column_gone`, `lake.snapshots()`.
 8. What only a person knows is a question (`<schema>._gloss.question`), asked in the
    source or contract it is about; their answer a decision there.
 9. After you connect again, read this page again.

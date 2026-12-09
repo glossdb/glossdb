@@ -151,15 +151,17 @@ async fn over_http_a_person_writes_and_reads_and_the_code_is_the_status() {
 async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_under_their_name() {
     let s = served();
     let form = r#"{"properties": {"u": {"type": "string", "enum": ["x", "y"], "default": "x"}}, "required": ["u"]}"#;
+    // one question in each of two schemas, under the same id
     let asked = format!(
-        "CREATE SCHEMA s; INSERT INTO s._gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}')"
+        "CREATE SCHEMA s; INSERT INTO s._gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}');
+         CREATE SCHEMA c; INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('q1', [['c', 'o']], 'and here?')"
     );
     assert_eq!(
         s.post("/write?reason=asked", &asked).await.0,
         StatusCode::OK
     );
-    let card = |arguments: Value| {
-        Request::post("/card/tool")
+    let card = |schema: &str, arguments: Value| {
+        Request::post(format!("/{schema}/ask"))
             .header("content-type", "application/json")
             .header("x-glossdb-actor", "p")
             .body(Body::from(
@@ -167,8 +169,10 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
             ))
             .unwrap()
     };
-    let (_, shown) = s.send(card(json!({"path": "ask", "method": "GET"}))).await;
+    // the card of a schema shows that schema's questions
+    let (_, shown) = s.send(card("s", json!({"method": "GET"}))).await;
     let html = shown["structuredContent"]["html"].as_str().unwrap();
+    assert_eq!(html.matches("<article").count(), 1, "{html}");
     // only a card the server rendered holds the token an answer needs
     let token = html
         .split("name=\"token\" value=\"")
@@ -177,27 +181,58 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .split('"')
         .next()
         .unwrap();
-    let (status, _) = s.send(card(json!({"path": "ask", "method": "POST", "schema_name": "s", "question_id": "q1", "token": token, "f.u": "y"}))).await;
+    let answer = json!({"method": "POST", "question_id": "q1", "token": token, "f.u": "y"});
+    // the token of one schema's question does not answer the other's
+    s.send(card("c", answer.clone())).await;
+    let open = "SELECT (SELECT count(*) FROM gloss.question_open('s')) AS s, (SELECT count(*) FROM gloss.question_open('c')) AS c";
+    let (_, read) = s.post("/read", open).await;
+    assert_eq!(read["results"][0][0], json!({"s": 1, "c": 1}));
+    let (status, _) = s.send(card("s", answer)).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, read) = s.post("/read", "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM gloss.decision d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id; SELECT count(*) AS n FROM gloss.question_open").await;
+    let decided = "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM gloss.rows('s', 'decision') d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id";
+    let (_, read) = s.post("/read", &format!("{decided}; {open}")).await;
     let decision = &read["results"][0][0];
     assert_eq!(decision["author"], "person:p");
     assert_eq!(
         serde_json::from_str::<Value>(decision["value"].as_str().unwrap()).unwrap()["u"],
         "y"
     );
-    assert_eq!(read["results"][1][0]["n"], 0);
+    assert_eq!(read["results"][1][0], json!({"s": 0, "c": 1}));
     // without the token nothing is stored
     let (_, refused) = s
         .send(card(
-            json!({"path": "ask", "method": "POST", "schema_name": "s", "question_id": "q1", "token": "0", "f.u": "x"}),
+            "s",
+            json!({"method": "POST", "question_id": "q1", "token": "0", "f.u": "x"}),
         ))
         .await;
     assert!(refused["structuredContent"]["html"].is_string());
     let (_, read) = s
-        .post("/read", "SELECT count(*) AS n FROM gloss.decision")
+        .post(
+            "/read",
+            "SELECT count(*) AS n FROM gloss.rows('s', 'decision')",
+        )
         .await;
     assert_eq!(read["results"][0][0]["n"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_puts_the_questions_of_one_schema_before_a_person() {
+    let s = served();
+    let asked = "CREATE SCHEMA s; CREATE SCHEMA c; INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('q1', [['c', 'o']], 'right?')";
+    assert_eq!(s.post("/write?reason=asked", asked).await.0, StatusCode::OK);
+    // the card is told whose questions it shows
+    let (failed, answer) = s.tool("ask", json!({"schema": "c"})).await;
+    assert!(!failed);
+    assert_eq!(answer["result"]["structuredContent"]["schema"], "c");
+    // a schema without an open question shows no card
+    let (failed, answer) = s.tool("ask", json!({"schema": "s"})).await;
+    assert!(!failed);
+    assert!(answer["result"]["structuredContent"].is_null());
+    // whose questions must be said
+    assert!(s.tool("ask", json!({})).await.0);
+    // the page of a schema is served at its address
+    let page = Request::get("/c/ask").body(Body::empty()).unwrap();
+    assert_eq!(s.send(page).await.0, StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -210,10 +245,10 @@ async fn a_proposal_shows_an_output_view_column_by_column_with_what_is_stated() 
         s.post("/write?reason=proposed", made).await.0,
         StatusCode::OK
     );
-    let card = Request::post("/card/tool")
+    let card = Request::post("/c/ask")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({"name": "card", "arguments": {"path": "ask", "method": "GET"}}).to_string(),
+            json!({"name": "card", "arguments": {"method": "GET"}}).to_string(),
         ));
     let (_, shown) = s.send(card.unwrap()).await;
     let html = shown["structuredContent"]["html"].as_str().unwrap();
