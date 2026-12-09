@@ -50,10 +50,11 @@ FROM o WHERE o.kind = 'table' AND o.part = '' AND o.schema_name IN (FROM loaded)
 UNION ALL
 -- a fact on something the call changed the definition of (a comment is one) whose property or value the vocabulary
 -- does not know. Rows that came or went state no fact.
-SELECT DISTINCT 'facts_not_understood', concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name),
-       'SELECT concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM gloss.fact(' || gloss.lit(o.schema_name)
-       || ') WHERE problem IS NOT NULL AND [part, object_name] = [' || gloss.lit(o.part) || ', ' || gloss.lit(o.object_name) || '] ORDER BY 1'
-FROM o WHERE o.defined
+-- One read per source or contract, for all of its objects the call defined: the facts of a schema are read once.
+SELECT 'facts_not_understood', o.schema_name,
+       'SELECT concat_ws(''.'', schema_name, nullif(part, ''''), object_name) AS "on", concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM gloss.fact(' || gloss.lit(o.schema_name)
+       || ') WHERE problem IS NOT NULL AND list_contains([' || string_agg(DISTINCT '[' || gloss.lit(o.part) || ', ' || gloss.lit(o.object_name) || ']', ', ') || '], [part, object_name]) ORDER BY 1, 2'
+FROM o WHERE o.defined GROUP BY o.schema_name
 UNION ALL
 -- every view that reads something the call changed the definition of, through any view between: does the engine
 -- still accept it? Rows that came or went break no view. No row is read; only a view it no longer accepts is reported.

@@ -406,7 +406,7 @@ fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State,
                 .push(row(vec![("table", name), ("error", e)])),
             ("facts_not_understood", Ok(rows)) => state.facts_not_understood.extend(
                 rows.iter()
-                    .map(|r| row(vec![("on", name.clone()), ("problem", got(r, "measure"))])),
+                    .map(|r| row(vec![("on", got(r, "on")), ("problem", got(r, "measure"))])),
             ),
             ("views_broken", Err(e)) => state
                 .views_broken
