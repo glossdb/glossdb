@@ -197,28 +197,42 @@ SELECT schema_name, part, object_name, dependent_column AS column_name, basis, m
 UNION ALL
 SELECT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read';
 
--- A built-in alarm, computed when read: a view whose text names a column that a table it reads no longer has
--- (dropped, or renamed), and that was not changed since. From DuckLake's record of columns, the graph and the
--- parser; no data is read. A view that names a column of the same name from another table is listed too.
+-- A built-in alarm, computed when read: a view that reads a column a table no longer has (dropped, or renamed), and
+-- that was not changed since. From DuckLake's record of columns, the graph and the server's reading of the view:
+-- each view over such a table is read with the table's columns as they were, so the column is matched by its table
+-- and not by its name alone. No data is read. Only views that read the table directly; the views above them show
+-- as broken.
 CREATE VIEW gloss.column_gone AS
-WITH gone AS (
-  SELECT o.schema_name, o.part, o.object_name, c.column_name, c.end_snapshot AS snapshot_id,
+WITH gone AS MATERIALIZED (
+  SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_type, c.end_snapshot AS snapshot_id,
          (SELECT n.column_name FROM __ducklake_metadata_lake.ducklake_column n
           WHERE n.table_id = c.table_id AND n.column_id = c.column_id AND n.begin_snapshot = c.end_snapshot) AS renamed_to
   FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
   WHERE c.end_snapshot IS NOT NULL AND c.parent_column IS NULL AND o.live
     AND NOT EXISTS (FROM __ducklake_metadata_lake.ducklake_column l WHERE l.table_id = c.table_id AND l.end_snapshot IS NULL AND l.column_name = c.column_name)),
-names AS (
-  SELECT o.schema_name, o.part, o.object_name, o.snapshot_id AS view_snapshot_id, list(DISTINCT t.value->'column_names'->>-1) AS names
-  FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL,
-       json_tree(json_serialize_sql(v.sql)::JSON) t
-  WHERE o.live AND t.type = 'OBJECT' AND t.value->>'type' = 'COLUMN_REF' GROUP BY ALL)
-SELECT v.schema_name, v.part, v.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
+e AS MATERIALIZED (FROM gloss.edge),
+-- the views over a table that lost a column
+v AS (SELECT DISTINCT o.schema_name, o.part, o.object_name, o.snapshot_id AS view_snapshot_id, w.sql
+      FROM gone g JOIN e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
+      JOIN gloss.object o ON o.live AND o.kind = 'view' AND (o.schema_name, o.part, o.object_name) = (e.schema_name, e.part, e.object_name)
+      JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL),
+-- the columns of what they name: as they are, and those that are gone under the name they had
+k AS (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type}) AS columns
+      FROM (SELECT schema_name, part, object_name, column_name, column_type FROM gloss.column
+            UNION SELECT schema_name, part, object_name, column_name, column_type FROM gone) GROUP BY ALL),
+t AS (SELECT e.schema_name, e.part, e.object_name,
+             to_json(list({'schema_name': k.schema_name, 'part': k.part, 'object_name': k.object_name, 'columns': k.columns}))::VARCHAR AS tables
+      FROM e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
+      SEMI JOIN v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name) GROUP BY ALL),
+a AS MATERIALIZED (SELECT v.schema_name, v.part, v.object_name, v.view_snapshot_id, gloss_lineage(v.sql, t.tables)::JSON AS a
+                   FROM v JOIN t USING (schema_name, part, object_name)),
+used AS (SELECT schema_name, part, object_name, view_snapshot_id, f FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f)
+         UNION SELECT schema_name, part, object_name, view_snapshot_id, r FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r))
+SELECT DISTINCT u.schema_name, u.part, u.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
        g.column_name, g.renamed_to, g.snapshot_id, n.author, n.commit_message AS reason
-FROM gone g JOIN gloss.edge e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
-JOIN names v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name)
+FROM gone g JOIN used u ON (u.f->>'schema_name', u.f->>'part', u.f->>'object_name', u.f->>'column_name') = (g.schema_name, g.part, g.object_name, g.column_name)
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)
-WHERE list_contains(v.names, g.column_name) AND v.view_snapshot_id < g.snapshot_id;
+WHERE u.view_snapshot_id < g.snapshot_id;
 
 -- What of the model nobody stated yet. For each output and each table an output reads: what one row is,
 -- whether it is a fact or a dimension, the kind of a fact. For the columns of an output, which is what people

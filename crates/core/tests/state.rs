@@ -163,6 +163,39 @@ async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_name
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
+    let l = lake();
+    l.source().await;
+    // two tables with a column `v`; one view reads both, one only the table that keeps it
+    l.write(
+        "agent:a",
+        "a second table and two outputs",
+        "CREATE TABLE s.u AS SELECT k, v FROM s.t;
+         CREATE SCHEMA c;
+         CREATE VIEW c.two AS SELECT t.k, t.v AS tv, u.v AS uv FROM s.t t JOIN s.u u ON u.k = t.k;
+         CREATE VIEW c.other AS SELECT t.k, u.v FROM s.t t JOIN s.u u ON u.k = t.k;
+         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "agent:a",
+        "v is no longer delivered",
+        "ALTER TABLE s.t DROP COLUMN v",
+    )
+    .await
+    .unwrap();
+    let named: Vec<String> = l
+        .rows("SELECT object_name FROM gloss.column_gone WHERE schema_name = 'c' AND (in_object, column_name) = ('t', 'v') ORDER BY 1")
+        .await
+        .iter()
+        .map(|r| r["object_name"].as_str().unwrap().to_string())
+        .collect();
+    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is
+    assert_eq!(named, ["filtered", "two"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer() {
     let l = lake();
     l.source().await;
