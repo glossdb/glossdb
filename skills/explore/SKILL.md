@@ -36,7 +36,6 @@ SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND sch
 SELECT part, object_name, column_name, property, value, author, reason, basis FROM gloss.fact('<source>');
 FROM gloss.check_state WHERE schema_name = '<source>';
 FROM gloss.question_open('<source>');
-FROM gloss.build_state('<source>');
 ```
 
 The first read names the sources and contracts there are. What is stated about one,

@@ -438,11 +438,11 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
     )
     .await
     .unwrap();
-    let states = l
-        .rows("FROM gloss.build_state('s') UNION ALL FROM gloss.build_state('c')")
+    // each has its row view, which watches the reference into the other
+    let watched = l
+        .rows("SELECT schema_name FROM gloss.object WHERE live AND part = '_checks' AND object_name IN ('t_checked', 'u_checked')")
         .await;
-    assert_eq!(states.len(), 2);
-    assert!(states.iter().all(|r| r["up_to_date"] == true));
+    assert_eq!(watched.len(), 2);
     // a later load is still read
     l.file("u.csv", "k,t\n1,1\n2,9\n3,3\n");
     l.write(

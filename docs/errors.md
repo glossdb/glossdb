@@ -77,7 +77,7 @@ A reading call answers with `results`: per statement, its rows.
    writing call shows the state of what you touched; read the rest when you need it.
 7. The reads. Those about one source or contract take its name: `gloss.fact('<schema>')`
    (facts with who and why, what each rests on, and a `problem` where one is not
-   understood), `gloss.build_state('<schema>')`, `gloss.question_open('<schema>')`,
+   understood), `gloss.question_open('<schema>')`,
    `gloss.contract_state('<contract>')`, `gloss.odcs('<contract>')`. Over the lake:
    `gloss.check_state` (each check and its query), `gloss.column_gone`, `lake.snapshots()`.
 8. What only a person knows is a question (`<schema>._gloss.question`), asked in the

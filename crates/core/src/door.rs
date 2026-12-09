@@ -55,6 +55,9 @@ pub enum Made {
 /// or contract. `Err`: polyglot does not read the statement, with its words.
 pub fn made(statement: &str) -> Result<Option<Made>, String> {
     let statement = statement.to_string();
+    // FIXME: polyglot is called behind a panic guard here and below, and built with its feature `stacker`: it
+    // overflowed the stack of a worker thread on a nested query in a debug build. A panic reads as "could not be
+    // read". To take out when polyglot reads deep statements without it.
     let parsed = std::panic::catch_unwind(move || parse_one(&statement, DialectType::DuckDB))
         .map_err(|_| "polyglot-sql stopped on this statement".to_string())?
         .map_err(|e| e.to_string())?;

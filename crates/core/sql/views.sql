@@ -227,7 +227,7 @@ FROM gloss.fact(of) WHERE part = '' AND property NOT IN ('decision', 'reason');
 -- The snapshot that last changed what a name stands for: a table's rows, shape or comment, a view's query, the
 -- name coming or going. `caller_snapshot_id` leaves out what the server's runs wrote. Of the lake's snapshots only
 -- those after `since` are read for changes of rows: whoever asks knows that all was up to date then. The metadata
--- in `_gloss` is not among the names: what of it makes a run due is named in gloss.build_state.
+-- in `_gloss` is not among the names: what of it makes a run due is read in the pass (after/unit.sql).
 CREATE MACRO gloss.last_change(since := -1) AS TABLE
 WITH who AS (SELECT snapshot_id, author FROM __ducklake_metadata_lake.ducklake_snapshot_changes),
 named AS (
@@ -245,20 +245,6 @@ SELECT p.schema_name, p.part, n.object_name, arg_max(n.kind, n.begin_snapshot) A
 FROM named n JOIN gloss.schema_path p USING (schema_id) LEFT JOIN touched t USING (id)
 LEFT JOIN who b ON b.snapshot_id = n.begin_snapshot LEFT JOIN who e ON e.snapshot_id = n.end_snapshot
 WHERE p.schema_name <> 'gloss' AND p.part <> '_gloss' GROUP BY p.schema_name, p.part, n.object_name;
-
--- Whether what is stored for a source or a contract is up to date: its last run read a snapshot that is not older
--- than the last change in its own schema (by a person or an agent: a table, a view, a comment, a load asked for,
--- what is stated on the schema) and in what its views read elsewhere.
-CREATE MACRO gloss.build_state(of, since := -1) AS TABLE
-WITH c AS MATERIALIZED (FROM gloss.last_change(since := since)),
-x AS (
-  SELECT (SELECT max(built_snapshot_id) FROM gloss.rows(of, 'run')) AS built_snapshot_id,
-         greatest(coalesce((SELECT max(caller_snapshot_id) FROM c WHERE schema_name = of), 0),
-                  coalesce((SELECT max(snapshot_id) FROM gloss.rows(of, 'schema_comment')), 0),
-                  coalesce((SELECT max(snapshot_id) FROM gloss.rows(of, 'load')), 0),
-                  coalesce((SELECT max(c.snapshot_id) FROM gloss.reads r JOIN c ON (c.schema_name, c.part, c.object_name) = (r.in_schema, r.in_part, r.in_object)
-                            WHERE r.schema_name = of AND r.in_schema <> of), 0)) AS changed_snapshot_id)
-SELECT of AS schema_name, built_snapshot_id, changed_snapshot_id, coalesce(built_snapshot_id >= changed_snapshot_id, false) AS up_to_date FROM x;
 
 -- A contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.
 CREATE MACRO gloss.odcs(of) AS TABLE

@@ -342,25 +342,6 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
     done
 }
 
-/// A schema without its part for the metadata gets it, by DuckLake's record: one made in a way the server did not
-/// see at the door. One transaction, and none where no part is missing.
-fn metadata(s: &Session) -> Result<(), Error> {
-    timed(s, sql!("metadata/due"))?;
-    let t = std::time::Instant::now();
-    let steps = s.read::<Run>(sql!("metadata/parts"), &[])?;
-    note(t, "generator: metadata parts");
-    let t = std::time::Instant::now();
-    if !steps.is_empty() {
-        begin(s, "server", "a schema gets its part for the metadata", "")?;
-        for step in &steps {
-            s.run(&step.run, &[])?;
-        }
-        s.run("COMMIT", &[])?;
-    }
-    note(t, "-- metadata: written");
-    Ok(())
-}
-
 /// The server's work after a committed call, and the state of what the call touched.
 fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State, Vec<Row>), Error> {
     let passes = up_to_date(s, mark)?;
@@ -506,7 +487,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 /// The loop: pass after pass until nothing is outdated. Returns the passes it took.
 pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
     use std::sync::atomic::Ordering::SeqCst;
-    or_rolled_back(s, metadata(s))?;
     s.set("mark", &mark.snapshot.load(SeqCst))?;
     s.run(sql!("after/worked"), &[])?;
     let mut passes = 1;

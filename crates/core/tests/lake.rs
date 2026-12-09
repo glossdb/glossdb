@@ -269,31 +269,6 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_schema_without_its_metadata_gets_it_after_the_call() {
-    let l = lake();
-    l.write("agent:a", "a schema", "CREATE SCHEMA a")
-        .await
-        .unwrap();
-    l.write("agent:a", "its part goes", "DROP SCHEMA a._gloss CASCADE")
-        .await
-        .unwrap();
-    let wrote = l
-        .write(
-            "agent:a",
-            "a load",
-            "INSERT INTO a._gloss.load VALUES ('x')",
-        )
-        .await
-        .unwrap();
-    assert!(wrote.snapshot_id.is_some());
-    assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.rows('a', 'load')")
-            .await[0]["n"],
-        1
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
     let l = lake();
     l.write(
@@ -314,12 +289,20 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
     );
     let loads = l.rows("SELECT note FROM gloss.rows('a', 'load')").await;
     assert_eq!(loads.len(), 1);
-    assert!(l.read("FROM gloss.rows('b', 'load')").await.is_err());
-    let state = l
-        .rows("SELECT schema_name, up_to_date FROM gloss.build_state('a')")
+    // the read that takes the schema and the table named directly give the same rows, also after a row went
+    l.write(
+        "agent:a",
+        "two more, one taken back",
+        "INSERT INTO a._gloss.load VALUES ('y'), ('z'); DELETE FROM a._gloss.load WHERE note = 'x'",
+    )
+    .await
+    .unwrap();
+    let same = l
+        .rows("SELECT (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM gloss.rows('a', 'load')) = (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM a._gloss.load) AS same, (SELECT count(*) FROM a._gloss.load) AS n")
         .await;
-    assert_eq!(state.len(), 1);
-    assert_eq!(state[0]["up_to_date"], true);
+    assert_eq!(same[0]["same"], true);
+    assert_eq!(same[0]["n"], 2);
+    assert!(l.read("FROM gloss.rows('b', 'load')").await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

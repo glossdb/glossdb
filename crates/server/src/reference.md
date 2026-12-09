@@ -390,7 +390,6 @@ Read the rest when you need it. The columns of each read:
 | `gloss.object`: every table and view the lake holds or held (`live`), by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id, live` |
 | `gloss.fact('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
 | `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.build_state('<schema>')`: is what the server built for a source or contract up to date (`changed_snapshot_id` is the last change only while it is not) | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date` |
 | `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract_state('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
 | `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
@@ -449,7 +448,7 @@ written out in the statement, it cannot come from a column of another read.
 
 ```sql read
 FROM gloss.fact('<source>'); FROM gloss.fact('<contract>') WHERE basis = 'assumed'; FROM gloss.fact('<source>') WHERE problem IS NOT NULL;
-FROM gloss.build_state('<source>'); FROM gloss.contract_state('<contract>'); FROM gloss.odcs('<contract>');
+FROM gloss.contract_state('<contract>'); FROM gloss.odcs('<contract>');
 FROM gloss.check_state; FROM gloss.column_gone; FROM gloss.reads;
 SELECT schema_name FROM gloss.schema_path WHERE live AND part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();

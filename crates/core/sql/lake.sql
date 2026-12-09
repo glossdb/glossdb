@@ -31,9 +31,13 @@ FROM (SELECT table_id AS id, 'table' AS kind, arg_max(schema_id, begin_snapshot)
       FROM __ducklake_metadata_lake.ducklake_view GROUP BY 1) o
 JOIN gloss.schema_path p USING (schema_id);
 
--- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`), each with the snapshot that wrote it
--- and its place among the rows written: DuckLake's change feed of the table, which holds only inserts. The schema
--- is named first, and only its table is read.
+-- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
+-- that wrote it and its place among the rows written: the same rows as `SELECT snapshot_id, rowid, * FROM
+-- <schema>._gloss.<table>`, read through DuckLake's change feed because that takes the table's name as a value.
+-- Of each row the last change counts: a deleted row is not among them. The schema is named first, and only its
+-- table is read.
 CREATE MACRO gloss.rows(of, t) AS TABLE
-SELECT of AS schema_name, * EXCLUDE (change_type)
-FROM ducklake_table_changes('lake', gloss.ident(of) || '._gloss', t, TIMESTAMPTZ '1970-01-01', now()) WHERE change_type = 'insert';
+SELECT of AS schema_name, * EXCLUDE (change_type) FROM (
+  FROM ducklake_table_changes('lake', gloss.ident(of) || '._gloss', t, TIMESTAMPTZ '1970-01-01', now())
+  QUALIFY row_number() OVER (PARTITION BY rowid ORDER BY snapshot_id DESC, change_type = 'update_preimage') = 1)
+WHERE change_type IN ('insert', 'update_postimage');

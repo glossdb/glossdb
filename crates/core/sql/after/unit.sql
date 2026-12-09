@@ -1,7 +1,7 @@
 -- The sources and contracts this pass works on: of those it looks at, the ones not up to date that read nothing
 -- which is itself not up to date. Up to date: the last run read a snapshot not older than the last change in the
 -- schema (a table, a view, a comment, a load asked for, what is stated on the schema) and in what its views read
--- elsewhere; gloss.build_state('<schema>') answers the same for one. What the pass does not look at was up to
+-- elsewhere. What the pass does not look at was up to
 -- date at the last finished pass and nothing happened in it since.
 -- Two that read each other do not wait for each other: they are brought up to date in the same pass.
 CREATE OR REPLACE TEMP TABLE _gloss_unit AS

@@ -33,8 +33,8 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
-"Is it current" is one comparison per source and contract (`gloss.build_state('<schema>')`):
-its last run is not older than the last change in its own schema and in what its views
+"Is it current" is one comparison per source and contract, made in the pass
+(`after/unit.sql`): its last run is not older than the last change in its own schema and in what its views
 read elsewhere.
 
 **After a call the server starts from what happened.** DuckLake's record of the snapshots
@@ -71,16 +71,17 @@ sources looks alike there. Schemas and their parts are read from DuckLake's own 
 
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
-it, in the caller's transaction, so the statements after it can write there. After each
-committed call one step reads DuckLake's record: a schema without its part gets it.
+it, in the caller's transaction, so the statements after it can write there. That is
+the only way a schema gets it.
 
 **A read of the metadata names its schema first.** `gloss.rows('<schema>', '<table>')` is
-DuckLake's change feed of one metadata table, which holds only inserts: each row with
-the snapshot that wrote it and its place among the rows. The reads built on it
-(`gloss.fact`, `gloss.question_open`, `gloss.contract_state`, `gloss.odcs`,
-`gloss.build_state`) are macros in `gloss`, one definition each, that take the source or
-contract. The engine takes that name as a literal only, not from a row, so the server
-generates one statement over the schemas of a pass.
+DuckLake's change feed of one metadata table: each row as it stands, with the snapshot
+that wrote it and its place among the rows. It gives the same rows as naming the table
+(`SELECT snapshot_id, rowid, * FROM <schema>._gloss.<table>`); the feed is used because
+it takes the table's name as a value. The reads built on it (`gloss.fact`,
+`gloss.question_open`, `gloss.contract_state`, `gloss.odcs`) are macros in `gloss`, one
+definition each, that take the source or contract. In a pass the server names the tables
+(runs, schema comments, loads), which is faster; the names come from `gloss.metadata()`.
 
 ## The structures
 
@@ -94,7 +95,7 @@ generates one statement over the schemas of a pass.
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
-| Is it current | `snapshots().changes`, the graph, `<schema>._gloss.run` | `gloss.build_state('<schema>')` |
+| Is it current | `snapshots().changes`, the graph, `<schema>._gloss.run` | one statement in the pass (`after/unit.sql`) |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |
 
 The graph is worked out whole, once per question, from the views as they stand; nothing
