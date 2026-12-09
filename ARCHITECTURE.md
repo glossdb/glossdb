@@ -69,6 +69,13 @@ The engine's catalogs name a nested schema by its last part only, so `_build` of
 sources looks alike there. Schemas and their parts are read from DuckLake's own tables
 (`gloss.schema_path`, `gloss.object`).
 
+**polyglot-sql runs on threads of its own.** It calls itself once for each nested part
+of a statement and not every pass of it grows its stack (tobilg/polyglot#602): on the
+thread of a call, a view over 200 branches of `UNION ALL` ended the process. The door
+runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own guard
+on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
+to take out when polyglot reads deep statements on an ordinary stack.
+
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
 it, in the caller's transaction, so the statements after it can write there. That is

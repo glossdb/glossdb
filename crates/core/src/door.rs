@@ -3,6 +3,8 @@
 //! and what a view's query reads column by column. Nothing here runs inside the engine.
 
 use polyglot_sql::expressions::{AlterViewAction, TableRef};
+use std::sync::OnceLock;
+
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
 use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{DialectType, Expression, generate, parse_one};
@@ -54,14 +56,31 @@ pub enum Made {
 /// What the statement made. None for every other statement, for a temporary view and for a view outside a source
 /// or contract. `Err`: polyglot does not read the statement, with its words.
 pub fn made(statement: &str) -> Result<Option<Made>, String> {
-    let statement = statement.to_string();
-    // FIXME: polyglot is called behind a panic guard here and below, and built with its feature `stacker`: it
-    // overflowed the stack of a worker thread on a nested query in a debug build. A panic reads as "could not be
-    // read". To take out when polyglot reads deep statements without it.
-    let parsed = std::panic::catch_unwind(move || parse_one(&statement, DialectType::DuckDB))
-        .map_err(|_| "polyglot-sql stopped on this statement".to_string())?
-        .map_err(|e| e.to_string())?;
-    of(parsed)
+    // the parsed statement is as deep as the statement is nested: it is used and dropped where it was made
+    with_stack(|| of(parse_one(statement, DialectType::DuckDB).map_err(|e| e.to_string())?))?
+}
+
+/// polyglot-sql calls itself once for each nested part of a statement, with about 10 KiB of stack each time, and
+/// not every pass of it grows its stack (tobilg/polyglot#602). On the thread of a call a view over 200 branches of
+/// `UNION ALL` ended the process: a stack that runs out cannot be caught. So polyglot runs on a pool of its own
+/// whose threads have a large stack; there its own guard on depth answers before the stack ends.
+/// FIXME: experimental. To take out when polyglot reads deep statements on an ordinary stack. The library is not
+/// ours: where it panics, the statement is one it cannot read.
+fn with_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .stack_size(256 << 20)
+            .thread_name(|i| format!("glossdb-sql-{i}"))
+            .build()
+            .ok()
+    });
+    let guarded = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    match pool {
+        Some(pool) => pool.install(guarded),
+        None => guarded(),
+    }
+    .map_err(|_| "polyglot-sql stopped on this statement".to_string())
 }
 
 fn of(parsed: Expression) -> Result<Option<Made>, String> {
@@ -123,12 +142,10 @@ fn analysis(query: &str, schema: Option<ValidationSchema>) -> Result<Value, Stri
         dialect: DialectType::DuckDB,
         schema,
     };
-    // the library is not ours: a query it stumbles over is a query it cannot read
-    let query = query.to_string();
-    let read = std::panic::catch_unwind(move || analyze_query(&query, options))
-        .map_err(|_| "polyglot-sql stopped on this query".to_string())?
-        .map_err(|e| e.to_string())?;
-    serde_json::to_value(read).map_err(|e| e.to_string())
+    with_stack(|| {
+        let read = analyze_query(query, options).map_err(|e| e.to_string())?;
+        serde_json::to_value(read).map_err(|e| e.to_string())
+    })?
 }
 
 /// The tables and views a query names, before anything is known about their columns.

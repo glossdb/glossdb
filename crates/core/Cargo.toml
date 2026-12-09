@@ -11,6 +11,7 @@ description = "What glossdb adds to the lake: a call that writes with who and wh
 [dependencies]
 glossdb-engine = { path = "../engine" }
 polyglot-sql = { workspace = true }
+rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
