@@ -2,7 +2,7 @@
 //! ran it. The engine judges whether a statement is right; this reads what a schema or a view statement made,
 //! and what a view's query reads column by column. `functions/lineage.rs` offers the same reading inside the engine.
 
-use polyglot_sql::expressions::{AlterViewAction, TableRef};
+use polyglot_sql::expressions::TableRef;
 use std::sync::OnceLock;
 
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
@@ -54,8 +54,6 @@ pub enum Made {
     Schema(String),
     /// `CREATE VIEW`: the view, and its query as polyglot writes it.
     View { view: Place, query: String },
-    /// `ALTER VIEW … RENAME TO`: the view under its new name.
-    Renamed { from: Place, to: Place },
 }
 
 /// What the statement made. None for every other statement, for a temporary view and for a view outside a source
@@ -143,6 +141,10 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
                     json!({"schema_name": place.schema, "part": place.part, "object_name": place.name,
                                       "column_name": source["column"]})
                 }
+                // polyglot followed the column to a name inside the query and no further: it says so itself
+                None if source["sourceKind"] != "table" => {
+                    json!({"stops_at": written, "column_name": source["column"]})
+                }
                 None => json!({"written": written, "column_name": source["column"]}),
             }
         };
@@ -188,21 +190,6 @@ fn of(parsed: Expression) -> Result<Option<Made>, String> {
             }),
             None => None,
         },
-        Expression::AlterView(altered) => {
-            let Some(from) = Place::named(&altered.name) else {
-                return Ok(None);
-            };
-            altered.actions.iter().find_map(|action| match action {
-                AlterViewAction::Rename(to) => Some(Made::Renamed {
-                    from: from.clone(),
-                    to: Place {
-                        name: to.name.name.clone(),
-                        ..from.clone()
-                    },
-                }),
-                _ => None,
-            })
-        }
         _ => None,
     })
 }
@@ -293,15 +280,4 @@ pub fn reading(
         .collect();
     let schema = serde_json::from_value(json!({ "tables": tables })).map_err(|e| e.to_string())?;
     analysis(query, Some(schema))
-}
-
-/// The tables and views a query names, each as written with its place in the lake: what a later read joins on.
-pub fn reads(names: &[Named]) -> Value {
-    names
-        .iter()
-        .map(|named| match &named.place {
-            Some(place) => json!({"written": named.written, "schema_name": place.schema, "part": place.part, "object_name": place.name}),
-            None => json!({"written": named.written}),
-        })
-        .collect()
 }

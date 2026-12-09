@@ -38,10 +38,6 @@ CREATE MACRO gloss.metadata() AS TABLE FROM (VALUES
   ('decision', MAP {'question_id': 'VARCHAR', 'answer': 'VARCHAR', 'note': 'VARCHAR', 'value': 'JSON'}),
   -- what someone says on a question without deciding it; the question stays open
   ('remark', MAP {'question_id': 'VARCHAR', 'remark': 'VARCHAR'}),
-  -- written by the server at the door, in the caller's transaction: what was read from a view when it was made.
-  -- `statement` as sent; `columns` of the view, from the engine; `reads`: the tables and views its query names,
-  -- each as written and by its place; `reading`: polyglot-sql's analysis of the query
-  ('reading', MAP {'part': 'VARCHAR', 'object_name': 'VARCHAR', 'statement': 'VARCHAR', 'columns': 'JSON', 'reads': 'JSON', 'reading': 'JSON'}),
   -- written by the server: what it did that the lake does not show by itself, and the snapshot it read
   ('result', MAP {'kind': 'VARCHAR', 'part': 'VARCHAR', 'object_name': 'VARCHAR', 'column_name': 'VARCHAR', 'measure': 'VARCHAR',
                   'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'}),

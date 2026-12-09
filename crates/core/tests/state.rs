@@ -627,62 +627,41 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_view_is_read_in_the_call_that_makes_it_and_a_rename_carries_the_reading() {
+async fn a_views_lineage_is_read_when_asked_also_after_a_rename_and_for_a_row_view_of_the_server() {
     let l = lake();
     l.source().await;
-    let made = l
-        .write(
-            "agent:a",
-            "an output over a step",
-            "CREATE SCHEMA c; CREATE SCHEMA c._build;
-             CREATE VIEW c._build.step AS SELECT k, v * 2 AS double FROM s.t WHERE n <> 'x';
-             CREATE VIEW c.o AS SELECT b.k, b.double, t.n FROM c._build.step b JOIN lake.s.t t ON t.k = b.k",
-        )
-        .await
-        .unwrap();
-    // one row per view, written in the caller's snapshot
-    let read = l
-        .rows(
-            "SELECT part, object_name, snapshot_id, statement, columns::VARCHAR AS columns,
-                    list_sort(list_transform(reads::JSON[], lambda r: concat_ws('.', r->>'schema_name', nullif(r->>'part', ''), r->>'object_name'))) AS reads,
-                    (SELECT list(u->>'column' ORDER BY 1) FROM unnest((reading->'projections'->1->'upstream')::JSON[]) x(u)) AS double_from,
-                    (SELECT list(DISTINCT c->>'context' ORDER BY 1) FROM unnest((reading->'columnUses')::JSON[]) x(c)) AS used_in
-             FROM gloss.rows('c', 'reading') ORDER BY part, object_name",
-        )
-        .await;
-    assert_eq!(read.len(), 2);
-    assert_eq!(read[0]["object_name"], "o");
-    assert_eq!(read[0]["snapshot_id"], made.snapshot_id.unwrap());
-    assert_eq!(
-        read[0]["reads"],
-        serde_json::json!(["c._build.step", "s.t"])
-    );
-    assert_eq!(read[0]["used_in"], serde_json::json!(["join"]));
-    assert!(read[0]["columns"].as_str().unwrap().contains("\"double\""));
+    l.write(
+        "agent:a",
+        "an output over a step",
+        "CREATE SCHEMA c; CREATE SCHEMA c._build;
+         CREATE VIEW c._build.step AS SELECT k, v * 2 AS double FROM s.t WHERE n <> 'x';
+         CREATE VIEW c.o AS SELECT b.k, b.double, t.n FROM c._build.step b JOIN lake.s.t t ON t.k = b.k",
+    )
+    .await
+    .unwrap();
+    // nothing was kept of the views when they were made: no table for it
     assert!(
-        read[0]["statement"]
-            .as_str()
-            .unwrap()
-            .starts_with("CREATE VIEW c.o")
+        l.rows("FROM duckdb_tables() WHERE database_name = 'lake' AND table_name = 'reading'")
+            .await
+            .is_empty()
     );
-    assert_eq!(read[1]["object_name"], "step");
-    assert_eq!(read[1]["double_from"], serde_json::json!(["v"]));
-    assert_eq!(read[1]["used_in"], serde_json::json!(["filter"]));
+    let double = |view: &'static str| {
+        let l = &l;
+        async move {
+            l.rows(&format!(
+                "SELECT in_schema || '.' || in_object || '.' || in_column AS source FROM gloss.lineage('c', '{view}') WHERE (column_name, basis) = ('double', 'value')"
+            ))
+            .await
+        }
+    };
+    assert_eq!(double("o").await[0]["source"], "s.t.v");
+    // a renamed view is read under its new name: there is nothing to carry along
     l.write("agent:a", "a better name", "ALTER VIEW c.o RENAME TO out")
         .await
         .unwrap();
-    let carried = l
-        .rows("SELECT object_name, reads::VARCHAR AS reads FROM gloss.rows('c', 'reading') WHERE part = '' ORDER BY rowid")
-        .await;
-    assert_eq!(carried.len(), 2);
-    assert_eq!(carried[1]["object_name"], "out");
-    assert_eq!(carried[1]["reads"], carried[0]["reads"]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
-    let l = lake();
-    l.source().await;
+    assert_eq!(double("out").await[0]["source"], "s.t.v");
+    assert!(double("o").await.is_empty());
+    // a row view the server writes is read like a caller's view
     l.write(
         "agent:a",
         "a filter",
@@ -690,10 +669,11 @@ async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
     )
     .await
     .unwrap();
-    let read = l
-        .rows("SELECT reads->0->>'object_name' AS reads FROM gloss.rows('s', 'reading') WHERE (part, object_name) = ('_checks', 't_checked') ORDER BY rowid DESC LIMIT 1")
+    let checked = l
+        .rows("SELECT count(*) AS columns, count(*) FILTER (basis = 'not read') AS not_read FROM gloss.lineage('s', 't_checked', of_part := '_checks') WHERE in_object = 't'")
         .await;
-    assert_eq!(read[0]["reads"], "t");
+    assert!(checked[0]["columns"].as_i64().unwrap() >= 3, "{checked:?}");
+    assert_eq!(checked[0]["not_read"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -763,7 +743,7 @@ async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_en
         .await
         .unwrap();
     let read = l
-        .rows("SELECT json_array_length(columns) AS columns FROM gloss.rows('c', 'reading') WHERE object_name = 'v200'")
+        .rows("SELECT count(*) AS columns FROM gloss.column WHERE (schema_name, object_name) = ('c', 'v200')")
         .await;
     assert_eq!(read[0]["columns"], 2);
     // deeper than polyglot reads: its own guard answers, and the view does not enter

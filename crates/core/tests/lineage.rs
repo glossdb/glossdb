@@ -199,3 +199,30 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lineage_that_is_not_whole_says_so() {
+    let l = lake();
+    l.source().await;
+    // polyglot follows a column through 64 nested parts and no further: from 65 parts of UNION ALL on it names
+    // a part of the query as the source. The read never answers with less and no word about it
+    let parts = vec!["SELECT k, n FROM s.t"; 65].join(" UNION ALL ");
+    l.write(
+        "agent:a",
+        "a wide view",
+        &format!("CREATE SCHEMA c; CREATE VIEW c.wide AS {parts}"),
+    )
+    .await
+    .unwrap();
+    let read = l
+        .rows("SELECT column_name, basis, in_object FROM gloss.lineage('c', 'wide') ORDER BY ALL")
+        .await;
+    for column in ["k", "n"] {
+        let of: Vec<_> = read.iter().filter(|r| r["column_name"] == column).collect();
+        let whole = of
+            .iter()
+            .any(|r| r["basis"] == "value" && r["in_object"] == "t");
+        let said = of.iter().any(|r| r["basis"] == "not read");
+        assert!(whole || said, "{column} in {read:?}");
+    }
+}

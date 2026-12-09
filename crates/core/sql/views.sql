@@ -119,7 +119,7 @@ SELECT schema_name, part, object_name, schema_name, part, object_name FROM gloss
 -- no column name, the columns that decide which rows the view has (`basis` 'rows', `made_by`: join, filter, group, …).
 -- A source is named by its place in the lake. The server's function `gloss_lineage` reads the view's text as
 -- DuckLake keeps it, given the columns of what the view names. A view it cannot read has one row, `basis` 'not read',
--- with the reason in `made_by`.
+-- with the reason in `made_by`; so has a column it could follow only to a name inside the query.
 CREATE MACRO gloss.hop(ids) AS TABLE
 WITH v AS (SELECT o.schema_name, o.part, o.object_name, w.sql
            FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL
@@ -140,12 +140,19 @@ UNION ALL
 SELECT schema_name, part, object_name, '', 'rows', r->>'used_in', r->>'schema_name', r->>'part', r->>'object_name', r->>'column_name'
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'schema_name' IS NOT NULL
 UNION ALL
-SELECT schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL;
+SELECT schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL
+UNION ALL
+SELECT DISTINCT schema_name, part, object_name, c->>'name', 'not read', 'the lineage stops at ' || (f->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
+FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'stops_at' IS NOT NULL
+UNION ALL
+SELECT DISTINCT schema_name, part, object_name, '', 'not read', 'the lineage stops at ' || (r->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'stops_at' IS NOT NULL;
 
 -- Where a view's columns come from: for each output column the columns of tables its value is made from, through
 -- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
 -- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
--- `hops`: the views on the shortest way. A view on the way that could not be read is listed, `basis` 'not read'.
+-- `hops`: the views on the shortest way. A view on the way that could not be read, or a column of one, is listed with
+-- `basis` 'not read': the view in `in_schema`, `in_part`, `in_object`, the reason in `in_column`.
 -- For a view in a part: gloss.lineage('<schema>', '<view>', of_part := '_checks').
 CREATE MACRO gloss.lineage(of, of_view, of_part := '') AS TABLE
 WITH RECURSIVE h AS MATERIALIZED (FROM gloss.hop((
@@ -166,7 +173,7 @@ SELECT w.column_name, w.basis, w.in_schema, w.in_part, w.in_object, w.in_column,
 FROM w JOIN gloss.object o ON o.live AND o.kind = 'table' AND (o.schema_name, o.part, o.object_name) = (w.in_schema, w.in_part, w.in_object)
 GROUP BY ALL
 UNION ALL
-SELECT '', 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read';
+SELECT column_name, 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read';
 
 -- What rests on a column of a table: the columns of views whose value is made from it, through every view between
 -- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
@@ -188,7 +195,7 @@ w AS (
   WHERE w.hops < 100)
 SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(hops) AS hops FROM w GROUP BY ALL
 UNION ALL
-SELECT schema_name, part, object_name, '', 'not read', NULL FROM h WHERE basis = 'not read';
+SELECT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read';
 
 -- A built-in alarm, computed when read: a view whose text names a column that a table it reads no longer has
 -- (dropped, or renamed), and that was not changed since. From DuckLake's record of columns, the graph and the

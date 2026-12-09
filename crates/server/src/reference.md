@@ -163,10 +163,8 @@ A top-level schema is a source or a data contract. Say which in its
 - `<schema>._gloss` holds what the lake keeps about this one source or contract and
   the engine has no place for: what is stated on the schema itself (`schema_comment`),
   its loads (`load`), the questions about it and their answers (`question`, `decision`,
-  `remark`), what the server read from each of its views when the view was made
-  (`reading`: the statement as you sent it, the view's columns, the tables and views
-  its query names, and per output column the columns it comes from), and what the
-  server did for it (`result`, `run`). The server adds it in
+  `remark`), and what the server did for it (`result`, `run`). What a view reads,
+  column by column, is not kept there: `gloss.lineage` works it out when you ask. The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
   `gloss.rows('<schema>', '<table>')` reads one of these tables with each row's
@@ -400,7 +398,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.result_now('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
 | `gloss.rows('<schema>', '<table>')`: one table of `<schema>._gloss` with who wrote each row | `schema_name, snapshot_id, rowid`, then the table's columns |
 | `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
-| `gloss.lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
+| `gloss.lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row with `basis` `not read` names a view on the way, or a column of it, that the server could not follow, with the reason in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
 | `gloss.dependent('<schema>', '<table>', '<column>')`: what rests on a column of a table: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`) | `schema_name, part, object_name, column_name, basis, hops` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 

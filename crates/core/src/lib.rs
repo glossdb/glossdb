@@ -58,7 +58,6 @@ pub struct Statement {
     pub text: String,
     pub transaction: bool,
     pub creates: bool,
-    pub alters: bool,
 }
 fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
     let pieces = db.pieces(text)?.into_iter();
@@ -67,7 +66,6 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
             text,
             transaction: kind == glossdb_engine::StatementType::Transaction,
             creates: kind == glossdb_engine::StatementType::Create,
-            alters: kind == glossdb_engine::StatementType::Alter,
         })
         .collect())
 }
@@ -90,13 +88,9 @@ struct Column {
 
 /// What the server does for a statement the engine has just run, in the same transaction. A new source or
 /// contract gets its part for the metadata about it, so the statements after this one may write there. A view
-/// is read: what its query reads, column by column, is kept in that metadata; a renamed view takes its reading
-/// along. `Err` holds why a view could not be read.
-fn at_the_door(
-    s: &Session,
-    made: door::Made,
-    statement: &str,
-) -> Result<Result<(), String>, Error> {
+/// is read, to see that its lineage can be read later; nothing of the reading is kept. `Err` holds why a view could
+/// not be read.
+fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Error> {
     match made {
         door::Made::Schema(schema) => {
             s.set("schema_name", &schema.as_str())?;
@@ -123,24 +117,9 @@ fn at_the_door(
                         .collect(),
                 );
             }
-            let reading = match door::reading(&query, &names, &columns) {
-                Ok(reading) => reading,
-                Err(why) => return Ok(Err(why)),
-            };
-            s.set("schema_name", &view.schema.as_str())?;
-            s.set("part", &view.part.as_str())?;
-            s.set("object_name", &view.name.as_str())?;
-            s.set("statement", &statement.trim())?;
-            s.set("reads", &door::reads(&names).to_string().as_str())?;
-            s.set("reading", &reading.to_string().as_str())?;
-            generated(s, sql!("door/reading"))?;
-        }
-        door::Made::Renamed { from, to } if ![OWN, "main"].contains(&from.schema.as_str()) => {
-            s.set("schema_name", &from.schema.as_str())?;
-            s.set("part", &from.part.as_str())?;
-            s.set("from_name", &from.name.as_str())?;
-            s.set("object_name", &to.name.as_str())?;
-            generated(s, sql!("door/renamed"))?;
+            if let Err(why) = door::reading(&query, &names, &columns) {
+                return Ok(Err(why));
+            }
         }
         _ => {}
     }
@@ -246,12 +225,12 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
             e.statement = Some(i + 1);
             e
         };
-        // polyglot reads a statement that creates or alters; the engine judges it first, and its error is the
+        // polyglot reads a statement that creates; the engine judges it first, and its error is the
         // answer. What the engine accepts and creates something enters only when polyglot read it
-        let read = (statement.creates || statement.alters).then(|| door::made(&statement.text));
+        let read = statement.creates.then(|| door::made(&statement.text));
         rows.push(s.run(&statement.text, &[]).map_err(at)?);
         let not_read = match read {
-            Some(Ok(Some(made))) => at_the_door(s, made, &statement.text)
+            Some(Ok(Some(made))) => at_the_door(s, made)
                 .map_err(at)?
                 .err()
                 .map(|why| format!("{why}\n{NOT_READ}")),
@@ -522,7 +501,7 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
             // a row view the server wrote is read like a caller's view
             if step.kind == "filters"
                 && let Some(why) = match door::made(&step.run) {
-                    Ok(Some(made)) => at_the_door(s, made, &step.run)?.err(),
+                    Ok(Some(made)) => at_the_door(s, made)?.err(),
                     Ok(None) => None,
                     Err(why) => Some(why),
                 }
