@@ -123,7 +123,19 @@ const PAGE_HOST: &str = r#"globalThis.ExtApps = { App: class {
 } };"#;
 
 /// The card of a source or contract as a page of its own: `/<schema>/ask`.
-async fn card_page(axum::extract::Path(schema): axum::extract::Path<String>) -> Response {
+async fn card_page(
+    State(lake): State<Arc<Lake>>,
+    axum::extract::Path(schema): axum::extract::Path<String>,
+) -> Response {
+    // a page for a source or contract the lake holds; any other address is not found
+    let there = format!(
+        "SELECT 1 AS there FROM gloss.schema_path WHERE live AND part = '' AND schema_name = {}",
+        card::quoted(&schema)
+    );
+    match card::rows(&lake, "", &there).await {
+        Ok(found) if !found.is_empty() => {}
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    }
     let host = format!(
         "globalThis.CARD_SCHEMA = {};\n{PAGE_HOST}",
         serde_json::Value::String(schema)

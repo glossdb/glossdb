@@ -233,6 +233,9 @@ async fn an_agent_puts_the_questions_of_one_schema_before_a_person() {
     // the page of a schema is served at its address
     let page = Request::get("/c/ask").body(Body::empty()).unwrap();
     assert_eq!(s.send(page).await.0, StatusCode::OK);
+    // and no page where the lake holds no such schema
+    let none = Request::get("/nope/ask").body(Body::empty()).unwrap();
+    assert_eq!(s.send(none).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test(flavor = "multi_thread")]
