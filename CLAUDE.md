@@ -30,13 +30,13 @@ one sentence on what it is and why the product needs it.
 
 ## Who decides what
 
-- **The project lead**: the architecture, the dependencies and the ecosystem, any new
-  structure in the core, how the server works.
-- **Claude**: the data engineering the product carries: the skills, the served page
-  and the vocabulary (`gloss.vocabulary`). They are written from the practice of the
-  trade, concretely, with statements that run, and are built, tested and committed
-  without asking. What goes to the lead is a result, or a question about the
-  architecture.
+- **The project lead**: the architecture, the dependencies and the ecosystem.
+- **Claude**: the implementation inside the architecture: the SQL, the Rust, how the
+  server's work is cut into steps, what it costs. And the data engineering the product
+  carries: the skills, the served page and the vocabulary (`gloss.vocabulary`), written
+  from the practice of the trade, concretely, with statements that run. Both are built,
+  measured, tested and committed without asking. What goes to the lead is a result, or
+  a question about the architecture.
 - When runs keep showing the same thing, find the cause across the runs before the
   next run and before reporting.
 
@@ -77,8 +77,9 @@ One user, one process. Nothing is built for calls at the same moment
 or for several processes: no queue, no lock, no retry of ours. The
 engine keeps connections apart and its error is the answer.
 
-SQL lives in `.sql` files; a step is one set-based statement; what
-steps share is in temporary tables under the prefix `_gloss_`.
+SQL lives in `.sql` files. A question takes as many steps as it needs;
+what steps share is in temporary tables under the prefix `_gloss_`, or
+is handed from one statement to the next by Rust.
 
 ## How we work
 
@@ -91,8 +92,8 @@ steps share is in temporary tables under the prefix `_gloss_`.
   `.claude/plans/plan.md`. A step's first commit deletes the tests of
   what changes; it ends with the feature working as an agent or a
   person uses it.
-- **Stuck means stop and ask.** No mechanism is added to get past a
-  finding. Say what was found and what was tried.
+- **Stuck means find the cause.** No mechanism is added to get past a
+  finding.
 - **Later goes to an issue.** A gap or an idea the step does not
   need is written to an issue on GitHub under the milestone, with what
   was measured, not built.
