@@ -152,7 +152,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     let s = served();
     let form = r#"{"properties": {"u": {"type": "string", "enum": ["x", "y"], "default": "x"}}, "required": ["u"]}"#;
     let asked = format!(
-        "INSERT INTO gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}')"
+        "CREATE SCHEMA s; INSERT INTO s._gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}')"
     );
     assert_eq!(
         s.post("/write?reason=asked", &asked).await.0,
@@ -177,7 +177,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .split('"')
         .next()
         .unwrap();
-    let (status, _) = s.send(card(json!({"path": "ask", "method": "POST", "question_id": "q1", "token": token, "f.u": "y"}))).await;
+    let (status, _) = s.send(card(json!({"path": "ask", "method": "POST", "schema_name": "s", "question_id": "q1", "token": token, "f.u": "y"}))).await;
     assert_eq!(status, StatusCode::OK);
     let (_, read) = s.post("/read", "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM gloss.decision d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id; SELECT count(*) AS n FROM gloss.question_open").await;
     let decision = &read["results"][0][0];
@@ -190,7 +190,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     // without the token nothing is stored
     let (_, refused) = s
         .send(card(
-            json!({"path": "ask", "method": "POST", "question_id": "q1", "token": "0", "f.u": "x"}),
+            json!({"path": "ask", "method": "POST", "schema_name": "s", "question_id": "q1", "token": "0", "f.u": "x"}),
         ))
         .await;
     assert!(refused["structuredContent"]["html"].is_string());
@@ -205,7 +205,7 @@ async fn a_proposal_shows_an_output_view_column_by_column_with_what_is_stated() 
     let s = served();
     let made = "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT, n VARCHAR); CREATE SCHEMA c; \
                 CREATE VIEW c.o AS SELECT a, n FROM s.t; COMMENT ON COLUMN c.o.n IS '{\"description\": \"d\"}'; \
-                INSERT INTO gloss.question (question_id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
+                INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
     assert_eq!(
         s.post("/write?reason=proposed", made).await.0,
         StatusCode::OK

@@ -35,7 +35,7 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
   columns, names and types. It costs nothing to make and to change, so
   the proposal is the view itself.
 - **Its terms are stated facts**, each where it belongs: in
-  `gloss.schema_comment` what holds for the whole contract (purpose,
+  `<contract>._gloss.schema_comment` what holds for the whole contract (purpose,
   owner), on a view what one row is and its key, on a column what it
   means and the filters it must hold. `gloss.term` lists them with what
   each rests on: `decided` (a person's decision), `measured` (a filter
@@ -97,12 +97,12 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
    output, each column.
 
 ```sql
-INSERT INTO gloss.question (question_id, subjects, question, proposal)
+INSERT INTO <contract>._gloss.question (question_id, subjects, question, proposal)
 VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the output you need?>', '<contract>.<output>');
 ```
 
 4. **State what was agreed.** When the owner has answered, read their
-   decisions (`gloss.decision`: `value` holds the fields or what they
+   decisions (`<contract>._gloss.decision`: `value` holds the fields or what they
    changed, `note` what they wrote beside them) and write each comment
    again as agreed, with the decision it rests on:
    `"decision": "<question id>"`. Where the answer changes a column or

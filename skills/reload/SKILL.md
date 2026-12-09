@@ -36,7 +36,7 @@ not understand it.
 ## Load, and read the answer
 
 ```sql
-INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
+INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
 The answer is the state of the contract on this delivery, computed now:

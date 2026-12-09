@@ -29,16 +29,16 @@ async fn a_source_that_is_appended_keeps_the_rows_it_had() {
     let l = lake();
     let file = l.file("r.csv", "k,v\n1,10\n");
     l.write("agent:a", "an appended source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
-         CREATE SCHEMA r; CREATE SCHEMA r._build;
+        "CREATE SCHEMA r;
+         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}'); CREATE SCHEMA r._build;
          CREATE VIEW r._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"]}}';
-         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
     l.file("r.csv", "k,v\n2,20\n");
     l.write(
         "person:p",
         "a delivery",
-        "INSERT INTO gloss.load VALUES ('r', 'second')",
+        "INSERT INTO r._gloss.load VALUES ('second')",
     )
     .await
     .unwrap();
@@ -50,16 +50,16 @@ async fn a_patch_changes_and_adds_rows_and_keeps_the_rows_its_file_does_not_hold
     let l = lake();
     let file = l.file("r.csv", "k,v\n1,10\n2,20\n");
     l.write("agent:a", "a patched source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"patch\"}}}}');
-         CREATE SCHEMA r; CREATE SCHEMA r._build;
+        "CREATE SCHEMA r;
+         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"patch\"}}}}'); CREATE SCHEMA r._build;
          CREATE VIEW r._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
     l.file("r.csv", "k,v\n2,25\n3,30\n");
     l.write(
         "person:p",
         "a delivery",
-        "INSERT INTO gloss.load VALUES ('r', 'second')",
+        "INSERT INTO r._gloss.load VALUES ('second')",
     )
     .await
     .unwrap();
@@ -73,11 +73,11 @@ async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
     let l = lake();
     let file = l.file("r.csv", "k,v\n7,1\n7,2\n");
     let answer = l.write("agent:a", "a source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
-         CREATE SCHEMA r; CREATE SCHEMA r._build;
+        "CREATE SCHEMA r;
+         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA r._build;
          CREATE VIEW r._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
     assert_eq!(answer.failed_after_call.len(), 1);
     // the error names the read that lists the keys, and that read runs as it stands
     let error = answer.failed_after_call[0]["error"].as_str().unwrap();
@@ -146,7 +146,7 @@ async fn a_file_is_read_on_a_load_or_when_the_build_view_changes_not_on_a_commen
 async fn a_call_that_records_a_question_starts_no_work() {
     let l = lake();
     l.source().await;
-    let answer = l.write("agent:a", "only a person knows", "INSERT INTO gloss.question (question_id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
+    let answer = l.write("agent:a", "only a person knows", "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
     assert_eq!(answer.passes, 1);
     assert_eq!(
         l.rows("SELECT count(*) AS n FROM gloss.question_open")
@@ -156,7 +156,7 @@ async fn a_call_that_records_a_question_starts_no_work() {
     l.write(
         "person:p",
         "decided",
-        "INSERT INTO gloss.decision (question_id, answer) VALUES ('q1', 'u')",
+        "INSERT INTO s._gloss.decision (question_id, answer) VALUES ('q1', 'u')",
     )
     .await
     .unwrap();
@@ -239,16 +239,16 @@ async fn an_appended_source_shows_a_key_that_repeats_in_its_row_view() {
     let l = lake();
     let file = l.file("r.csv", "k,v\n1,10\n");
     l.write("agent:a", "an appended source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('r', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}');
-         CREATE SCHEMA r; CREATE SCHEMA r._build; CREATE SCHEMA r._checks;
+        "CREATE SCHEMA r;
+         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}'); CREATE SCHEMA r._build; CREATE SCHEMA r._checks;
          CREATE VIEW r._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('r', 'first')")).await.unwrap();
+         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
     let again = l
         .write(
             "person:p",
             "the same file once more",
-            "INSERT INTO gloss.load VALUES ('r', 'second')",
+            "INSERT INTO r._gloss.load VALUES ('second')",
         )
         .await
         .unwrap();
@@ -267,16 +267,16 @@ async fn a_table_of_its_key_alone_takes_a_full_delivery() {
     let l = lake();
     let file = l.file("l.csv", "a,b\n1,10\n2,20\n");
     l.write("agent:a", "a link table", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
-         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+        "CREATE SCHEMA s;
+         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
          CREATE VIEW s._build.l AS FROM read_csv('{file}');
          COMMENT ON VIEW s._build.l IS '{{\"table\": [\"s\", \"l\"], \"key\": [\"a\", \"b\"]}}';
-         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     l.file("l.csv", "a,b\n1,10\n3,30\n");
     l.write(
         "person:p",
         "a delivery",
-        "INSERT INTO gloss.load VALUES ('s', 'second')",
+        "INSERT INTO s._gloss.load VALUES ('second')",
     )
     .await
     .unwrap();
@@ -337,18 +337,18 @@ async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and
     let l = lake();
     let file = l.file("n.csv", "k,v\n1,1\n2,2\n");
     l.write("agent:a", "a source", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
-         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+        "CREATE SCHEMA s;
+         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
          CREATE VIEW s._build.n AS FROM read_csv('{file}');
          COMMENT ON VIEW s._build.n IS '{{\"table\": [\"s\", \"n\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     // whole numbers again, and a value the column holds as it is: both load
     l.file("n.csv", "k,v\n1,1\n2,5\n");
     let said = l
         .write(
             "person:p",
             "a delivery",
-            "INSERT INTO gloss.load VALUES ('s', 'second')",
+            "INSERT INTO s._gloss.load VALUES ('second')",
         )
         .await
         .unwrap();
@@ -358,7 +358,7 @@ async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and
         .write(
             "person:p",
             "a delivery",
-            "INSERT INTO gloss.load VALUES ('s', 'third')",
+            "INSERT INTO s._gloss.load VALUES ('third')",
         )
         .await
         .unwrap();
@@ -394,11 +394,11 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
     l.source().await;
     let file = l.file("u.csv", "k,t\n1,1\n2,9\n");
     l.write("agent:a", "a second source, each referencing the other", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}');
-         CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
          CREATE VIEW c._build.u AS FROM read_csv('{file}');
          COMMENT ON VIEW c._build.u IS '{{\"table\": [\"c\", \"u\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('c', 'first')")).await.unwrap();
+         INSERT INTO c._gloss.load VALUES ('first')")).await.unwrap();
     l.write(
         "agent:a",
         "each references the other",
@@ -414,7 +414,7 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
     l.write(
         "person:p",
         "a delivery",
-        "INSERT INTO gloss.load VALUES ('c', 'second')",
+        "INSERT INTO c._gloss.load VALUES ('second')",
     )
     .await
     .unwrap();
@@ -432,11 +432,11 @@ async fn the_read_a_load_names_runs_for_a_table_whose_name_holds_a_dot() {
     let l = lake();
     let file = l.file("t.csv", "k,n\n1,a\n2,b\n");
     l.write("agent:a", "a source is set up", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
-         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+        "CREATE SCHEMA s;
+         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
          CREATE VIEW s._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t.x\"], \"key\": [\"k\"]}}';
-         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     let answer = l.load("k,n\n1,a\n2,b\n3,c\n").await;
     let changed = &answer.state_after_call.load_changed;
     assert_eq!(changed[0]["rows_came"], 1, "{changed:?}");
@@ -454,11 +454,11 @@ async fn a_key_stated_twice_in_another_order_does_not_rewrite_the_row_view_again
     let l = lake();
     let file = l.file("t.csv", "k,n\n1,a\n2,b\n");
     l.write("agent:a", "a source is set up", &format!(
-        "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
-         CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+        "CREATE SCHEMA s;
+         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
          CREATE VIEW s._build.t AS FROM read_csv('{file}');
          COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\", \"n\"]}}';
-         INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap();
+         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     l.write(
         "agent:a",
         "the key again, on the table",

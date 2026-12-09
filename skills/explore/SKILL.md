@@ -33,7 +33,7 @@ Read before you load. Another session may have done the work.
 
 ```sql read
 SELECT schema_name, comment FROM gloss.schema_comment;
-SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND schema_name <> 'gloss';
+SELECT schema_name, part, object_name, kind FROM gloss.object WHERE live AND schema_name <> 'gloss' AND part <> '_gloss';
 SELECT schema_name, count(DISTINCT object_name) AS objects, count(*) AS facts FROM gloss.fact_now GROUP BY ALL;
 SELECT part, object_name, column_name, property, value, author, reason FROM gloss.fact_now WHERE schema_name = '<source>';
 FROM gloss.check_state;
@@ -105,5 +105,5 @@ the rest, so measure it and state what you measured.
 Your reading of each source and what it rests on, what the sources can give for the
 output that was asked for, and what is unclear. What neither the data nor a document
 settles, and a result someone relies on changes with, goes into the lake as a question
-(`gloss.question`), with the columns it concerns and what the data shows. The rest of
+(`<source>._gloss.question`), with the columns it concerns and what the data shows. The rest of
 your reading becomes stated facts when the source is loaded (the skill `build`).

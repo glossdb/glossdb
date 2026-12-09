@@ -120,6 +120,14 @@ impl Session {
         Ok(self.query(sql, params)?.drain()?)
     }
 
+    /// Each statement of a file, in order.
+    pub fn script(&self, file: &str) -> Result<(), Error> {
+        for statement in self.conn.parse_inspect(file)? {
+            self.run(statement?.get_text()?, &[])?;
+        }
+        Ok(())
+    }
+
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
         let mut all = usize::MAX;
@@ -207,11 +215,11 @@ pub struct Limits {
     pub answer_chars: usize,
 }
 
-/// What the server keeps in the lake for itself: a schema, and the SQL files that fill it once, in a new lake.
-/// The schema's name is the server's, not a caller's value.
+/// What the server keeps in the lake for itself: a schema, and what fills it once, in a new lake, in one
+/// transaction. The schema's name is the server's, not a caller's value.
 pub struct Own<'a> {
     pub schema: &'a str,
-    pub files: &'a [&'a str],
+    pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
 }
 
 /// The instance drops before the environment: field order.
@@ -283,11 +291,7 @@ impl Db {
                 &[],
             )?;
             session.run("BEGIN", &[])?;
-            for file in own.files {
-                for statement in session.conn.parse_inspect(file)? {
-                    session.run(statement?.get_text()?, &[])?;
-                }
-            }
+            (own.fill)(&session)?;
             session.run(
                 "CALL lake.set_commit_message('glossdb', 'a new lake gets the server''s own schema')",
                 &[],

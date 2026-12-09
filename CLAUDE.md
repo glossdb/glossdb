@@ -18,7 +18,7 @@ what was measured; this file says how we work on it.
 | the issues on GitHub, milestone `v0.4.0` | known gaps and ideas for later; none gets a first step before it is picked |
 | `crates/engine` | DuckDB and the lake: the session, typed reads, the error with its five codes |
 | `crates/core` | a call, writing or reading; the server's work after a writing call; the answer |
-| `crates/core/sql` | every statement of ours, in `.sql` files: our tables, the views and macros, one file per step |
+| `crates/core/sql` | every statement of ours, in `.sql` files: the vocabulary, the metadata's tables per schema, the views and macros, one file per step |
 | `crates/core/tests` | the walk: one test per scenario of the design |
 | `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the page served to agents (`src/reference.md`) |
 | `skills/` | the product skills served to agents |
@@ -33,7 +33,7 @@ one sentence on what it is and why the product needs it.
 - **The project lead**: the architecture, the dependencies and the ecosystem, any new
   structure in the core, how the server works.
 - **Claude**: the data engineering the product carries: the skills, the served page
-  and the property list (the metadata). They are written from the practice of the
+  and the vocabulary (`gloss.vocabulary`). They are written from the practice of the
   trade, concretely, with statements that run, and are built, tested and committed
   without asking. What goes to the lead is a result, or a question about the
   architecture.

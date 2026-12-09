@@ -46,6 +46,9 @@ serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 # (ducklake) is DuckDB's own loadable file. Nothing of ours is loaded
 # into the engine.
 duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet", "bundled-icu"] }
+# Reads a caller's statement at the door, in Rust, before our own work on it: which schema it made here. Nothing
+# of it runs inside the engine.
+polyglot-sql = { version = "0.14.5", default-features = false, features = ["dialect-duckdb"] }
 axum = "0.8"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
 minijinja = { version = "3.1", features = ["fuel", "serde"] }

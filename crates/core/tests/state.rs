@@ -81,8 +81,8 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
             "agent:a",
             "an output",
             "
-        INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-        CREATE SCHEMA c; CREATE SCHEMA c._checks;
+        CREATE SCHEMA c;
+        INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE SCHEMA c._checks;
         CREATE VIEW c.out AS SELECT k, n, v FROM s.t;
         COMMENT ON VIEW c.out IS '{\"grain\": \"one k\", \"key\": [\"k\"]}';
         COMMENT ON COLUMN c.out.v IS '{\"required\": true}'",
@@ -162,7 +162,7 @@ async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_name
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_refused_a_fact_the_property_list_does_not_know_is_in_the_answer() {
+async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer() {
     let l = lake();
     l.source().await;
     let words = l
@@ -407,8 +407,8 @@ async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() 
     l.write(
         "agent:a",
         "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
          COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}'",
     )
     .await
@@ -432,8 +432,8 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
     l.write(
         "agent:a",
         "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}');
          CREATE VIEW c.o AS SELECT k::BIGINT AS k, 'a' AS code, 1.5::DOUBLE AS amount, DATE '2020-01-01' AS d FROM s.t;
          COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}';
          COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\", \"codes\": {\"b\": \"second\"}, \"role\": \"dimension\"}';
@@ -484,8 +484,8 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_rea
     l.write(
         "agent:a",
         "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, v FROM s.t;
          COMMENT ON VIEW c.o IS '{\"grain\": \"one row per k\", \"role\": \"fact\"}';
          COMMENT ON COLUMN c.o.k IS '{\"role\": \"key\"}';
          COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}'",
@@ -519,8 +519,8 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     l.write(
         "agent:a",
         "an output",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
          COMMENT ON COLUMN c.o.draft IS '{\"description\": \"a draft\"}';
          COMMENT ON COLUMN c.o.code IS '{\"description\": \"a code\"}'",
     )
@@ -597,14 +597,14 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
     l.write(
         "agent:a",
         "a question",
-        "INSERT INTO gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't']], 'which?')",
+        "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't']], 'which?')",
     )
     .await
     .unwrap();
     l.write(
         "person:p",
         "not mine",
-        "INSERT INTO gloss.remark VALUES ('q', 'I do not know; ask whoever keeps the source')",
+        "INSERT INTO s._gloss.remark VALUES ('q', 'I do not know; ask whoever keeps the source')",
     )
     .await
     .unwrap();
@@ -617,7 +617,7 @@ async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
     l.write(
         "person:o",
         "decided",
-        "INSERT INTO gloss.decision (question_id, answer) VALUES ('q', 'confirmed')",
+        "INSERT INTO s._gloss.decision (question_id, answer) VALUES ('q', 'confirmed')",
     )
     .await
     .unwrap();

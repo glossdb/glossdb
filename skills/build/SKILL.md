@@ -59,7 +59,7 @@ Everything has its place:
    it shows the sources as they stand.
 3. **Whatever shapes a value is a stated fact.** A unit, which rows are in and which
    are out, a mapping: state it on the column or view it belongs to, with a property
-   of `gloss.property`; add a row there for a property of your own. Where you fill a
+   of `gloss.vocabulary`; add a row there for a property of your own. Where you fill a
    column from another table, measure first that the two hold the same values. Where
    the sources do not deliver a value, say so and ask where it comes from. No rule
    lives in a query alone.
@@ -101,8 +101,8 @@ Everything has its place:
 ## When a person has answered
 
 ```sql read
-SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
-FROM gloss.decision d JOIN gloss.question q USING (question_id);
+SELECT schema_name, question_id, q.subjects, q.question, d.answer, d.value, d.note
+FROM gloss.decision d JOIN gloss.question q USING (schema_name, question_id);
 ```
 
 Where an answer corrects your assumption, change the stated fact, and

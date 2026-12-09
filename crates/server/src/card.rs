@@ -91,6 +91,11 @@ pub fn page(host: Option<&str>) -> String {
 
 /// What a form of the card must send back for its answer to count: only
 /// a card the server rendered holds it.
+/// A question as the card names it: the schema it was asked in and its id there.
+fn asked(schema: &str, id: &str) -> String {
+    format!("{schema}\n{id}")
+}
+
 fn token(question: &str) -> String {
     static KEY: OnceLock<std::collections::hash_map::RandomState> = OnceLock::new();
     let mut hasher = KEY.get_or_init(Default::default).build_hasher();
@@ -214,9 +219,10 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-const QUESTIONS: &str = "SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
+/// Every question with its decision, each from the schema it was asked in.
+const QUESTIONS: &str = "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
      d.value \
-     FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.question_id";
+     FROM gloss.question q LEFT JOIN gloss.decision d ON (d.schema_name, d.question_id) = (q.schema_name, q.question_id)";
 
 /// One question as its template takes it.
 fn view(
@@ -226,6 +232,7 @@ fn view(
     table: Option<&proposal::Proposal>,
 ) -> Value {
     let id = text(row, "question_id").unwrap_or_default();
+    let schema = text(row, "schema_name").unwrap_or_default();
     let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
@@ -243,13 +250,14 @@ fn view(
         "given": given,
         "problem": problem,
         "id": id,
+        "schema": schema,
         "about": subjects.iter().take(4).collect::<Vec<_>>(),
         "more": subjects.len().saturating_sub(4),
         "question_html": prose(text(row, "question").unwrap_or_default(), refs),
         "evidence_html": text(row, "evidence").map(|e| prose(e, refs)),
         "answer": text(row, "answer"),
         "note": text(row, "note"),
-        "token": token(id),
+        "token": token(&asked(schema, id)),
     })
 }
 
@@ -282,7 +290,9 @@ pub async fn questions(lake: &Lake, person: &str) -> Result<String, String> {
     let open = rows(
         lake,
         person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL ORDER BY q.snapshot_id, q.rowid"),
+        &format!(
+            "{QUESTIONS} WHERE d.question_id IS NULL ORDER BY q.snapshot_id, q.schema_name, q.rowid"
+        ),
     )
     .await?;
     articles(lake, person, &open, false, None).await
@@ -312,11 +322,15 @@ pub async fn answer(
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
-    let id = field("question_id");
-    if id.is_empty() || field("token") != token(id) {
+    let (schema, id) = (field("schema_name"), field("question_id"));
+    if id.is_empty() || field("token") != token(&asked(schema, id)) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let one = format!("{QUESTIONS} WHERE q.question_id = {}", quoted(id));
+    let one = format!(
+        "{QUESTIONS} WHERE (q.schema_name, q.question_id) = ({}, {})",
+        quoted(schema),
+        quoted(id)
+    );
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
@@ -369,7 +383,8 @@ pub async fn answer(
     };
     if text(row, "answer").is_none() {
         let stored = format!(
-            "INSERT INTO gloss.decision (question_id, answer, note, value) VALUES ({}, {}, {}, {})",
+            "INSERT INTO \"{}\"._gloss.decision (question_id, answer, note, value) VALUES ({}, {}, {}, {})",
+            schema.replace('"', "\"\""),
             quoted(id),
             quoted(answer),
             note.map_or("NULL".to_string(), quoted),

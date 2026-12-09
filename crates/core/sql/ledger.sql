@@ -1,8 +1,9 @@
 -- What DuckLake has no place for. Insert only. Who, when and why of a row are its snapshot's.
--- Written by people and agents.
-CREATE TABLE gloss.schema_comment (schema_name VARCHAR, comment JSON);       -- DuckLake takes no comment on a schema
-CREATE TABLE gloss.property (name VARCHAR, shape VARCHAR, description VARCHAR);  -- shape: the JSON types a value may have
-INSERT INTO gloss.property VALUES
+
+-- The vocabulary: the names a stated fact may carry, each with the JSON types its value may have and what it
+-- means. One for the lake, in `gloss`. A name of your own is a row here.
+CREATE TABLE gloss.vocabulary (name VARCHAR, shape VARCHAR, description VARCHAR);  -- shape: the JSON types a value may have
+INSERT INTO gloss.vocabulary VALUES
   ('description', 'VARCHAR', 'what it means'), ('unit', 'VARCHAR', 'the unit of a number'), ('grain', 'VARCHAR', 'what one row is'),
   ('key', 'ARRAY', 'the columns that identify a row'),
   ('role', 'VARCHAR', 'on a table: fact, dimension or bridge; on a column: key, measure, dimension, time or attribute'),
@@ -24,15 +25,21 @@ INSERT INTO gloss.property VALUES
   ('maximum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the largest value; or {"column": c}'),
   ('pattern', 'VARCHAR', 'filter: a regular expression the text matches'),
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
--- A question shows a `form` (fields to settle) or a `proposal` (a table, column by column), or neither.
-CREATE TABLE gloss.question (question_id VARCHAR, subjects VARCHAR[][], question VARCHAR, evidence VARCHAR, form JSON, proposal VARCHAR);
--- `value`: the fields a person settled, or what they changed in a proposed table.
-CREATE TABLE gloss.decision (question_id VARCHAR, answer VARCHAR, note VARCHAR, value JSON);
--- What someone says on a question without deciding it: "I do not know", "not mine, ask …", a doubt, a hint. The question stays open.
-CREATE TABLE gloss.remark (question_id VARCHAR, remark VARCHAR);
-CREATE TABLE gloss.load (schema_name VARCHAR, note VARCHAR);                 -- "read this source's files again"
--- Written by the loop: what was computed, and the snapshot it read (built_snapshot_id).
-CREATE TABLE gloss.result (kind VARCHAR, schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR,
-                           measure VARCHAR, value DOUBLE, error VARCHAR, built_snapshot_id BIGINT);
--- A run of one source or contract: everything stated for it was built and computed at the snapshot it read (built_snapshot_id).
-CREATE TABLE gloss.run (schema_name VARCHAR, built_snapshot_id BIGINT);
+
+-- The metadata about one source or contract: these tables, in its part `<schema>._gloss`. The part is made with
+-- the schema. `gloss.<table>` is a view over all of them, with `schema_name` and `snapshot_id`.
+CREATE MACRO gloss.metadata() AS TABLE FROM (VALUES
+  -- written by people and agents
+  ('schema_comment', MAP {'comment': 'JSON'}),            -- what is stated on the schema itself: DuckLake takes no comment on a schema
+  ('load', MAP {'note': 'VARCHAR'}),                      -- "read this source's files again"
+  -- a question shows a `form` (fields to settle) or a `proposal` (a table, column by column), or neither
+  ('question', MAP {'question_id': 'VARCHAR', 'subjects': 'VARCHAR[][]', 'question': 'VARCHAR', 'evidence': 'VARCHAR', 'form': 'JSON', 'proposal': 'VARCHAR'}),
+  -- `value`: the fields a person settled, or what they changed in a proposed table
+  ('decision', MAP {'question_id': 'VARCHAR', 'answer': 'VARCHAR', 'note': 'VARCHAR', 'value': 'JSON'}),
+  -- what someone says on a question without deciding it; the question stays open
+  ('remark', MAP {'question_id': 'VARCHAR', 'remark': 'VARCHAR'}),
+  -- written by the server: what it did that the lake does not show by itself, and the snapshot it read
+  ('result', MAP {'kind': 'VARCHAR', 'part': 'VARCHAR', 'object_name': 'VARCHAR', 'column_name': 'VARCHAR', 'measure': 'VARCHAR',
+                  'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'}),
+  -- a run: everything stated for this source or contract was built and computed at the snapshot it read
+  ('run', MAP {'built_snapshot_id': 'BIGINT'})) m(table_name, columns);

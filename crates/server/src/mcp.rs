@@ -73,7 +73,7 @@ fn sql_tools() -> Vec<Tool> {
          how many filters are stated on it), `checks` (rows each check finds, or the engine's \
          error), `filters_broken` (rows that break a stated filter; a table with filters stated \
          and none here holds them all), `facts_not_understood` (a \
-         comment's property or value the property list does not know), `views_broken` (views the \
+         comment's property or value the vocabulary does not know), `views_broken` (views the \
          engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
          answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \
          `statement`: change the statement; `busy`: send it again.",
@@ -108,7 +108,8 @@ fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
         "Put the open questions before the person, as a card in the conversation. Write the \
-         questions into `gloss.question` first, then call this. A question has its `subjects`, \
+         questions into `<schema>._gloss.question` first, each in the source or contract it is \
+         about, then call this. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
          MCP describes the form of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \
          \"string\", \"title\": \"…\", \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": \
@@ -120,7 +121,8 @@ fn card_tools() -> Vec<Tool> {
          on each column and says what is missing. Use it for an output and its columns; it needs \
          no form. (3) Neither: the person answers in their own words. Every question lets the \
          person write a remark or say that they do not know, so add no field for that. Write \
-         for a person: no ids. Each answer is their decision in `gloss.decision`: `value` \
+         for a person: no ids. Each answer is their decision in `<schema>._gloss.decision`, and \
+         `gloss.decision` reads those of every schema: `value` \
          holds the fields as JSON, or for a proposal what they changed (`drop`, `rename`, \
          `notes`, `missing`); `note` what they wrote beside or in place of that. After the \
          call, end your turn: the person's next message says that they answered. Then read \
@@ -165,7 +167,7 @@ impl LakeMcp {
         Some(match name {
             card::ASK => match card::open_count(&self.lake, &person).await {
                 Ok(0) => CallToolResult::success(vec![ContentBlock::text(
-                    "No question is open. Write the questions into gloss.question first.",
+                    "No question is open. Write the questions into <schema>._gloss.question first.",
                 )]),
                 Ok(open) => match card::unreadable(&self.lake, &person).await {
                     Ok(unreadable) if !unreadable.is_empty() => {

@@ -7,10 +7,10 @@ use glossdb_engine::Code;
 const LAST: &str = "SELECT max(snapshot_id) AS last FROM lake.snapshots()";
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_lake_has_the_property_list_and_nothing_else() {
+async fn a_new_lake_has_the_vocabulary_and_nothing_else() {
     let l = lake();
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.property").await[0]["n"],
+        l.rows("SELECT count(*) AS n FROM gloss.vocabulary").await[0]["n"],
         28
     );
     assert!(l.rows("FROM gloss.build_state").await.is_empty());
@@ -216,16 +216,128 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
     // a start whose file fails leaves the schema and nothing in it
     let own = glossdb_engine::Own {
         schema: glossdb_core::OWN,
-        files: &["SELECT * FROM not_there"],
+        fill: &|s| s.script("SELECT * FROM not_there"),
     };
     assert!(glossdb_engine::Db::open(&catalog, &data, limits(), &own).is_err());
     let lake = glossdb_core::Lake::open(&catalog, &data, limits()).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
-            "SELECT count(*) AS n FROM gloss.property",
+            "SELECT count(*) AS n FROM gloss.vocabulary",
         )
         .await
         .unwrap();
     assert!(rows[0][0]["n"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "two contracts",
+        "CREATE SCHEMA a; INSERT INTO a._gloss.schema_comment VALUES ('{\"purpose\": \"x\"}');
+         CREATE SCHEMA IF NOT EXISTS lake.\"b.c\"; INSERT INTO \"b.c\"._gloss.schema_comment VALUES ('{\"purpose\": \"y\"}')",
+    )
+    .await
+    .unwrap();
+    // one read over both, each row with the schema it is about and the snapshot that wrote it
+    let rows = l
+        .rows("SELECT c.schema_name, c.comment->>'purpose' AS purpose, n.author FROM gloss.schema_comment c JOIN lake.snapshots() n USING (snapshot_id) ORDER BY 1")
+        .await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["schema_name"], "a");
+    assert_eq!(rows[1]["schema_name"], "b.c");
+    assert_eq!(rows[1]["purpose"], "y");
+    assert_eq!(rows[0]["author"], "agent:a");
+    // a part of a schema is no source or contract: it gets none
+    l.write("agent:a", "a part", "CREATE SCHEMA a._checks")
+        .await
+        .unwrap();
+    let parts = l
+        .rows("SELECT schema_name, part FROM gloss.schema_path WHERE live AND schema_name = 'a' ORDER BY 2")
+        .await;
+    assert_eq!(parts.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schema_without_its_metadata_gets_it_after_the_call() {
+    let l = lake();
+    l.write("agent:a", "a schema", "CREATE SCHEMA a")
+        .await
+        .unwrap();
+    l.write("agent:a", "its part goes", "DROP SCHEMA a._gloss CASCADE")
+        .await
+        .unwrap();
+    let wrote = l
+        .write(
+            "agent:a",
+            "a load",
+            "INSERT INTO a._gloss.load VALUES ('x')",
+        )
+        .await
+        .unwrap();
+    assert!(wrote.snapshot_id.is_some());
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM gloss.load WHERE schema_name = 'a'")
+            .await[0]["n"],
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_schema_leaves_the_metadata_of_the_others_readable() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "two schemas",
+        "CREATE SCHEMA a; CREATE SCHEMA b; INSERT INTO a._gloss.load VALUES ('x'); INSERT INTO b._gloss.load VALUES ('y')",
+    )
+    .await
+    .unwrap();
+    let dropped = l
+        .write("agent:a", "one goes", "DROP SCHEMA b CASCADE")
+        .await
+        .unwrap();
+    assert!(dropped.failed_after_call.is_empty());
+    let loads = l.rows("SELECT schema_name, note FROM gloss.load").await;
+    assert_eq!(loads.len(), 1);
+    assert_eq!(loads[0]["schema_name"], "a");
+    let state = l
+        .rows("SELECT schema_name, up_to_date FROM gloss.build_state")
+        .await;
+    assert_eq!(state.len(), 1);
+    assert_eq!(state[0]["up_to_date"], true);
+    // the lake as it was before: the view of then over the schemas of then
+    let before = dropped.snapshot_id.unwrap() - 1;
+    let then = l
+        .rows(&format!(
+            "SELECT count(*) AS n FROM gloss.load AT (VERSION => {before})"
+        ))
+        .await;
+    assert_eq!(then[0]["n"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_is_asked_in_one_schema_and_decided_there() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "the same id in two schemas",
+        "CREATE SCHEMA a; CREATE SCHEMA b;
+         INSERT INTO a._gloss.question (question_id, subjects, question) VALUES ('q', [['a', 't']], 'which?');
+         INSERT INTO b._gloss.question (question_id, subjects, question) VALUES ('q', [['b', 't']], 'which?')",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "person:p",
+        "decided for one",
+        "INSERT INTO a._gloss.decision (question_id, answer) VALUES ('q', 'this')",
+    )
+    .await
+    .unwrap();
+    let open = l.rows("SELECT schema_name FROM gloss.question_open").await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["schema_name"], "b");
 }

@@ -1,34 +1,4 @@
--- Reads over DuckLake's own record (__ducklake_metadata_lake) and the ledger. Nothing here is stored.
-CREATE MACRO gloss.ident(x) AS '"' || replace(x, '"', '""') || '"';
--- A name of two parts as one text, a part quoted where it holds a dot or a quote; and the parts of such a text.
-CREATE MACRO gloss.name(s, o) AS concat_ws('.', CASE WHEN regexp_full_match(s, '[^."]+') THEN s ELSE gloss.ident(s) END,
-                                                 CASE WHEN regexp_full_match(o, '[^."]+') THEN o ELSE gloss.ident(o) END);
-CREATE MACRO gloss.name_parts(t) AS list_transform(regexp_extract_all(t, '"(?:[^"]|"")*"|[^."]+'),
-                                                   lambda p: CASE WHEN p[1] = '"' THEN replace(p[2:-2], '""', '"') ELSE p END);
-CREATE MACRO gloss.sql_name(s, p, o) AS
-  concat_ws('.', gloss.ident(s), CASE WHEN p <> '' THEN gloss.ident(p) END, gloss.ident(o));
-
-CREATE MACRO gloss.lit(x) AS '''' || replace(x, '''', '''''') || '''';
-
--- A schema by its parts: the top-level schema (a source or a contract) and the part (_build, _checks, or '').
-CREATE VIEW gloss.schema_path AS
-WITH s AS (SELECT schema_id, arg_max(schema_name, begin_snapshot) AS name, arg_max(parent_schema_id, begin_snapshot) AS parent
-           FROM __ducklake_metadata_lake.ducklake_schema GROUP BY 1)
-SELECT s.schema_id, coalesce(p.name, s.name) AS schema_name, CASE WHEN p.name IS NULL THEN '' ELSE s.name END AS part
-FROM s LEFT JOIN s p ON p.schema_id = s.parent;
-
--- Every table and view the lake ever held, under its newest name; `live` while it exists. `snapshot_id`: the
--- snapshot that created it or last redefined it, not a change of its rows.
-CREATE VIEW gloss.object AS
-SELECT o.id AS object_id, o.kind, p.schema_name, p.part, o.object_name, o.changed AS snapshot_id, o.live
-FROM (SELECT table_id AS id, 'table' AS kind, arg_max(schema_id, begin_snapshot) AS schema_id,
-             arg_max(table_name, begin_snapshot) AS object_name, max(begin_snapshot) AS changed, bool_or(end_snapshot IS NULL) AS live
-      FROM __ducklake_metadata_lake.ducklake_table GROUP BY 1
-      UNION ALL
-      SELECT view_id, 'view', arg_max(schema_id, begin_snapshot), arg_max(view_name, begin_snapshot), max(begin_snapshot), bool_or(end_snapshot IS NULL)
-      FROM __ducklake_metadata_lake.ducklake_view GROUP BY 1) o
-JOIN gloss.schema_path p USING (schema_id);
-
+-- Reads over DuckLake's own record and our metadata. Nothing here is stored.
 -- The columns of each live table and view, in order. DuckLake records a table's columns and not a view's: those are
 -- the engine's, as it binds the view now. A view the engine no longer accepts has none here.
 CREATE VIEW gloss.column_now AS
@@ -41,7 +11,7 @@ FROM duckdb_columns() c JOIN gloss.object o
   ON o.live AND o.kind = 'view' AND c.table_name = o.object_name AND c.schema_name = o.schema_name || CASE WHEN o.part = '' THEN '' ELSE '.' || o.part END
 WHERE c.database_name = 'lake';
 
--- Every comment ever stated, by name: on a table or view, on a column of either, on a schema (the one table of ours).
+-- Every comment ever stated, by name: on a table or view, on a column of either, on a schema (`<schema>._gloss.schema_comment`).
 CREATE VIEW gloss.comment AS
 SELECT o.schema_name, o.part, o.object_name, '' AS column_name, t.begin_snapshot AS snapshot_id, t.value AS comment
 FROM __ducklake_metadata_lake.ducklake_tag t JOIN gloss.object o ON o.object_id = t.object_id WHERE t.key = 'comment'
@@ -127,15 +97,15 @@ FROM gloss.fact_now f WHERE f.property = 'check' AND f.column_name = '' AND f.ob
 
 -- The owner's side. All of it is read; nothing is stored for it.
 
--- A question nobody has decided yet: every column of gloss.question, with who asked and when, and what was
--- said on it since without deciding it.
+-- A question nobody has decided yet, of every source and contract: the schema it is asked in and every column of
+-- its row, with who asked and when, and what was said on it since without deciding it.
 CREATE VIEW gloss.question_open AS
-SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.author AS asked_by, n.snapshot_id,
+SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, n.author AS asked_by, n.snapshot_id,
        (SELECT list({'by': m.author, 'remark': r.remark} ORDER BY r.snapshot_id)
         FROM gloss.remark r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes m ON m.snapshot_id = r.snapshot_id
-        WHERE r.question_id = q.question_id) AS remarks
+        WHERE (r.schema_name, r.question_id) = (q.schema_name, q.question_id)) AS remarks
 FROM gloss.question q JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = q.snapshot_id
-WHERE NOT EXISTS (FROM gloss.decision d WHERE d.question_id = q.question_id);
+WHERE NOT EXISTS (FROM gloss.decision d WHERE (d.schema_name, d.question_id) = (q.schema_name, q.question_id));
 
 -- A term of a contract: a stated fact about a contract, one of its tables or columns, with what it rests on.
 -- decided: a person stated it, or its comment names a person's decision. measured: it is a stated filter, so the
@@ -154,12 +124,13 @@ SELECT t.schema_name,
        count(*) FILTER (basis = 'decided') AS terms_decided, count(*) FILTER (basis = 'measured') AS terms_measured,
        count(*) FILTER (basis = 'assumed') AS terms_assumed,
        (SELECT count(*) FROM gloss.check_state c WHERE c.schema_name = t.schema_name) AS checks,
-       (SELECT count(*) FROM gloss.question_open q WHERE list_contains(list_transform(q.subjects, lambda s: s[1]), t.schema_name)) AS questions_open
+       (SELECT count(*) FROM gloss.question_open q WHERE q.schema_name = t.schema_name) AS questions_open
 FROM gloss.term t GROUP BY 1;
 
 -- The snapshot that last changed what a name stands for: a table's rows, shape or comment, a view's query, the
 -- name coming or going. `caller_snapshot_id` leaves out what the server's runs wrote. Of the lake's snapshots, only those after
--- the oldest last run are read: before it, every source and contract was up to date.
+-- the oldest last run are read: before it, every source and contract was up to date. The metadata in `_gloss` is not
+-- among the names: what of it makes a run due is named in gloss.build_state.
 CREATE VIEW gloss.last_change AS
 WITH since AS (SELECT coalesce(min(b), -1) AS s FROM (SELECT max(built_snapshot_id) AS b FROM gloss.run GROUP BY schema_name)),
 who AS (SELECT snapshot_id, author FROM __ducklake_metadata_lake.ducklake_snapshot_changes),
@@ -177,7 +148,7 @@ SELECT p.schema_name, p.part, n.object_name, arg_max(n.kind, n.begin_snapshot) A
                     CASE WHEN n.end_snapshot IS NULL THEN coalesce(t.caller_snapshot_id, 0) ELSE 0 END)) AS caller_snapshot_id
 FROM named n JOIN gloss.schema_path p USING (schema_id) LEFT JOIN touched t USING (id)
 LEFT JOIN who b ON b.snapshot_id = n.begin_snapshot LEFT JOIN who e ON e.snapshot_id = n.end_snapshot
-WHERE p.schema_name <> 'gloss' GROUP BY p.schema_name, p.part, n.object_name;
+WHERE p.schema_name <> 'gloss' AND p.part <> '_gloss' GROUP BY p.schema_name, p.part, n.object_name;
 
 -- The graph: who reads whom. One row per live view and each table or view its text names, from the engine's
 -- parser. A name without a schema is in the view's own; a first part that is no catalog is a schema with a part
@@ -227,7 +198,7 @@ x AS (
   SELECT u.schema_name, (SELECT max(built_snapshot_id) FROM gloss.run r WHERE r.schema_name = u.schema_name) AS built_snapshot_id,
          greatest(coalesce((SELECT max(s) FROM own WHERE own.schema_name = u.schema_name), 0),
                   coalesce((SELECT max(s) FROM rd WHERE rd.schema_name = u.schema_name), 0)) AS changed_snapshot_id
-  FROM (SELECT DISTINCT schema_name FROM gloss.schema_path WHERE schema_name NOT IN ('gloss', 'main')) u)
+  FROM (SELECT schema_name FROM gloss.schema_path WHERE live AND part = '' AND schema_name NOT IN ('gloss', 'main')) u)
 SELECT x.schema_name, x.built_snapshot_id, x.changed_snapshot_id, coalesce(x.built_snapshot_id >= x.changed_snapshot_id, false) AS up_to_date,
        -- two that read each other do not wait for each other: they are brought up to date in the same pass
        EXISTS (FROM rd JOIN x y ON y.schema_name = rd.in_schema WHERE rd.schema_name = x.schema_name AND NOT coalesce(y.built_snapshot_id >= y.changed_snapshot_id, false)
@@ -284,12 +255,12 @@ SELECT c.schema_name, c.object_name, c.column_name, p.property FROM c, (SELECT u
 WHERE c.role = 'measure'
   AND NOT EXISTS (FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (c.schema_name, c.object_name, c.column_name, p.property));
 
--- A built-in alarm, computed when read: a stated fact whose property is not in the property list (a misspelt
--- name, or one to declare with a row in gloss.property), or whose value is not of a JSON type the list gives it.
+-- A built-in alarm, computed when read: a stated fact whose property is not in the vocabulary (a misspelt
+-- name, or one to declare with a row in gloss.vocabulary), or whose value is not of a JSON type the vocabulary gives it.
 CREATE VIEW gloss.fact_shape AS
 SELECT f.schema_name, f.part, f.object_name, f.column_name, f.property, f.value, f.author,
-       CASE WHEN p.name IS NULL THEN 'not in gloss.property' ELSE 'is ' || json_type(f.value) || ', stated as ' || p.shape END AS problem
-FROM gloss.fact_now f LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.property GROUP BY 1) p ON p.name = f.property
+       CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary' ELSE 'is ' || json_type(f.value) || ', stated as ' || p.shape END AS problem
+FROM gloss.fact_now f LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property
 WHERE p.name IS NULL OR NOT list_contains(string_split(p.shape, '|'), json_type(f.value));
 
 -- Each contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.

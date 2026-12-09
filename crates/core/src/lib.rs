@@ -16,24 +16,46 @@ macro_rules! sql {
 /// The schema the server keeps in the lake for itself.
 pub const OWN: &str = "gloss";
 
-/// Open the lake. A new lake gets the server's own tables, views and macros.
+/// Open the lake. A new lake gets the server's own vocabulary, views and macros.
 pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error> {
-    let files = [sql!("ledger"), sql!("views"), sql!("reads")];
+    let fill = |s: &Session| {
+        s.script(sql!("lake"))?;
+        s.script(sql!("ledger"))?;
+        // the views over every schema's metadata, of no schema yet: the views after them read these
+        generated(s, sql!("metadata/unions"))?;
+        s.script(sql!("views"))?;
+        s.script(sql!("reads"))
+    };
     Db::open(
         catalog,
         data_path,
         limits,
         &Own {
             schema: OWN,
-            files: &files,
+            fill: &fill,
         },
     )
 }
 
-/// One statement of a caller, and whether the engine's parser calls it a transaction statement.
+#[derive(Deserialize)]
+struct Run {
+    run: String,
+}
+/// The statements a file generates, each run: how many there were.
+fn generated(s: &Session, file: &str) -> Result<usize, Error> {
+    let steps = s.read::<Run>(file, &[])?;
+    for step in &steps {
+        s.run(&step.run, &[])?;
+    }
+    Ok(steps.len())
+}
+
+/// One statement of a caller, and what the engine's parser calls it: a transaction statement, a statement that
+/// creates something.
 pub struct Statement {
     pub text: String,
     pub transaction: bool,
+    pub creates: bool,
 }
 fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
     let pieces = db.pieces(text)?.into_iter();
@@ -41,8 +63,23 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
         .map(|(text, kind)| Statement {
             text,
             transaction: kind == glossdb_engine::StatementType::Transaction,
+            creates: kind == glossdb_engine::StatementType::Create,
         })
         .collect())
+}
+
+/// The source or contract a statement has just made: `CREATE SCHEMA <name>`, as polyglot reads it. None for
+/// every other statement, for a part (`<schema>._build`) and for a statement polyglot does not read.
+fn schema_made(statement: &str) -> Option<String> {
+    use polyglot_sql::{DialectType, Expression, parse_one};
+    let Ok(Expression::CreateSchema(made)) = parse_one(statement, DialectType::DuckDB) else {
+        return None;
+    };
+    match made.name.as_slice() {
+        [name] => Some(name.name.clone()),
+        [catalog, name] if catalog.name.eq_ignore_ascii_case("lake") => Some(name.name.clone()),
+        _ => None,
+    }
 }
 
 pub struct Call {
@@ -79,7 +116,7 @@ pub struct State {
     pub checks: Vec<Row>,
     /// Per table the call touched and stated filter: the rows that break it.
     pub filters_broken: Vec<Row>,
-    /// A fact on what the call touched whose property or value the property list does not know.
+    /// A fact on what the call touched whose property or value the vocabulary does not know.
     pub facts_not_understood: Vec<Row>,
     /// Every view above what the call touched that the engine no longer accepts.
     pub views_broken: Vec<Row>,
@@ -98,7 +135,7 @@ struct Base {
 /// date then, so the loop reads only what is newer. A new process starts at -1 and looks at everything once.
 pub struct Mark {
     snapshot: std::sync::atomic::AtomicI64,
-    /// Rows the loop wrote since the ledger's inlined rows last went to files.
+    /// Rows the loop wrote since the inlined rows of our tables last went to files.
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
 }
@@ -140,10 +177,20 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
     begin(s, &c.actor, &c.reason, &c.id)?;
     let mut rows = Vec::new();
     for (i, statement) in c.statements.iter().enumerate() {
-        rows.push(s.run(&statement.text, &[]).map_err(|mut e| {
+        let at = |mut e: Error| {
             e.statement = Some(i + 1);
             e
-        })?);
+        };
+        rows.push(s.run(&statement.text, &[]).map_err(at)?);
+        // a new source or contract gets its part for the metadata about it, in the call that made it: the
+        // statements after this one may write there
+        if statement.creates
+            && let Some(schema) = schema_made(&statement.text)
+        {
+            s.set("schema_name", &schema.as_str()).map_err(at)?;
+            s.run(sql!("metadata/named"), &[]).map_err(at)?;
+            generated(s, sql!("metadata/parts")).map_err(at)?;
+        }
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {
             begin(s, &c.actor, &c.reason, &c.id)?;
@@ -213,6 +260,29 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
         let _ = s.run("ROLLBACK", &[]);
     }
     done
+}
+
+/// The metadata follows the schemas there are, by DuckLake's record: a schema without its part gets it, and the
+/// views over every schema's metadata name the schemas that exist. One transaction, and none where nothing differs.
+fn metadata(s: &Session) -> Result<(), Error> {
+    let t = std::time::Instant::now();
+    s.run(sql!("metadata/due"), &[])?;
+    let mut steps = s.read::<Run>(sql!("metadata/parts"), &[])?;
+    steps.extend(s.read::<Run>(sql!("metadata/unions"), &[])?);
+    if !steps.is_empty() {
+        begin(
+            s,
+            "server",
+            "the metadata follows the schemas there are",
+            "",
+        )?;
+        for step in &steps {
+            s.run(&step.run, &[])?;
+        }
+        s.run("COMMIT", &[])?;
+    }
+    note(t, "-- metadata: parts and views");
+    Ok(())
 }
 
 /// The server's work after a committed call, and the state of what the call touched.
@@ -355,6 +425,7 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 /// The loop: pass after pass until nothing is outdated. Returns the passes it took.
 pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
     use std::sync::atomic::Ordering::SeqCst;
+    or_rolled_back(s, metadata(s))?;
     let mut passes = 1;
     while or_rolled_back(s, pass(s, mark))? {
         passes += 1;
@@ -366,7 +437,9 @@ pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
         SeqCst,
     );
     if mark.written.load(SeqCst) >= mark.flush_at {
-        timed(s, sql!("after/flush"))?;
+        let t = std::time::Instant::now();
+        generated(s, sql!("metadata/flush"))?;
+        note(t, "-- metadata: flush");
         mark.written.store(0, SeqCst);
     }
     Ok(passes)
@@ -409,7 +482,7 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
                 "error",
                 &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
             )?;
-            s.run(sql!("after/failed"), &[])?;
+            generated(s, sql!("after/failed"))?;
             s.run("COMMIT", &[])?;
             return Ok(false);
         }

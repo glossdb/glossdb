@@ -5,7 +5,7 @@
 WITH ids AS (
   SELECT unnest(e.value)::VARCHAR AS id FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id >= getvariable('since'))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered')),
-o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND (o.snapshot_id >= getvariable('since') OR o.object_id::VARCHAR IN (FROM ids)
+o AS (FROM gloss.object o WHERE o.live AND o.schema_name <> 'gloss' AND o.part <> '_gloss' AND (o.snapshot_id >= getvariable('since') OR o.object_id::VARCHAR IN (FROM ids)
        -- a load touches its source's tables, also where the delivery changed no row
        OR (o.kind = 'table' AND o.part = '' AND o.schema_name IN (SELECT schema_name FROM gloss.load WHERE snapshot_id >= getvariable('since')))))
 SELECT 'checks' AS list, concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name) AS name,
@@ -44,7 +44,7 @@ SELECT 'load_changed', concat_ws('.', o.schema_name, o.object_name),
        || 'UNION ALL SELECT ''read'', 0, ' || gloss.lit('FROM gloss.load_change(' || gloss.lit(gloss.name(o.schema_name, o.object_name)) || ', ' || getvariable('since') || ', ' || (SELECT id FROM lake.current_snapshot()) || ')')
 FROM o WHERE o.kind = 'table' AND o.part = '' AND o.schema_name IN (SELECT schema_name FROM gloss.load WHERE snapshot_id >= getvariable('since'))
 UNION ALL
--- a fact on what the call touched whose property or value the property list does not know
+-- a fact on what the call touched whose property or value the vocabulary does not know
 SELECT DISTINCT 'facts_not_understood', concat_ws('.', o.schema_name, nullif(o.part, ''), o.object_name),
        'SELECT concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM gloss.fact_shape WHERE [schema_name, part, object_name] = ['
        || gloss.lit(o.schema_name) || ', ' || gloss.lit(o.part) || ', ' || gloss.lit(o.object_name) || '] ORDER BY 1'

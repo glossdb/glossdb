@@ -7,19 +7,20 @@
     column: each a row to keep, leave out, rename or remark on. -#}
 {% for q in questions %}
 {% if q.answer %}
-<article class="done" id="q-{{ q.id }}"{% if q.answer == "corrected" %} data-differs{% elif q.answer == "unknown" %} data-unknown{% endif %}{% if now %} data-now{% endif %}>
+<article class="done" id="q-{{ q.token }}"{% if q.answer == "corrected" %} data-differs{% elif q.answer == "unknown" %} data-unknown{% endif %}{% if now %} data-now{% endif %}>
   {% if q.about %}<p class="about">{% for s in q.about %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if q.more %} and {{ q.more }} more{% endif %}</p>{% endif %}
   <h2>{{ q.question_html | safe }}</h2>
   {% if q.given %}<dl class="given">{% for g in q.given %}<dt>{{ g.title }}</dt><dd>{{ g.value }}</dd>{% endfor %}</dl>{% endif %}
   <p class="said"><b>{% if q.answer == "confirmed" %}Confirmed{% elif q.answer == "unknown" %}Not known{% else %}Answered{% endif %}</b>{% if q.answer == "confirmed" %} as assumed{% endif %}{% if q.note %}: {{ q.note }}{% endif %}</p>
 </article>
 {% else %}
-<article id="q-{{ q.id }}" data-open>
+<article id="q-{{ q.token }}" data-open>
   {% if q.about %}<p class="about">{% for s in q.about %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if q.more %} and {{ q.more }} more{% endif %}</p>{% endif %}
   <h2>{{ q.question_html | safe }}</h2>
   {% if q.evidence_html %}<p class="evidence">{{ q.evidence_html | safe }}</p>{% endif %}
   {% if q.problem %}<p class="problem">{{ q.problem }}</p>{% endif %}
-  <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.id }}" fx-swap="outerHTML">
+  <form fx-action="card:ask" fx-method="POST" fx-target="#q-{{ q.token }}" fx-swap="outerHTML">
+    <input type="hidden" name="schema_name" value="{{ q.schema }}">
     <input type="hidden" name="question_id" value="{{ q.id }}">
     <input type="hidden" name="token" value="{{ q.token }}">
     {% if q.shown %}<input type="hidden" name="shown" value="{{ q.shown }}">{% endif %}

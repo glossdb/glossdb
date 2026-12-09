@@ -25,9 +25,10 @@ catalog. The catalog for several processes is PostgreSQL 18.
 
 | Event | What the server does after the call |
 |---|---|
-| A load is asked for (`INSERT INTO gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
+| A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
+| A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. After the call: writes the views `gloss.<table>` again so that they name the schemas there are |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
@@ -44,13 +45,27 @@ It decides whether the server looks at it at all after a call.
 | `<source>._checks` | its checks, and the row view per table we generate | none |
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks and row views | none |
-| `gloss` | our 8 tables, the views and macros | `gloss/…` (small; inlined in the catalog by default) |
+| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results, runs). 7 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
+| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), our views and macros; `gloss.<table>` is a view over that table of every `_gloss` | `gloss/…` (small; inlined in the catalog by default) |
 
-One rule follows from DuckLake: **a table belongs in a top-level schema.** DuckLake
+One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
 puts a top-level schema's files under its name and a nested schema's under a generated
 id (seen in the spike's catalog), and its access control is the storage's, by path. With
-tables only at the top level, one source or contract is one path. We do not refuse a
-table elsewhere; the served context says where it belongs.
+the delivered tables only at the top level, one source or contract is one path, and our
+metadata about it has a path of its own. We do not refuse a table elsewhere; the served
+context says where it belongs.
+
+The engine's catalogs name a nested schema by its last part only, so `_build` of two
+sources looks alike there. Schemas and their parts are read from DuckLake's own tables
+(`gloss.schema_path`, `gloss.object`).
+
+**The metadata follows the schemas there are.** A statement that polyglot-sql reads as
+`CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
+it, in the caller's transaction, so the statements after it can write there. After each
+committed call one step reads DuckLake's record: a schema without its part gets it, and
+the views `gloss.<table>` over every schema's metadata are written again when a schema
+came or went. A view cannot name tables it finds when it runs; this is why the server
+writes them.
 
 ## The structures
 
@@ -58,8 +73,8 @@ table elsewhere; the served context says where it belongs.
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | 2 views |
-| Schema comment, question, remark, decision, load request, result, run; the property list | | 8 tables, written by inserts |
-| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.property` | `gloss.not_stated`: what of it nobody stated for an output and what it reads |
+| Schema comment, question, remark, decision, load request, result, run, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 7 tables per schema and 1 in `gloss`, written by inserts; 7 generated views over all schemas |
+| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.not_stated`: what of it nobody stated for an output and what it reads |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
 | **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |

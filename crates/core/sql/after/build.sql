@@ -53,6 +53,6 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
             || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss.ident(c) || ' = s.' || gloss.ident(c)).list_aggr('string_agg', ', ') END
             || ' WHEN NOT MATCHED THEN INSERT BY NAME' END,
   CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
-  'INSERT INTO gloss.result VALUES (''build'', ' || gloss.lit(schema_name) || ', ' || gloss.lit(part) || ', ' || gloss.lit(object_name)
+  'INSERT INTO ' || gloss.sql_name(schema_name, '_gloss', 'result') || ' VALUES (''build'', ' || gloss.lit(part) || ', ' || gloss.lit(object_name)
      || ', '''', ''rows'', (SELECT count(*) FROM ' || delivered || '), NULL, getvariable(''base''))']), lambda x: x IS NOT NULL)) AS run
 FROM b;

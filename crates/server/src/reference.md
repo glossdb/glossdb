@@ -139,26 +139,40 @@ of rows: read them for one schema or one table (`WHERE schema_name = '<source>'`
 For what the engine itself knows of tables, views and columns, read DuckDB's own
 catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
 and `column_name`, as the views of `gloss` do. `information_schema` says `table_schema`.
+The engine's catalog names a part of a schema (`_build`, `_checks`, `_gloss`) without
+the schema it belongs to, so two sources look alike there. `gloss.object` lists every
+table and view with its `schema_name` and its `part`, from the lake's own record.
 
 ## 2. Sources and contracts
 
-A top-level schema is a source or a data contract. Say which in `gloss.schema_comment`.
+A top-level schema is a source or a data contract. Say which in its
+`<schema>._gloss.schema_comment`.
 
 - A **source** holds tables. Its files land in them. `<source>._build` holds the views
   that read the files, `<source>._checks` its checks.
 - A **contract** holds views: the output agreed with its owner. `<contract>._checks`
   holds its checks.
+- `<schema>._gloss` holds what the lake keeps about this one source or contract and
+  the engine has no place for: what is stated on the schema itself (`schema_comment`),
+  its loads (`load`), the questions about it and their answers (`question`, `decision`,
+  `remark`), and what the server did for it (`result`, `run`). The server adds it in
+  the call that creates the schema: the statements after `CREATE SCHEMA` can write
+  there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
+  `gloss.<table>` reads that table of every schema, with `schema_name` and
+  `snapshot_id` beside its columns.
 
 A source, with one file that fills one table by its key:
 
 ```sql
-INSERT INTO gloss.schema_comment VALUES
-  ('<source>', '{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
 CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._checks;
+INSERT INTO <source>._gloss.schema_comment VALUES
+  ('{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
 CREATE VIEW <source>._build.<table> AS FROM read_csv('<file>');
 COMMENT ON VIEW <source>._build.<table> IS '{"table": ["<source>", "<table>"], "key": ["<key>"]}';
-INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
+INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
+
+A schema is dropped with its parts: `DROP SCHEMA <schema> CASCADE`.
 
 `delivery` says what a file is:
 
@@ -180,7 +194,7 @@ its build view. A query on a table does not read the file again. To look at a fi
 before you load it, read it in a `read` call: `FROM read_csv('<file>')`.
 
 ```sql
-INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
+INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
 A column that is new in a file is added to the table. A load the engine stops (a key
@@ -211,8 +225,9 @@ longer has. Cast in the build view to the type the table has, or change the tabl
 ## 4. What you know is a comment
 
 What you know about a table, a view or a column is a JSON object in its comment. Each
-key is a property. `gloss.property` lists the properties and the JSON types of their
-values; add a row for a property of your own. A comment replaces the one before, so
+key is a property. `gloss.vocabulary` lists the properties, the JSON types of their
+values and what each means; it is one for the whole lake. Add a row for a property of
+your own. A comment replaces the one before, so
 state everything that holds. A fact holds by name: a view you replace keeps its facts,
 and a fact on a column ends when the view no longer has that column.
 
@@ -311,8 +326,8 @@ a contract's quality can be read dimension by dimension.
 ## 6. A contract
 
 ```sql
-INSERT INTO gloss.schema_comment VALUES ('<contract>', '{"purpose": "<what it is for>", "owner": "<owner>"}');
 CREATE SCHEMA <contract>; CREATE SCHEMA <contract>._checks;
+INSERT INTO <contract>._gloss.schema_comment VALUES ('{"purpose": "<what it is for>", "owner": "<owner>"}');
 CREATE VIEW <contract>.<output> AS SELECT <key>, <column> FROM <source>.<table>;
 COMMENT ON VIEW <contract>.<output> IS '{"grain": "<what one row is>", "key": ["<key>"]}';
 COMMENT ON COLUMN <contract>.<output>.<column> IS '{"description": "<what it means>", "required": true}';
@@ -354,7 +369,7 @@ touched:
 - `filters_broken`: per table and filter, the rows that break it. A table with filters
   stated and no entry here holds them all. A stated `key` is watched like a filter, on
   a table and on an output: `key: repeats` counts the rows whose key another row has.
-- `facts_not_understood`: a property that is not in `gloss.property`, or a value of
+- `facts_not_understood`: a property that is not in `gloss.vocabulary`, or a value of
   another type than the property takes.
 - `views_broken`: each view above what the call touched that the engine no longer
   accepts, with the engine's error.
@@ -363,6 +378,7 @@ Read the rest when you need it. The columns of each read:
 
 | Read | Columns |
 |---|---|
+| `gloss.object`: every table and view the lake holds or held (`live`), by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id, live` |
 | `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
 | `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
 | `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
@@ -414,9 +430,9 @@ nothing: state what the column is. `before` and `in_what_came` hold the two side
 No line is marked as wrong: you judge. It does not show rows that should have come
 and did not, a change in one part of a table, or what needs two columns or two tables.
 
-`part` is `''`, `_build` or `_checks`. A comment on a schema goes into
-`gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.
-That table keeps every comment a schema ever had; the one that holds is the latest, and
+`part` is `''`, `_build`, `_checks` or `_gloss`. A comment on a schema goes into
+`<schema>._gloss.schema_comment` (`comment`): the engine takes no `COMMENT ON SCHEMA`.
+That table keeps every comment the schema ever had; the one that holds is the latest, and
 `gloss.fact_now` and `gloss.term` show only that one. Read a schema's facts there.
 
 ```sql read
@@ -431,12 +447,15 @@ Do not guess what only a person knows. Write a question, state what you assume
 meanwhile, and go on. The `ask` tool puts the open questions before the person.
 
 ```sql
-INSERT INTO gloss.question (question_id, subjects, question, evidence)
+INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)
 VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, for a person>', '<what you saw in the data>');
 ```
 
-A person's answer is a row in `gloss.decision`. A fact that rests on it names it:
-`"decision": "<question id>"`.
+A question is asked in the source or contract it is about, and is decided there. What
+concerns two of them is two questions, one in each: each has its own owner.
+
+A person's answer is a row in `<source>._gloss.decision`. A fact that rests on it names
+it: `"decision": "<question id>"`.
 
 A question can come from anyone, not only from the agent that builds. Someone who reads
 an output and doubts a figure raises the same kind of question, with the rows that
@@ -446,13 +465,14 @@ changes, or the data was at fault.
 
 Who cannot decide a question says so in a remark, and the question stays open for the
 next person: "I do not know", "not mine, ask whoever keeps the source", a hint.
-`gloss.question_open` shows each open question with its `remarks` and who made them.
+`gloss.question_open` shows the open questions of every source and contract, each with
+its `schema_name`, its `remarks` and who made them.
 
 ```sql
-INSERT INTO gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
+INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
 ```
 
 ```sql read
 FROM gloss.question_open;
-SELECT question_id, answer, note, value FROM gloss.decision;
+SELECT schema_name, question_id, answer, note, value FROM gloss.decision;
 ```

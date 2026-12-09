@@ -57,11 +57,11 @@ impl Scratch {
     pub async fn source(&self) -> Answer {
         let file = self.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
         self.write("agent:a", "a source is set up", &format!(
-            "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
-             CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
+            "CREATE SCHEMA s;
+             INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
              CREATE VIEW s._build.t AS FROM read_csv('{file}');
              COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\"]}}';
-             INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap()
+             INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap()
     }
 
     pub async fn load(&self, text: &str) -> Answer {
@@ -69,7 +69,7 @@ impl Scratch {
         self.write(
             "person:p",
             "a delivery",
-            "INSERT INTO gloss.load VALUES ('s', 'again')",
+            "INSERT INTO s._gloss.load VALUES ('again')",
         )
         .await
         .unwrap()
