@@ -9,7 +9,7 @@ then; they show what agents met and did next, not this design in use.
 
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's, or, for a view whose lineage could not be read, polyglot-sql's words and one fixed sentence on how to write the view; `engine_error_kind` is then empty |
+| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's, or, for a `CREATE` statement the server could not read or a view whose lineage it could not read, polyglot-sql's words and one fixed sentence on how to write it; `engine_error_kind` is then empty |
 | `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |

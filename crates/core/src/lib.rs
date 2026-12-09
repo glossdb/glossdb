@@ -75,16 +75,10 @@ const NOT_READ: &str = "The engine accepts this view, but what each of its colum
 a view enters the lake only with that. Nothing of the call was stored. Write the view more plainly and send the call \
 again: name the columns instead of a star, give a subquery a name, or put a step into a view of its own under `_build`.";
 
-#[derive(Deserialize)]
-struct Newest {
-    view: Option<i64>,
-}
-/// The newest view the engine holds in the lake, the open transaction's among them.
-fn newest_view(s: &Session) -> Result<Option<i64>, Error> {
-    let newest =
-        "SELECT max(view_oid)::BIGINT AS view FROM duckdb_views() WHERE database_name = 'lake'";
-    Ok(s.one::<Newest>(newest, &[])?.view)
-}
+/// What a caller reads under polyglot's words when a statement that creates something was not accepted.
+const NOT_PARSED: &str = "The engine accepts this statement, but the server could not read it, and what creates \
+something enters the lake only when it is read. Nothing of the call was stored. Write it in another form and send \
+the call again: SELECT before FROM, the columns by name instead of a star expression.";
 
 #[derive(Deserialize)]
 struct Column {
@@ -250,26 +244,20 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
             e.statement = Some(i + 1);
             e
         };
-        // polyglot reads a statement that creates or alters; the engine judges it. Where polyglot cannot read a
-        // statement, the engine says whether it made a view: its newest view is then another than before
+        // polyglot reads a statement that creates or alters; the engine judges it first, and its error is the
+        // answer. What the engine accepts and creates something enters only when polyglot read it
         let read = (statement.creates || statement.alters).then(|| door::made(&statement.text));
-        let unread = matches!(read, Some(Err(_))) && statement.creates;
-        let view_before = if unread {
-            newest_view(s).map_err(at)?
-        } else {
-            None
-        };
         rows.push(s.run(&statement.text, &[]).map_err(at)?);
         let not_read = match read {
-            Some(Ok(Some(made))) => at_the_door(s, made, &statement.text).map_err(at)?.err(),
-            Some(Err(why)) if unread && newest_view(s).map_err(at)? != view_before => Some(why),
+            Some(Ok(Some(made))) => at_the_door(s, made, &statement.text)
+                .map_err(at)?
+                .err()
+                .map(|why| format!("{why}\n{NOT_READ}")),
+            Some(Err(why)) if statement.creates => Some(format!("{why}\n{NOT_PARSED}")),
             _ => None,
         };
-        if let Some(why) = not_read {
-            return Err(at(Error::new(
-                Code::Statement,
-                format!("{why}\n{NOT_READ}"),
-            )));
+        if let Some(message) = not_read {
+            return Err(at(Error::new(Code::Statement, message)));
         }
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {

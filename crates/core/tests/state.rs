@@ -697,7 +697,7 @@ async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_view_whose_lineage_cannot_be_read_does_not_enter_the_lake() {
+async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
     let l = lake();
     l.source().await;
     // the engine takes this view; polyglot does not read its statement
@@ -718,12 +718,29 @@ async fn a_view_whose_lineage_cannot_be_read_does_not_enter_the_lake() {
             .await
             .is_empty()
     );
-    // a statement polyglot does not read and that makes no view is not its business
+    // the same holds for a table: what creates something enters only when it is read
+    let refused = l
+        .write(
+            "agent:a",
+            "a table",
+            "CREATE SCHEMA c; CREATE TABLE c.p AS FROM s.t",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Statement);
+    assert!(refused.engine.is_none());
+    // written so that it is read, it enters
     l.write(
         "agent:a",
         "a table",
-        "CREATE SCHEMA c; CREATE TABLE c.p AS PIVOT s.t ON n USING sum(v) GROUP BY k",
+        "CREATE SCHEMA c; CREATE TABLE c.p AS SELECT * FROM s.t",
     )
     .await
     .unwrap();
+    // what the engine itself refuses is answered with the engine's error
+    let engine = l
+        .write("agent:a", "a mistake", "CREATE TABLE c.q AS FROM s.nowhere")
+        .await
+        .unwrap_err();
+    assert!(engine.engine.is_some());
 }

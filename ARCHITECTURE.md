@@ -180,9 +180,11 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.
 3. We do not refuse what is wrong with the data or with what was stated. Checks turn red; the
-   business decides. One acceptance rule (10 December): a view enters the lake only if its
-   lineage can be read at the door; the engine's judgement of the SQL stands, and the call
-   that sends an unreadable view is rolled back with polyglot-sql's words and one fixed sentence. A repeated key is an error
+   business decides. One acceptance rule (10 December, widened 9 December to every `CREATE`): what
+   creates something enters the lake only if polyglot-sql can read the statement, and a view
+   only if its lineage can be read too; the engine judges the SQL first and its error stands,
+   and the call that sends what cannot be read is rolled back with polyglot-sql's words and
+   one fixed sentence. A repeated key is an error
    of the load.
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing. DuckLake records a table's columns and

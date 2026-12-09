@@ -106,9 +106,12 @@ it.
 - `write`: statements in one transaction, with a `reason`. Who called and why go into the
   lake's history. An engine error stops the whole call and nothing of it is stored.
 
-Nothing is refused but what the engine itself refuses, with one exception: a view. A
-view enters the lake only when the server can read what each of its columns comes
-from. Where it cannot, the call fails with `statement`, without an
+Nothing is refused but what the engine itself refuses, with one exception: what
+creates something (`CREATE …`) enters the lake only when the server can read the
+statement, and a view only when the server can also read what each of its columns
+comes from. A few forms the engine accepts are not read: write `SELECT … FROM`, not
+`FROM` first, in `CREATE TABLE … AS`, and name the columns where a star expression is
+not taken. Where it cannot read, the call fails with `statement`, without an
 `engine_error_kind`: the message says what could not be read and what to do, and
 nothing of the call was stored. What is wrong with the data or with what you stated
 is never refused: it is shown, in the answer and in the views below.
