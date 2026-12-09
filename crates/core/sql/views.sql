@@ -1,15 +1,21 @@
 -- Reads over DuckLake's own record and our metadata. Nothing here is stored.
 -- The columns of each live table and view, in order. DuckLake records a table's columns and not a view's: those are
 -- the engine's, as it binds the view now. A view the engine no longer accepts has none here.
+-- The engine binds only the views a read names, when the read names them the way it can use: `schema_name = '…'`,
+-- `object_name = '…'`, `kind = 'table'` as conditions of their own joined by AND, with values or a macro's
+-- parameters. A row comparison (`(schema_name, object_name) = (…)`) or a join does not reach it, and it binds every
+-- view of the lake (measured: 1 ms per view). So the view's schema and part are taken from the engine's own name.
 CREATE VIEW gloss.column AS
-SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type
+SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, 'table' AS kind
 FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live
 UNION ALL
-SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_index, lower(c.data_type)
-FROM duckdb_columns() c JOIN gloss.object o
-  ON o.live AND o.kind = 'view' AND c.table_name = o.object_name AND c.schema_name = o.schema_name || CASE WHEN o.part = '' THEN '' ELSE '.' || o.part END
-WHERE c.database_name = 'lake';
+SELECT c.schema_name, c.part, c.object_name, c.column_name, c.column_index, lower(c.data_type), 'view'
+FROM (SELECT regexp_replace(schema_name, '\._(build|checks|gloss)$', '') AS schema_name,
+             coalesce(regexp_extract(schema_name, '\.(_build|_checks|_gloss)$', 1), '') AS part,
+             table_name AS object_name, column_name, column_index, data_type
+      FROM duckdb_columns() WHERE database_name = 'lake') c
+WHERE EXISTS (FROM gloss.object o WHERE o.live AND o.kind = 'view' AND o.schema_name = c.schema_name AND o.part = c.part AND o.object_name = c.object_name);
 
 -- Every comment ever stated on a table or view or on a column of either, by name: DuckLake's record.
 CREATE VIEW gloss.comment AS
@@ -29,16 +35,29 @@ FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN gloss.object o ON 
 -- key, with who and why. A column's fact ends with the column. On a view the engine no longer accepts no column is
 -- known, so its facts stand. A comment that is not a JSON object is a description in plain words.
 -- The server's steps read this; a person or an agent reads gloss.fact('<schema>'), which has the schema's own facts too.
+-- Whether a column is there is asked only for a fact on a column, and by joins on the plain names: a read that
+-- names a schema (`schema_name = '…'`) then has the engine bind that schema's views and no others (gloss.column).
 CREATE VIEW gloss.object_fact AS
-SELECT c.schema_name, c.part, c.object_name, c.column_name, k.key AS property, k.value,
+WITH c AS NOT MATERIALIZED (
+  SELECT c.schema_name, c.part, c.object_name, c.column_name, c.snapshot_id,
+         CASE WHEN c.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END AS stated
+  FROM (FROM gloss.comment QUALIFY row_number() OVER (PARTITION BY schema_name, part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
+  JOIN gloss.object o ON o.live AND o.schema_name = c.schema_name AND o.part = c.part AND o.object_name = c.object_name),
+stands AS NOT MATERIALIZED (
+  FROM c WHERE column_name = ''
+  UNION ALL
+  SELECT c.* FROM c
+  LEFT JOIN gloss.column n ON n.schema_name = c.schema_name AND n.part = c.part AND n.object_name = c.object_name AND n.column_name = c.column_name
+  LEFT JOIN (SELECT DISTINCT schema_name, part, object_name FROM gloss.column) h
+    ON h.schema_name = c.schema_name AND h.part = c.part AND h.object_name = c.object_name
+  WHERE c.column_name <> '' AND (n.column_name IS NOT NULL OR h.object_name IS NULL))
+-- the keys are unpacked in the select list: through `json_each` beside the rows no filter of a reader passes
+SELECT c.schema_name, c.part, c.object_name, c.column_name, c.property, c.value,
        c.snapshot_id, n.author, n.commit_message AS reason
-FROM (FROM gloss.comment QUALIFY row_number() OVER (PARTITION BY schema_name, part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
-JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id),
-     json_each(CASE WHEN c.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
-WHERE (EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
-  AND (c.column_name = ''
-       OR EXISTS (FROM gloss.column n WHERE (n.schema_name, n.part, n.object_name, n.column_name) = (c.schema_name, c.part, c.object_name, c.column_name))
-       OR NOT EXISTS (FROM gloss.column n WHERE (n.schema_name, n.part, n.object_name) = (c.schema_name, c.part, c.object_name))));
+FROM (SELECT c.*, unnest(json_keys(c.stated)) AS property,
+             unnest(list_transform(json_keys(c.stated), lambda k: json_extract(c.stated, '$."' || replace(k, '"', '\"') || '"'))) AS value
+      FROM stands c) c
+JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id);
 
 -- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
 -- on itself; a table has the key of the view that fills it.

@@ -11,12 +11,12 @@ WITH b AS (
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND NOT list_contains(coalesce(d.key, []), c.column_name)) AS others,
          (SELECT list('ADD COLUMN ' || gloss.ident(c.column_name) || ' ' || c.data_type ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
-            AND NOT EXISTS (FROM gloss.column n WHERE [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
+            AND NOT EXISTS (FROM gloss.column n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
          -- the delivery's columns the table has already, and the parts of the stated key the table does not have
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
-            AND EXISTS (FROM gloss.column n WHERE [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared,
-         (SELECT coalesce(list(n.column_name), []) FROM gloss.column n WHERE [n.schema_name, n.part, n.object_name] = d.target) AS has
+            AND EXISTS (FROM gloss.column n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared,
+         (SELECT coalesce(list(n.column_name), []) FROM gloss.column n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target) AS has
   FROM _gloss_build d)
 SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time

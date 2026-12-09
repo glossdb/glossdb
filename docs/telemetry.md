@@ -50,7 +50,8 @@ from our fork (0.14.6 with our three changes).
 
 | What | Time |
 |---|---|
-| The engine gives the columns of every view (`duckdb_columns()`, so `gloss.column`), first time after the process starts or after a call that changed a table's or view's definition | about 330 ms, near 1 ms per view |
+| The engine binds every view of the lake to give their columns (`duckdb_columns()` with no filter it can use), first time after the process starts or after a call that changed a table's or view's definition | about 330 ms, near 1 ms per view |
+| The engine gives the columns of one view, or of one schema's views, named as values in the `WHERE` | 5 ms, 20 ms |
 | The same again, also after calls that only changed rows | about 6 ms |
 | `gloss.lineage` of an output over 8 tables, 2 views deep | 70 to 90 ms |
 | `gloss.dependent` of a table's column, 26 views above the table | 270 to 300 ms |
@@ -58,8 +59,15 @@ from our fork (0.14.6 with our three changes).
 
 Where the time goes:
 
-- The first row is the engine binding each view. It is paid by the first read that asks
-  for view columns, not by the writing call.
+- The engine binds only the views a read names, when schema and object stand in the
+  `WHERE` as conditions of their own with values or a macro's parameters. A row
+  comparison (`(schema_name, object_name) = (…)`), a join, a subquery or `json_each`
+  beside the rows does not reach it, and every view is bound. Until 10 December our
+  own reads did that: `gloss.column` and `gloss.object_fact` paid the first row for one
+  schema's facts (350 ms, now 15 to 40 ms) and for `gloss.check_state` (350 ms, now 10 ms).
+- Still binding every view, because they know their views only from a join:
+  `gloss.hop` (so `gloss.lineage`, `gloss.dependent`), `gloss.column_gone`,
+  `gloss.not_stated`, and `gloss.object_fact` read without a schema.
 - `gloss.dependent` and the read over all views cost the same because two views carry
   nearly all of it: two checks of 40 and 47 parts of `UNION ALL`, 136 ms and 150 ms each
   in polyglot. Every other view on the way takes 3 to 10 ms. Views are read in parallel.
