@@ -988,9 +988,8 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "polyglot-sql"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01ae6298693ff78abd37a760e9cbf8deaee368045ebb49ade58007381704f449"
+version = "0.14.6"
+source = "git+https://github.com/phas02/polyglot?rev=82c597c815c5b9106d6c954b30ab094b3045a9cd#82c597c815c5b9106d6c954b30ab094b3045a9cd"
 dependencies = [
  "polyglot-sql-ast-derive",
  "serde",
@@ -1002,9 +1001,8 @@ dependencies = [
 
 [[package]]
 name = "polyglot-sql-ast-derive"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cec9bac986eada645ff7c546ed2cf1dbf0dbb5c0b0308d354c01655c6cda9752"
+version = "0.14.6"
+source = "git+https://github.com/phas02/polyglot?rev=82c597c815c5b9106d6c954b30ab094b3045a9cd#82c597c815c5b9106d6c954b30ab094b3045a9cd"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -51,7 +51,10 @@ duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bun
 # view's query reads column by column. The same reading is the function `gloss_lineage` inside the engine.
 # `stacker`: its parser, its generator and one of its passes grow their stack where a thread's own is too small.
 # Other passes do not (tobilg/polyglot#602), so the door runs it on threads with a large stack: see rayon.
-polyglot-sql = { version = "0.14.5", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
+# FIXME: for a few days from our fork: polyglot's main branch (0.14.6, not released on 9 December 2026) with
+# tobilg/polyglot#603 on top (stars over joins in brackets, DuckDB value lists, USING inside brackets), which
+# DuckLake's stored text of a view needs. Back to the crates.io release once it has them.
+polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "82c597c815c5b9106d6c954b30ab094b3045a9cd", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
 # The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
 rayon = "1.12"
 axum = "0.8"

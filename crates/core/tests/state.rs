@@ -705,7 +705,7 @@ async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
         .write(
             "agent:a",
             "an output",
-            "CREATE SCHEMA c; CREATE VIEW c.u AS (SELECT k FROM s.t) UNION ALL (SELECT k FROM s.t)",
+            "CREATE SCHEMA c; CREATE VIEW c.u AS SELECT k FROM s.t WHERE k IN (FROM s.t SELECT k)",
         )
         .await
         .unwrap_err();

@@ -85,6 +85,14 @@ is `gloss_lineage(query, tables)`: what a query reads, column by column, each so
 place in the lake, worked out when asked from the view's text and the columns as they are.
 Experimental; it may become a function or an extension of its own.
 
+**polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
+in brackets and a named value list inside a query of its own, and that text is what
+lineage on request reads. polyglot's release 0.14.5 lost columns on both forms without an
+error. The product depends on `phas02/polyglot` at a fixed commit: polyglot's main branch
+with tobilg/polyglot#603 on top. On the two retail test lakes every view above the tables
+then gives the engine's columns. It goes back to the crates.io release when that has the
+fixes.
+
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
 it, in the caller's transaction, so the statements after it can write there. That is
