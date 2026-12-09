@@ -265,10 +265,14 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
 /// The metadata follows the schemas there are, by DuckLake's record: a schema without its part gets it, and the
 /// views over every schema's metadata name the schemas that exist. One transaction, and none where nothing differs.
 fn metadata(s: &Session) -> Result<(), Error> {
+    timed(s, sql!("metadata/due"))?;
     let t = std::time::Instant::now();
-    s.run(sql!("metadata/due"), &[])?;
     let mut steps = s.read::<Run>(sql!("metadata/parts"), &[])?;
+    note(t, "generator: metadata parts");
+    let t = std::time::Instant::now();
     steps.extend(s.read::<Run>(sql!("metadata/unions"), &[])?);
+    note(t, "generator: metadata views");
+    let t = std::time::Instant::now();
     if !steps.is_empty() {
         begin(
             s,
@@ -281,7 +285,7 @@ fn metadata(s: &Session) -> Result<(), Error> {
         }
         s.run("COMMIT", &[])?;
     }
-    note(t, "-- metadata: parts and views");
+    note(t, "-- metadata: written");
     Ok(())
 }
 
