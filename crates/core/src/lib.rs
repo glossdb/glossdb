@@ -6,6 +6,7 @@
 use serde::Deserialize;
 
 mod door;
+mod functions;
 
 use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
 
@@ -33,6 +34,7 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error>
         &Own {
             schema: OWN,
             fill: &fill,
+            functions: &functions::ALL,
         },
     )
 }

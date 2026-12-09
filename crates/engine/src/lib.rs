@@ -19,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod error;
+mod function;
+pub use function::{Row as FunctionRow, TextFunction};
 
 pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
@@ -216,10 +218,12 @@ pub struct Limits {
 }
 
 /// What the server keeps in the lake for itself: a schema, and what fills it once, in a new lake, in one
-/// transaction. The schema's name is the server's, not a caller's value.
+/// transaction; and the functions it adds to the engine. The schema's name is the server's, not a caller's value.
 pub struct Own<'a> {
     pub schema: &'a str,
     pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
+    /// The server's own functions inside the engine, registered each time the lake is opened.
+    pub functions: &'a [TextFunction],
 }
 
 /// The instance drops before the environment: field order.
@@ -275,6 +279,9 @@ impl Db {
             &[],
         )?;
         session.run("USE lake", &[])?;
+        for function in own.functions {
+            function::register(&session.conn, function)?;
+        }
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
             "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",

@@ -76,6 +76,15 @@ runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own
 on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
 to take out when polyglot reads deep statements on an ordinary stack.
 
+**A function of ours inside the engine.** What a read needs and SQL cannot do by itself
+is a function the server registers when it opens the lake (`crates/engine/src/function.rs`;
+the functions are in `crates/core/src/functions`). It is compiled into the server, not a
+loadable extension, and is there for every connection. The engine's memory stays on the
+engine's thread: a function gets copies of its rows and hands back owned texts. The first
+is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
+place in the lake, worked out when asked from the view's text and the columns as they are.
+Experimental; it may become a function or an extension of its own.
+
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran
 it, in the caller's transaction, so the statements after it can write there. That is

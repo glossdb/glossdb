@@ -1,6 +1,6 @@
 //! The door: what the server reads from a caller's statement with polyglot-sql, in Rust, right after the engine
 //! ran it. The engine judges whether a statement is right; this reads what a schema or a view statement made,
-//! and what a view's query reads column by column. Nothing here runs inside the engine.
+//! and what a view's query reads column by column. `functions/lineage.rs` offers the same reading inside the engine.
 
 use polyglot_sql::expressions::{AlterViewAction, TableRef};
 use std::sync::OnceLock;
@@ -22,6 +22,11 @@ impl Place {
     /// A name of up to three parts as the lake reads it: `<schema>.<name>`, `<schema>.<part>.<name>`, or either
     /// after the catalog `lake`. None for a name without a schema: it is in no source or contract.
     fn of(catalog: Option<&str>, schema: Option<&str>, name: &str) -> Option<Place> {
+        // polyglot gives the parts before the last two as one: `lake.<schema>` for `lake.<schema>.<part>.<name>`
+        let catalog = catalog.map(|c| match c.get(..5) {
+            Some(lake) if lake.eq_ignore_ascii_case("lake.") => &c[5..],
+            _ => c,
+        });
         let (schema, part) = match (catalog, schema?) {
             (Some(catalog), part) if !catalog.eq_ignore_ascii_case("lake") => (catalog, part),
             (_, schema) => (schema, ""),
@@ -67,20 +72,104 @@ pub fn made(statement: &str) -> Result<Option<Made>, String> {
 /// FIXME: experimental. To take out when polyglot reads deep statements on an ordinary stack. The library is not
 /// ours: where it panics, the statement is one it cannot read.
 fn with_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
+    let guarded = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    match pool() {
+        Some(pool) => pool.install(guarded),
+        None => guarded(),
+    }
+    .map_err(|_| "polyglot-sql stopped on this statement".to_string())
+}
+
+fn pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
-    let pool = POOL.get_or_init(|| {
+    POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
             .stack_size(256 << 20)
             .thread_name(|i| format!("glossdb-sql-{i}"))
             .build()
             .ok()
-    });
-    let guarded = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-    match pool {
-        Some(pool) => pool.install(guarded),
-        None => guarded(),
+    })
+    .as_ref()
+}
+
+/// One answer per item, the items side by side on the pool's threads: polyglot reads one statement on one thread,
+/// so many statements are read in parallel here.
+pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> Vec<O> {
+    use rayon::prelude::*;
+    match pool() {
+        Some(pool) => pool.install(|| items.par_iter().map(&answer).collect()),
+        None => items.iter().map(&answer).collect(),
     }
-    .map_err(|_| "polyglot-sql stopped on this statement".to_string())
+}
+
+/// What a query reads, for a caller that knows the columns of the tables and views it may name: per output column
+/// the columns its value comes from, and the columns that decide its rows, each by its place in the lake.
+/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]`. A name the caller gave no columns for
+/// is read without them. An unreadable query answers `{"error": ...}`.
+pub fn lineage(query: &str, tables: &Value) -> Value {
+    let read = || -> Result<Value, String> {
+        let names = names(query)?;
+        let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+        let columns: Vec<Vec<(String, String)>> = names
+            .iter()
+            .map(|named| {
+                let known = named.place.as_ref().and_then(|place| {
+                    tables.as_array()?.iter().find(|t| {
+                        (
+                            text(t, "schema_name"),
+                            text(t, "part"),
+                            text(t, "object_name"),
+                        ) == (place.schema.clone(), place.part.clone(), place.name.clone())
+                    })
+                });
+                known
+                    .and_then(|t| t["columns"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .map(|c| (text(c, "name"), text(c, "type")))
+                    .collect()
+            })
+            .collect();
+        let read = reading(query, &names, &columns)?;
+        // a source as polyglot names it, by its place: the name as written is the join
+        let placed = |source: &Value| {
+            let written = source["table"].as_str().unwrap_or_default();
+            let place = names
+                .iter()
+                .find(|named| named.written == written)
+                .and_then(|named| named.place.as_ref());
+            match place {
+                Some(place) => {
+                    json!({"schema_name": place.schema, "part": place.part, "object_name": place.name,
+                                      "column_name": source["column"]})
+                }
+                None => json!({"written": written, "column_name": source["column"]}),
+            }
+        };
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        let columns: Vec<Value> = list(&read["projections"])
+            .iter()
+            .map(|p| {
+                json!({"name": p["name"], "position": p["index"], "made_by": p["transformKind"],
+                       "from": list(&p["upstream"]).iter().map(placed).collect::<Vec<_>>()})
+            })
+            .collect();
+        let rows: Vec<Value> = list(&read["columnUses"])
+            .iter()
+            .flat_map(|used| {
+                list(&used["references"])
+                    .iter()
+                    .map(|source| {
+                        let mut by = placed(source);
+                        by["used_in"] = used["context"].clone();
+                        by
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        Ok(json!({"columns": columns, "rows": rows}))
+    };
+    read().unwrap_or_else(|why| json!({"error": why}))
 }
 
 fn of(parsed: Expression) -> Result<Option<Made>, String> {
