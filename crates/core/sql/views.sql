@@ -114,6 +114,82 @@ FROM r
 UNION ALL
 SELECT schema_name, part, object_name, schema_name, part, object_name FROM gloss.object WHERE live AND kind = 'view' AND schema_name <> 'gloss';
 
+-- Lineage, one hop, worked out when read and stored nowhere: for the views given by their ids, each output column
+-- with the columns its value comes from (`basis` 'value', `made_by`: direct, expression, aggregation, …) and, with
+-- no column name, the columns that decide which rows the view has (`basis` 'rows', `made_by`: join, filter, group, …).
+-- A source is named by its place in the lake. The server's function `gloss_lineage` reads the view's text as
+-- DuckLake keeps it, given the columns of what the view names. A view it cannot read has one row, `basis` 'not read',
+-- with the reason in `made_by`.
+CREATE MACRO gloss.hop(ids) AS TABLE
+WITH v AS (SELECT o.schema_name, o.part, o.object_name, w.sql
+           FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL
+           WHERE o.live AND list_contains(ids, o.object_id)),
+k AS (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type} ORDER BY column_order) AS columns
+      FROM gloss.column GROUP BY ALL),
+t AS (SELECT e.schema_name, e.part, e.object_name,
+             to_json(list({'schema_name': k.schema_name, 'part': k.part, 'object_name': k.object_name, 'columns': k.columns}))::VARCHAR AS tables
+      FROM gloss.edge e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
+      SEMI JOIN v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name) GROUP BY ALL),
+a AS MATERIALIZED (SELECT v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a
+                   FROM v LEFT JOIN t USING (schema_name, part, object_name))
+SELECT schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
+       f->>'schema_name' AS in_schema, f->>'part' AS in_part, f->>'object_name' AS in_object, f->>'column_name' AS in_column
+FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f)
+WHERE f->>'schema_name' IS NOT NULL
+UNION ALL
+SELECT schema_name, part, object_name, '', 'rows', r->>'used_in', r->>'schema_name', r->>'part', r->>'object_name', r->>'column_name'
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'schema_name' IS NOT NULL
+UNION ALL
+SELECT schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL;
+
+-- Where a view's columns come from: for each output column the columns of tables its value is made from, through
+-- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
+-- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
+-- `hops`: the views on the shortest way. A view on the way that could not be read is listed, `basis` 'not read'.
+-- For a view in a part: gloss.lineage('<schema>', '<view>', of_part := '_checks').
+CREATE MACRO gloss.lineage(of, of_view, of_part := '') AS TABLE
+WITH RECURSIVE h AS MATERIALIZED (FROM gloss.hop((
+  SELECT list(o.object_id) FROM gloss.reads r JOIN gloss.object o
+    ON o.live AND o.kind = 'view' AND (o.schema_name, o.part, o.object_name) = (r.in_schema, r.in_part, r.in_object)
+  WHERE (r.schema_name, r.part, r.object_name) = (of, of_part, of_view)))),
+w AS (
+  SELECT column_name, basis, in_schema, in_part, in_object, in_column, 1 AS hops FROM h
+  WHERE (schema_name, part, object_name) = (of, of_part, of_view) AND basis <> 'not read'
+  UNION
+  -- through a view: its column's value sources carry on; what decides its rows decides the rows above
+  SELECT CASE WHEN h.basis = 'rows' THEN '' ELSE w.column_name END, CASE WHEN h.basis = 'rows' THEN 'rows' ELSE w.basis END,
+         h.in_schema, h.in_part, h.in_object, h.in_column, w.hops + 1
+  FROM w JOIN h ON (h.schema_name, h.part, h.object_name) = (w.in_schema, w.in_part, w.in_object)
+               AND (h.basis = 'rows' OR (h.basis = 'value' AND h.column_name = w.in_column))
+  WHERE w.hops < 100)
+SELECT w.column_name, w.basis, w.in_schema, w.in_part, w.in_object, w.in_column, min(w.hops) AS hops
+FROM w JOIN gloss.object o ON o.live AND o.kind = 'table' AND (o.schema_name, o.part, o.object_name) = (w.in_schema, w.in_part, w.in_object)
+GROUP BY ALL
+UNION ALL
+SELECT '', 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read';
+
+-- What rests on a column of a table: the columns of views whose value is made from it, through every view between
+-- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
+-- A view on the way that could not be read is listed, `basis` 'not read'.
+CREATE MACRO gloss.dependent(of, of_table, of_column, of_part := '') AS TABLE
+WITH RECURSIVE h AS MATERIALIZED (FROM gloss.hop((
+  SELECT list(o.object_id) FROM gloss.reads r JOIN gloss.object o
+    ON o.live AND o.kind = 'view' AND (o.schema_name, o.part, o.object_name) = (r.schema_name, r.part, r.object_name)
+  WHERE (r.in_schema, r.in_part, r.in_object) = (of, of_part, of_table)))),
+w AS (
+  SELECT h.schema_name, h.part, h.object_name, h.column_name AS dependent_column, h.basis, 1 AS hops FROM h
+  WHERE (h.in_schema, h.in_part, h.in_object, h.in_column) = (of, of_part, of_table, of_column)
+  UNION
+  -- a view reading a dependent column depends by value or by rows; a view reading a view whose rows depend, by rows
+  SELECT h.schema_name, h.part, h.object_name, CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN '' ELSE h.column_name END,
+         CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN 'rows' ELSE 'value' END, w.hops + 1
+  FROM w JOIN h ON (h.in_schema, h.in_part, h.in_object) = (w.schema_name, w.part, w.object_name)
+               AND (w.basis = 'rows' OR h.in_column = w.dependent_column) AND h.basis <> 'not read'
+  WHERE w.hops < 100)
+SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(hops) AS hops FROM w GROUP BY ALL
+UNION ALL
+SELECT schema_name, part, object_name, '', 'not read', NULL FROM h WHERE basis = 'not read';
+
 -- A built-in alarm, computed when read: a view whose text names a column that a table it reads no longer has
 -- (dropped, or renamed), and that was not changed since. From DuckLake's record of columns, the graph and the
 -- parser; no data is read. A view that names a column of the same name from another table is listed too.

@@ -83,6 +83,11 @@ loadable extension, and is there for every connection. The engine's memory stays
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, worked out when asked from the view's text and the columns as they are.
+Two reads are built on it, nothing of them stored: `gloss.lineage('<schema>', '<view>')`
+follows a view's columns back to the columns of tables, through every view between and
+across schemas, value sources and row-deciding columns apart; `gloss.dependent('<schema>',
+'<table>', '<column>')` is the same from the other end. They analyse only the views on the
+way (`gloss.reads` says which). A view that cannot be read is a row of the answer.
 Experimental; it may become a function or an extension of its own.
 
 **polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join

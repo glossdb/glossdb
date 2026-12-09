@@ -129,3 +129,73 @@ async fn a_view_is_read_whole_from_the_text_the_lake_keeps_of_it() {
     }
     assert_eq!(rows[0]["read"].as_array().unwrap().len(), 5);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_on_it() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract",
+        "CREATE SCHEMA c; CREATE SCHEMA c._build;
+         CREATE VIEW c._build.b AS SELECT k, v * 2 AS w FROM s.t WHERE n <> 'x';
+         CREATE VIEW c.o AS SELECT k, sum(w) AS total FROM c._build.b GROUP BY ALL",
+    )
+    .await
+    .unwrap();
+    // nothing of it is stored: the reads work it out
+    let from = l
+        .rows("SELECT column_name, basis, in_schema || '.' || in_object || '.' || in_column AS source, hops FROM gloss.lineage('c', 'o') ORDER BY ALL")
+        .await;
+    let has = |column: &str, basis: &str, source: &str, hops: i64| {
+        assert!(
+            from.iter().any(|r| r["column_name"] == column
+                && r["basis"] == basis
+                && r["source"] == source
+                && r["hops"] == hops),
+            "{column} {basis} {source} {hops} in {from:?}"
+        );
+    };
+    has("total", "value", "s.t.v", 2);
+    has("k", "value", "s.t.k", 2);
+    // the filter of the view below and the group of the output decide the rows
+    has("", "rows", "s.t.n", 2);
+    has("", "rows", "s.t.k", 2);
+    assert!(
+        !from
+            .iter()
+            .any(|r| r["column_name"] == "total" && r["source"] == "s.t.n")
+    );
+
+    // from the other end: what rests on a column of the table
+    let on = |column: &'static str| {
+        let l = &l;
+        async move {
+            l.rows(&format!(
+                "SELECT schema_name || '.' || part || '.' || object_name || '.' || column_name AS place, basis FROM gloss.dependent('s', 't', '{column}') ORDER BY ALL"
+            ))
+            .await
+            .iter()
+            .map(|r| format!("{} {}", r["place"].as_str().unwrap(), r["basis"].as_str().unwrap()))
+            .collect::<Vec<_>>()
+        }
+    };
+    // the server's own row view of the table is among them
+    assert_eq!(
+        on("v").await,
+        [
+            "c..o.total value",
+            "c._build.b.w value",
+            "s._checks.t_checked.v value"
+        ]
+    );
+    // a column that only decides rows: the views depend on it by their rows, not by a column
+    assert_eq!(
+        on("n").await,
+        [
+            "c..o. rows",
+            "c._build.b. rows",
+            "s._checks.t_checked.n value"
+        ]
+    );
+}

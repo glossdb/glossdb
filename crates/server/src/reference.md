@@ -400,6 +400,8 @@ Read the rest when you need it. The columns of each read:
 | `gloss.result_now('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
 | `gloss.rows('<schema>', '<table>')`: one table of `<schema>._gloss` with who wrote each row | `schema_name, snapshot_id, rowid`, then the table's columns |
 | `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
+| `gloss.lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
+| `gloss.dependent('<schema>', '<table>', '<column>')`: what rests on a column of a table: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`) | `schema_name, part, object_name, column_name, basis, hops` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 
 Reads on a table, for measuring before you assume. Each takes a table by its name in
@@ -453,6 +455,7 @@ written out in the statement, it cannot come from a column of another read.
 FROM gloss.fact('<source>'); FROM gloss.fact('<contract>') WHERE basis = 'assumed'; FROM gloss.fact('<source>') WHERE problem IS NOT NULL;
 FROM gloss.contract_state('<contract>'); FROM gloss.odcs('<contract>');
 FROM gloss.check_state; FROM gloss.column_gone; FROM gloss.reads;
+FROM gloss.lineage('<contract>', '<output>'); FROM gloss.dependent('<source>', '<table>', '<column>');
 SELECT schema_name FROM gloss.schema_path WHERE live AND part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```
