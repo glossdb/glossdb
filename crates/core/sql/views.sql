@@ -1,7 +1,7 @@
 -- Reads over DuckLake's own record and our metadata. Nothing here is stored.
 -- The columns of each live table and view, in order. DuckLake records a table's columns and not a view's: those are
 -- the engine's, as it binds the view now. A view the engine no longer accepts has none here.
-CREATE VIEW gloss.column_now AS
+CREATE VIEW gloss.column AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type
 FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL AND o.live
@@ -37,8 +37,8 @@ JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id),
      json_each(CASE WHEN c.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END) k
 WHERE (EXISTS (FROM gloss.object o WHERE o.live AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
   AND (c.column_name = ''
-       OR EXISTS (FROM gloss.column_now n WHERE (n.schema_name, n.part, n.object_name, n.column_name) = (c.schema_name, c.part, c.object_name, c.column_name))
-       OR NOT EXISTS (FROM gloss.column_now n WHERE (n.schema_name, n.part, n.object_name) = (c.schema_name, c.part, c.object_name))));
+       OR EXISTS (FROM gloss.column n WHERE (n.schema_name, n.part, n.object_name, n.column_name) = (c.schema_name, c.part, c.object_name, c.column_name))
+       OR NOT EXISTS (FROM gloss.column n WHERE (n.schema_name, n.part, n.object_name) = (c.schema_name, c.part, c.object_name))));
 
 -- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
 -- on itself; a table has the key of the view that fills it.
@@ -149,7 +149,7 @@ f AS (SELECT schema_name, object_name, column_name, property, value->>'$' AS sai
 c AS (SELECT n.schema_name, n.object_name, n.column_name,
              regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (n.schema_name, n.object_name, n.column_name, 'role')) AS role
-      FROM gloss.column_now n JOIN o USING (schema_name, object_name)
+      FROM gloss.column n JOIN o USING (schema_name, object_name)
       WHERE n.part = '' AND EXISTS (FROM gloss.object v WHERE v.live AND v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (n.schema_name, '', n.object_name)))
 SELECT o.schema_name, o.object_name, '' AS column_name, p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.schema_name, f.object_name, f.column_name, f.property) = (o.schema_name, o.object_name, '', p.property))
@@ -257,7 +257,7 @@ typed AS (
                  WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
                  WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
                  WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
-  FROM gloss.column_now WHERE schema_name = of),
+  FROM gloss.column WHERE schema_name = of),
 -- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
 col AS (
   SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(

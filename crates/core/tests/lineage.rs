@@ -7,7 +7,7 @@ use common::lake;
 /// Every table and view with its columns, as the function takes them.
 const TABLES: &str = "(SELECT json_group_array(json_object('schema_name', schema_name, 'part', part, 'object_name', object_name, 'columns', columns))::VARCHAR
   FROM (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type} ORDER BY column_order) AS columns
-        FROM gloss.column_now GROUP BY ALL))";
+        FROM gloss.column GROUP BY ALL))";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_views_query_is_read_from_sql_column_by_column_with_each_source_by_its_place() {
