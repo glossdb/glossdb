@@ -18,4 +18,4 @@ SELECT schema_name FROM live WHERE getvariable('mark') < 0
 UNION
 SELECT schema_name FROM live SEMI JOIN touched USING (schema_name)
 UNION
-SELECT r.schema_name FROM gloss.reads r JOIN touched t ON t.schema_name = r.in_schema WHERE r.schema_name IN (FROM live);
+SELECT r.schema_name FROM _gloss_reads r JOIN touched t ON t.schema_name = r.in_schema WHERE r.schema_name IN (FROM live);

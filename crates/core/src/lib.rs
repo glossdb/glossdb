@@ -322,13 +322,18 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
 
 /// The server's work after a committed call, and the state of what the call touched.
 fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State, Vec<Row>), Error> {
+    let t = std::time::Instant::now();
     let passes = up_to_date(s, mark)?;
+    note(t, "after: all passes");
     s.set("since", &snapshot.unwrap_or(i64::MAX))?;
     let mut state = State::default();
     let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
         pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     };
-    for f in s.read::<Fresh>(sql!("answer/state"), &[])? {
+    let t = std::time::Instant::now();
+    let reads = s.read::<Fresh>(sql!("answer/state"), &[])?;
+    note(t, "answer: which reads give the state");
+    for f in reads {
         let t = std::time::Instant::now();
         let name = serde_json::Value::from(f.name.clone());
         // a read the engine cannot run is part of the state, with the engine's words
@@ -466,10 +471,22 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
     use std::sync::atomic::Ordering::SeqCst;
     s.set("mark", &mark.snapshot.load(SeqCst))?;
-    s.run(sql!("after/worked"), &[])?;
-    let mut passes = 1;
-    while or_rolled_back(s, pass(s, mark))? {
+    s.script(sql!("after/worked"))?;
+    let mut passes = 0;
+    // the graph is the lake's, not a pass's: worked out before the first pass, and again only after a pass that
+    // wrote or dropped a row view
+    let mut graph_is_old = true;
+    loop {
+        if graph_is_old {
+            let t = std::time::Instant::now();
+            s.script(sql!("after/graph"))?;
+            note(t, "-- the graph of the lake");
+            graph_is_old = false;
+        }
         passes += 1;
+        if !or_rolled_back(s, pass(s, mark, &mut graph_is_old))? {
+            break;
+        }
     }
     // the last pass left nothing outdated at the snapshot it read
     mark.snapshot.store(
@@ -548,7 +565,7 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
 /// One pass, one transaction: the kept tables that are
 /// outdated; or, when none is, the measurements and checks that are. A step that cannot run is stored
 /// as its result with the engine's error, and the pass starts again without it. True: another pass follows.
-fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
+fn pass(s: &Session, mark: &Mark, graph_is_old: &mut bool) -> Result<bool, Error> {
     let t = std::time::Instant::now();
     begin(s, "server", "brought up to date", "")?;
     note(t, "-- pass: begin and message");
@@ -569,16 +586,13 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
     let t = std::time::Instant::now();
     generated(s, sql!("after/fact"))?;
     note(t, "generator: the metadata of this pass");
-    for file in [
-        sql!("after/reads"),
-        sql!("after/kept"),
-        sql!("after/build_due"),
-    ] {
+    for file in [sql!("after/kept"), sql!("after/build_due")] {
         timed(s, file)?;
     }
     let t = std::time::Instant::now();
     let mut steps = s.read::<Step>(sql!("after/filters"), &[])?;
     note(t, "generator: filters");
+    *graph_is_old = !steps.is_empty();
     if steps.is_empty() {
         // what each due view delivers is read first: the statements after it depend on its columns
         let delivered = s.read::<Step>(sql!("after/build_in"), &[])?;

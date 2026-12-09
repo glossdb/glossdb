@@ -6,7 +6,7 @@
 -- A row view whose table or output is gone is dropped.
 WITH f AS (
   SELECT schema_name, object_name, column_name, property, value, CASE WHEN property <> 'references' THEN coalesce(value->>'column', value->'when'->>'column') END AS other
-  FROM gloss.object_fact
+  FROM _gloss_fact_all
   WHERE part = '' AND column_name <> '' AND property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')),
 g AS (
   SELECT o.schema_name, o.object_name, o.snapshot_id,
@@ -21,7 +21,7 @@ g AS (
              || ')' END || ' THEN ' || gloss.lit(f.column_name || ': ' || f.property) || ' END', ', ' ORDER BY f.column_name, f.property),
              -- a key may be stated twice, on the build view and on the table: the columns in one order, and one key chosen the same way in every pass
              (SELECT 'CASE WHEN count(*) OVER (PARTITION BY ' || list_transform(list_sort(k.key), lambda c: '_gloss_t.' || gloss.ident(c)).list_aggr('string_agg', ', ') || ') > 1 THEN ''key: repeats'' END'
-              FROM gloss.key_now k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name) ORDER BY list_sort(k.key)::VARCHAR LIMIT 1))
+              FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name) ORDER BY list_sort(k.key)::VARCHAR LIMIT 1))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS breaks FROM ' || gloss.sql_name(o.schema_name, '', o.object_name)
          || ' _gloss_t' AS body
   FROM gloss.object o LEFT JOIN f ON (f.schema_name, f.object_name) = (o.schema_name, o.object_name)

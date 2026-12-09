@@ -6,7 +6,7 @@
 -- Two that read each other do not wait for each other: they are brought up to date in the same pass.
 CREATE OR REPLACE TEMP TABLE _gloss_unit AS
 WITH c AS MATERIALIZED (FROM gloss.last_change(since := getvariable('mark'))),
-rd AS MATERIALIZED (SELECT DISTINCT schema_name, in_schema, in_part, in_object FROM gloss.reads
+rd AS MATERIALIZED (SELECT DISTINCT schema_name, in_schema, in_part, in_object FROM _gloss_reads
                     WHERE in_schema <> schema_name AND schema_name IN (FROM _gloss_candidate)),
 x AS (
   SELECT k.schema_name,
