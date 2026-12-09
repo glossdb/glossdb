@@ -232,9 +232,75 @@ fn analysis(query: &str, schema: Option<ValidationSchema>) -> Result<Value, Stri
         schema,
     };
     with_stack(|| {
-        let read = analyze_query(query, options).map_err(|e| e.to_string())?;
+        let read = analyze_query(&without_brackets(query)?, options).map_err(|e| e.to_string())?;
         serde_json::to_value(read).map_err(|e| e.to_string())
     })?
+}
+
+/// The query with a join in brackets written without them: `FROM (a JOIN b ON …)` is `FROM a JOIN b ON …`.
+/// DuckLake stores every join of a view in brackets, and polyglot gives no columns for a star over one
+/// (tobilg/polyglot#597). Only a FROM that is nothing but such a join, without a name of its own, is changed.
+/// The same for a value list named from outside, which DuckLake stores as `(SELECT * FROM (VALUES …) AS x) AS v(a, b)`
+/// and polyglot reads as one column.
+/// FIXME: both go when polyglot reads the forms DuckLake stores.
+fn without_brackets(query: &str) -> Result<String, String> {
+    // a join in brackets, also inside further brackets: `((a JOIN b) JOIN c)`
+    fn join(mut source: &Expression) -> Option<&polyglot_sql::expressions::JoinedTable> {
+        while let Expression::Paren(inside) = source {
+            source = &inside.this;
+        }
+        match source {
+            Expression::JoinedTable(join)
+                if join.alias.is_none() && join.lateral_views.is_empty() =>
+            {
+                Some(join)
+            }
+            _ => None,
+        }
+    }
+    let lone = |select: &polyglot_sql::expressions::Select| match select
+        .from
+        .as_ref()
+        .map(|f| f.expressions.as_slice())
+    {
+        Some([only]) => join(only).cloned(),
+        _ => None,
+    };
+    let parsed = parse_one(query, DialectType::DuckDB).map_err(|e| e.to_string())?;
+    let lifted = polyglot_sql::traversal::transform_map(parsed, &|expression| {
+        Ok(match expression {
+            Expression::Select(mut select) => {
+                while let Some(mut join) = lone(&select) {
+                    select.from.as_mut().expect("a FROM with one source").expressions = vec![join.left];
+                    join.joins.append(&mut select.joins);
+                    select.joins = join.joins;
+                }
+                Expression::Select(select)
+            }
+            // `(SELECT * FROM (…) AS x) AS v(a, b)`: the names go to the source inside, `(…) AS x(a, b)`
+            Expression::Subquery(mut outer) if !outer.column_aliases.is_empty() => {
+                if let Expression::Select(select) = &mut outer.this
+                    && matches!(select.expressions.as_slice(), [Expression::Star(star)]
+                        if star.table.is_none() && star.except.is_none() && star.replace.is_none() && star.rename.is_none())
+                    && select.joins.is_empty()
+                    && select.where_clause.is_none()
+                    && select.group_by.is_none()
+                    && select.qualify.is_none()
+                    && select.limit.is_none()
+                    && !select.distinct
+                    && let Some([Expression::Subquery(inner)]) =
+                        select.from.as_mut().map(|from| from.expressions.as_mut_slice())
+                    && inner.column_aliases.is_empty()
+                {
+                    inner.column_aliases = std::mem::take(&mut outer.column_aliases);
+                }
+                Expression::Subquery(outer)
+            }
+            other => other,
+        })
+    })
+    .map_err(|e| e.to_string())?;
+    generate(&lifted, DialectType::DuckDB).map_err(|e| e.to_string())
 }
 
 /// The tables and views a query names, before anything is known about their columns.

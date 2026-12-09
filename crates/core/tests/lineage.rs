@@ -97,3 +97,35 @@ async fn the_function_answers_null_an_error_and_many_rows_at_once_without_ending
         .await;
     assert_eq!(deep[0]["columns"], 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_is_read_whole_from_the_text_the_lake_keeps_of_it() {
+    let l = lake();
+    l.source().await;
+    // DuckLake keeps a join in brackets and a named value list inside a query of its own
+    l.write(
+        "agent:a",
+        "a contract",
+        "CREATE SCHEMA c;
+         CREATE VIEW c.m AS SELECT * FROM (VALUES (1, 'x', 'y')) AS v(k, a, b);
+         CREATE VIEW c.j AS WITH y AS (SELECT * FROM s.t) SELECT y.*, m.a, o.b AS again
+           FROM y LEFT JOIN c.m AS m ON m.k = y.k LEFT JOIN c.m AS o ON o.k = m.k",
+    )
+    .await
+    .unwrap();
+    let rows = l
+        .rows(&format!(
+            "SELECT o.object_name, v.sql LIKE '%(%JOIN%' OR v.sql LIKE '%valueslist%' AS rewritten,
+                    list_transform(from_json(gloss_lineage(v.sql, {TABLES})::JSON->'columns', '[{{\"name\":\"VARCHAR\"}}]'), lambda c: c.name) AS read,
+                    (SELECT list(column_name ORDER BY column_order) FROM gloss.column c WHERE (c.schema_name, c.object_name) = (o.schema_name, o.object_name)) AS engine
+             FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
+             WHERE o.live AND o.schema_name = 'c' ORDER BY ALL"
+        ))
+        .await;
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row["rewritten"], true, "{row:?}");
+        assert_eq!(row["read"], row["engine"], "{row:?}");
+    }
+    assert_eq!(rows[0]["read"].as_array().unwrap().len(), 5);
+}
