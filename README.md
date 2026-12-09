@@ -26,8 +26,9 @@ the lake and makes that work answerable:
   the state, computed then, of what the call touched: what the checks
   find, the rows that break a filter, facts that are not understood,
   views the engine no longer accepts.
-- **Nothing is refused but what the engine refuses.** What is wrong
-  with the data or with a statement about it is shown, not blocked.
+- **Nothing is refused but what the engine refuses, and a view whose
+  lineage cannot be read.** What is wrong with the data or with a
+  statement about it is shown, not blocked.
 - **The state is a query.** No measurement is stored beside the data. A
   table, an output or a check is read now or as of an earlier snapshot.
 - **What only a person knows is a question.** An agent writes it into

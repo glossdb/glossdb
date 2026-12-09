@@ -106,11 +106,16 @@ it.
 - `write`: statements in one transaction, with a `reason`. Who called and why go into the
   lake's history. An engine error stops the whole call and nothing of it is stored.
 
-Nothing is refused but what the engine itself refuses. What is wrong with the data or
-with what you stated is shown, in the answer and in the views below.
+Nothing is refused but what the engine itself refuses, with one exception: a view. A
+view enters the lake only when the server can read what each of its columns comes
+from. Where it cannot, the call fails with `statement`, without an
+`engine_error_kind`: the message says what could not be read and what to do, and
+nothing of the call was stored. What is wrong with the data or with what you stated
+is never refused: it is shown, in the answer and in the views below.
 
 A failed call answers `{code, engine_error_kind, message, statement_number}`.
-`statement`: change the statement, the message is the engine's. `busy`: the server had
+`statement`: change the statement, the message is the engine's, or the server's for a
+view it could not read. `busy`: the server had
 no free connection and nothing of the call ran; send it again. `deadline`: the call ran
 too long; make it smaller. `internal`: report it. A writing call that is answered
 without a `code` is committed, also where `failed_after_call` names something the

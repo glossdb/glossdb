@@ -29,7 +29,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
 | A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. After the call: writes the views `gloss.<table>` again so that they name the schemas there are |
-| A view is created, replaced or renamed | in the call, right after the engine ran the statement: reads the view with polyglot-sql and keeps the reading in `<schema>._gloss.reading`; a renamed view's reading is written again under the new name |
+| A view is created, replaced or renamed | in the call, right after the engine ran the statement: reads the view with polyglot-sql and keeps the reading in `<schema>._gloss.reading`; a view that cannot be read stops the call, which is rolled back; a renamed view's reading is written again under the new name |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
@@ -164,7 +164,10 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    One user, one process for now: no queue, no lock and no retry of ours; the engine's error is the answer.
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.
-3. We do not refuse. Checks turn red; the business decides. A repeated key is an error
+3. We do not refuse what is wrong with the data or with what was stated. Checks turn red; the
+   business decides. One acceptance rule (10 December): a view enters the lake only if its
+   lineage can be read at the door; the engine's judgement of the SQL stands, and the call
+   that sends an unreadable view is rolled back with polyglot-sql's words and one fixed sentence. A repeated key is an error
    of the load.
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing. DuckLake records a table's columns and

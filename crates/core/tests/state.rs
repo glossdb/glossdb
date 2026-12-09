@@ -2,6 +2,7 @@
 
 mod common;
 use common::lake;
+use glossdb_engine::Code;
 use glossdb_engine::Row;
 
 fn number(rows: &[Row], key: &str, name: &str, value: &str) -> Option<i64> {
@@ -692,4 +693,36 @@ async fn a_row_view_the_server_writes_is_read_like_a_callers_view() {
         .rows("SELECT reads->0->>'object_name' AS reads FROM gloss.reading WHERE (schema_name, part, object_name) = ('s', '_checks', 't_checked') ORDER BY rowid DESC LIMIT 1")
         .await;
     assert_eq!(read[0]["reads"], "t");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_whose_lineage_cannot_be_read_does_not_enter_the_lake() {
+    let l = lake();
+    l.source().await;
+    // the engine takes this view; polyglot does not read its statement
+    let refused = l
+        .write(
+            "agent:a",
+            "an output",
+            "CREATE SCHEMA c; CREATE VIEW c.u AS (SELECT k FROM s.t) UNION ALL (SELECT k FROM s.t)",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Statement);
+    assert_eq!(refused.statement, Some(2));
+    assert!(refused.engine.is_none());
+    // nothing of the call is in the lake
+    assert!(
+        l.rows("FROM gloss.schema_path WHERE schema_name = 'c'")
+            .await
+            .is_empty()
+    );
+    // a statement polyglot does not read and that makes no view is not its business
+    l.write(
+        "agent:a",
+        "a table",
+        "CREATE SCHEMA c; CREATE TABLE c.p AS PIVOT s.t ON n USING sum(v) GROUP BY k",
+    )
+    .await
+    .unwrap();
 }

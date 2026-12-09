@@ -51,10 +51,18 @@ pub enum Made {
     Renamed { from: Place, to: Place },
 }
 
-/// What the statement made. None for every other statement, for a temporary view, for a view outside a source or
-/// contract, and for a statement polyglot does not read.
-pub fn made(statement: &str) -> Option<Made> {
-    match parse_one(statement, DialectType::DuckDB).ok()? {
+/// What the statement made. None for every other statement, for a temporary view and for a view outside a source
+/// or contract. `Err`: polyglot does not read the statement, with its words.
+pub fn made(statement: &str) -> Result<Option<Made>, String> {
+    let statement = statement.to_string();
+    let parsed = std::panic::catch_unwind(move || parse_one(&statement, DialectType::DuckDB))
+        .map_err(|_| "polyglot-sql stopped on this statement".to_string())?
+        .map_err(|e| e.to_string())?;
+    of(parsed)
+}
+
+fn of(parsed: Expression) -> Result<Option<Made>, String> {
+    Ok(match parsed {
         Expression::CreateSchema(made) => match made.name.as_slice() {
             [name] => Some(Made::Schema(name.name.clone())),
             [catalog, name] if catalog.name.eq_ignore_ascii_case("lake") => {
@@ -62,12 +70,17 @@ pub fn made(statement: &str) -> Option<Made> {
             }
             _ => None,
         },
-        Expression::CreateView(made) if !made.temporary => Some(Made::View {
-            view: Place::named(&made.name)?,
-            query: generate(&made.query, DialectType::DuckDB).ok()?,
-        }),
+        Expression::CreateView(made) if !made.temporary => match Place::named(&made.name) {
+            Some(view) => Some(Made::View {
+                view,
+                query: generate(&made.query, DialectType::DuckDB).map_err(|e| e.to_string())?,
+            }),
+            None => None,
+        },
         Expression::AlterView(altered) => {
-            let from = Place::named(&altered.name)?;
+            let Some(from) = Place::named(&altered.name) else {
+                return Ok(None);
+            };
             altered.actions.iter().find_map(|action| match action {
                 AlterViewAction::Rename(to) => Some(Made::Renamed {
                     from: from.clone(),
@@ -80,7 +93,7 @@ pub fn made(statement: &str) -> Option<Made> {
             })
         }
         _ => None,
-    }
+    })
 }
 
 /// A table or view a query names, as written and by its place.

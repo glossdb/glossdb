@@ -9,13 +9,15 @@ then; they show what agents met and did next, not this design in use.
 
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the engine's message; nothing of the call was stored |
+| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's, or, for a view whose lineage could not be read, polyglot-sql's words and one fixed sentence on how to write the view; `engine_error_kind` is then empty |
 | `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |
 | `gone` | log only | operator | nothing: the caller left |
 
-No code of ours refuses anything. The spike has the five codes; it has no HTTP
+One thing of ours refuses: a view enters the lake only if what each of its columns comes from
+can be read (the acceptance rule, `ARCHITECTURE.md`). The agent's next move is the same as on an
+engine error, so it is no code of its own. The spike has the five codes; it has no HTTP
 interface, so the status column is a position. The engine's own kind (`QueryBinder`, `InputInvalid`)
 is a field beside the code.
 

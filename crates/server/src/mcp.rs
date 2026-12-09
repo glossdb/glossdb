@@ -25,7 +25,8 @@ pub const REFERENCE: &str = include_str!("reference.md");
 
 const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind two tools: `read` and `write`. Write DuckDB \
 SQL as you know it. A `write` is one transaction and says why; who and why go into the lake's history. \
-Nothing is refused but what the engine itself refuses: what is wrong shows in the answer, as the state \
+Nothing is refused but what the engine itself refuses, and a view the server cannot read the lineage \
+of: what is wrong shows in the answer, as the state \
 of what the call touched. A comment is a JSON object of stated facts. A top-level schema is a source \
 or a data contract; a source's files are read on a load. Read `doc://glossdb/reference.md` before the \
 first write: it is short. The server's skills say how to do one job here; where your client does not \

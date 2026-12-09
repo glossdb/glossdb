@@ -60,8 +60,9 @@ The product and nothing else.
 `ARCHITECTURE.md` holds it. Five rules follow from it and are checked
 before a commit:
 
-1. We refuse nothing. Only the engine's own error stops a call. What is
-   wrong shows red.
+1. We refuse nothing that is wrong with the data or with what was stated:
+   it shows red. Only the engine's own error stops a call, and one
+   acceptance rule: a view whose lineage cannot be read does not enter.
 2. No measurement is stored. The state of a table, a view or a check is
    computed when it is read, now or `AT (VERSION => n)`. Stored is only
    what the lake does not show by itself: the outcome of a load.

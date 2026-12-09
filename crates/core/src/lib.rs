@@ -72,6 +72,22 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
         .collect())
 }
 
+/// What a caller reads under polyglot's words when a view was not accepted.
+const NOT_READ: &str = "The engine accepts this view, but what each of its columns comes from could not be read, and \
+a view enters the lake only with that. Nothing of the call was stored. Write the view more plainly and send the call \
+again: name the columns instead of a star, give a subquery a name, or put a step into a view of its own under `_build`.";
+
+#[derive(Deserialize)]
+struct Newest {
+    view: Option<i64>,
+}
+/// The newest view the engine holds in the lake, the open transaction's among them.
+fn newest_view(s: &Session) -> Result<Option<i64>, Error> {
+    let newest =
+        "SELECT max(view_oid)::BIGINT AS view FROM duckdb_views() WHERE database_name = 'lake'";
+    Ok(s.one::<Newest>(newest, &[])?.view)
+}
+
 #[derive(Deserialize)]
 struct Column {
     column_name: String,
@@ -82,16 +98,18 @@ struct Column {
 /// contract gets its part for the metadata about it, so the statements after this one may write there. A view
 /// is read: what its query reads, column by column, is kept in that metadata; a renamed view takes its reading
 /// along. `Err` holds why a view could not be read.
-fn at_the_door(s: &Session, statement: &str) -> Result<Result<(), String>, Error> {
-    match door::made(statement) {
-        Some(door::Made::Schema(schema)) => {
+fn at_the_door(
+    s: &Session,
+    made: door::Made,
+    statement: &str,
+) -> Result<Result<(), String>, Error> {
+    match made {
+        door::Made::Schema(schema) => {
             s.set("schema_name", &schema.as_str())?;
             s.run(sql!("metadata/named"), &[])?;
             generated(s, sql!("metadata/parts"))?;
         }
-        Some(door::Made::View { view, query })
-            if ![OWN, "main"].contains(&view.schema.as_str()) =>
-        {
+        door::Made::View { view, query } if ![OWN, "main"].contains(&view.schema.as_str()) => {
             let names = match door::names(&query) {
                 Ok(names) => names,
                 Err(why) => return Ok(Err(why)),
@@ -123,9 +141,7 @@ fn at_the_door(s: &Session, statement: &str) -> Result<Result<(), String>, Error
             s.set("reading", &reading.to_string().as_str())?;
             generated(s, sql!("door/reading"))?;
         }
-        Some(door::Made::Renamed { from, to })
-            if ![OWN, "main"].contains(&from.schema.as_str()) =>
-        {
+        door::Made::Renamed { from, to } if ![OWN, "main"].contains(&from.schema.as_str()) => {
             s.set("schema_name", &from.schema.as_str())?;
             s.set("part", &from.part.as_str())?;
             s.set("from_name", &from.name.as_str())?;
@@ -236,11 +252,26 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
             e.statement = Some(i + 1);
             e
         };
+        // polyglot reads a statement that creates or alters; the engine judges it. Where polyglot cannot read a
+        // statement, the engine says whether it made a view: its newest view is then another than before
+        let read = (statement.creates || statement.alters).then(|| door::made(&statement.text));
+        let unread = matches!(read, Some(Err(_))) && statement.creates;
+        let view_before = if unread {
+            newest_view(s).map_err(at)?
+        } else {
+            None
+        };
         rows.push(s.run(&statement.text, &[]).map_err(at)?);
-        if (statement.creates || statement.alters)
-            && let Err(why) = at_the_door(s, &statement.text).map_err(at)?
-        {
-            tracing::debug!(statement = i + 1, why, "a view was not read at the door");
+        let not_read = match read {
+            Some(Ok(Some(made))) => at_the_door(s, made, &statement.text).map_err(at)?.err(),
+            Some(Err(why)) if unread && newest_view(s).map_err(at)? != view_before => Some(why),
+            _ => None,
+        };
+        if let Some(why) = not_read {
+            return Err(at(Error::new(
+                Code::Statement,
+                format!("{why}\n{NOT_READ}"),
+            )));
         }
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {
@@ -523,7 +554,11 @@ fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Err
             *wrote += rows;
             // a row view the server wrote is read like a caller's view
             if step.kind == "filters"
-                && let Err(why) = at_the_door(s, &step.run)?
+                && let Some(why) = match door::made(&step.run) {
+                    Ok(Some(made)) => at_the_door(s, made, &step.run)?.err(),
+                    Ok(None) => None,
+                    Err(why) => Some(why),
+                }
             {
                 tracing::warn!(
                     view = step.object_name,
