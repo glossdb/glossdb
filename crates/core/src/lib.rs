@@ -598,8 +598,9 @@ fn pass(s: &Session, mark: &Mark) -> Result<bool, Error> {
         timed(s, file)?;
     }
     let t = std::time::Instant::now();
-    generated(s, sql!("after/unit"))?;
-    note(t, "generator: the sources and contracts of this pass");
+    generated(s, sql!("after/rows"))?;
+    note(t, "generator: the runs, comments and loads of this pass");
+    timed(s, sql!("after/unit"))?;
     if s.one::<Base>("SELECT count(*) AS base FROM _gloss_unit", &[])?
         .base
         == 0

@@ -15,9 +15,6 @@ struct Column {
     name: String,
     data_type: String,
     facts: Map<String, Value>,
-    /// The table a person already saw this column in, as it stands now,
-    /// and left as it was.
-    seen_in: Option<String>,
 }
 
 pub struct Proposal {
@@ -26,26 +23,6 @@ pub struct Proposal {
     columns: Vec<Column>,
     /// What the person answered when they last saw this table.
     last: Option<Value>,
-}
-
-/// The columns a person changed, left out or remarked on in an answer.
-fn touched(value: &Value) -> Vec<&str> {
-    let keys = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|map| map.keys().map(String::as_str))
-    };
-    value
-        .get("drop")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .chain(keys("rename"))
-        .chain(keys("notes"))
-        .collect()
 }
 
 /// A stated value as a person reads it.
@@ -59,28 +36,29 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// What a person answered on each table of a source or contract put before them, the newest answer of each: its
-/// table and its value, which holds what they were shown.
-async fn answers(lake: &Lake, person: &str, schema: &str) -> Result<Vec<(String, Value)>, String> {
+/// What a person last answered on this table when it was put before them: the value, which holds what they
+/// were shown.
+async fn answered(
+    lake: &Lake,
+    person: &str,
+    schema: &str,
+    table: &str,
+) -> Result<Option<Value>, String> {
     let decided = rows(
         lake,
         person,
         &format!(
-            "SELECT q.proposal AS tbl, arg_max(d.value, d.snapshot_id) AS value \
+            "SELECT arg_max(d.value, d.snapshot_id) AS value \
              FROM gloss.rows({0}, 'question') q JOIN gloss.rows({0}, 'decision') d ON d.question_id = q.question_id \
-             WHERE q.proposal IS NOT NULL AND d.answer <> 'unknown' AND d.value IS NOT NULL \
-             GROUP BY q.proposal",
-            quoted(schema)
+             WHERE q.proposal = {1} AND d.answer <> 'unknown' AND d.value IS NOT NULL",
+            quoted(schema),
+            quoted(table)
         ),
     )
     .await?;
     Ok(decided
-        .iter()
-        .filter_map(|row| {
-            let value = serde_json::from_str(row["value"].as_str()?).ok()?;
-            Some((row["tbl"].as_str()?.to_string(), value))
-        })
-        .collect())
+        .first()
+        .and_then(|row| serde_json::from_str(row["value"].as_str()?).ok()))
 }
 
 /// The table as it stands in the lake, or none where no such table is.
@@ -138,29 +116,9 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
             })
             .collect()
     };
-    let answers = answers(lake, person, schema).await?;
-    // a column is seen where a person was shown one of this name, type and facts, in this table or another of
-    // the same source or contract, and left it as it was
-    let seen_in = |name: &str, data_type: &str, facts: &Map<String, Value>| -> Option<String> {
-        let as_shown = json!({ "column": name, "type": data_type, "facts": facts });
-        let mut found: Vec<&str> = answers
-            .iter()
-            .filter(|(_, value)| !touched(value).contains(&name))
-            .filter(|(_, value)| {
-                value["shown"]
-                    .as_array()
-                    .is_some_and(|shown| shown.contains(&as_shown))
-            })
-            .map(|(tbl, _)| tbl.as_str())
-            .collect();
-        found.sort_by_key(|tbl| (*tbl != table, *tbl));
-        found.first().map(|tbl| (*tbl).to_string())
-    };
+    let last = answered(lake, person, schema, table).await?;
     Ok(Some(Proposal {
-        last: answers
-            .iter()
-            .find(|(tbl, _)| tbl == table)
-            .map(|(_, value)| value.clone()),
+        last,
         table: table.to_string(),
         facts: facts_of(table),
         columns: declared
@@ -171,7 +129,6 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
                 let mut facts = facts_of(&format!("{table}.{name}"));
                 facts.remove("reason");
                 Some(Column {
-                    seen_in: seen_in(&name, &data_type, &facts),
                     facts,
                     data_type,
                     name,
@@ -211,23 +168,13 @@ impl Proposal {
                     "meaning": c.facts.get("description").map(plain),
                     "tags": tags,
                     "path": format!("{}.{}", self.table, c.name),
-                    "seen_in": c.seen_in.as_ref().map(|tbl| {
-                        if *tbl == self.table {
-                            "before".to_string()
-                        } else {
-                            format!("{tbl}.{}", c.name)
-                        }
-                    }),
                 })
             })
             .collect();
-        let (seen, open): (Vec<Value>, Vec<Value>) =
-            columns.into_iter().partition(|c| !c["seen_in"].is_null());
         json!({
             "table": self.table,
             "about": about_table,
-            "columns": open,
-            "seen": seen,
+            "columns": columns,
             "last": self.last.as_ref().map(given),
         })
     }

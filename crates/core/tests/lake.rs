@@ -307,7 +307,11 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
         .write("agent:a", "one goes", "DROP SCHEMA b CASCADE")
         .await
         .unwrap();
-    assert!(dropped.failed_after_call.is_empty());
+    assert!(
+        dropped.failed_after_call.is_empty(),
+        "{:?}",
+        dropped.failed_after_call
+    );
     let loads = l.rows("SELECT note FROM gloss.rows('a', 'load')").await;
     assert_eq!(loads.len(), 1);
     assert!(l.read("FROM gloss.rows('b', 'load')").await.is_err());
