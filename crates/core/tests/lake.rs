@@ -238,11 +238,12 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, basis FROM gloss.facts('b.c')")
+        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.facts('b.c')")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
-    assert_eq!(b[0]["basis"], "assumed");
+    assert_eq!(b[0]["decided"], false);
+    assert_eq!(b[0]["measured"], false);
     // a part of a schema is no source or contract: it gets none
     l.write("agent:a", "a part", "CREATE SCHEMA a._checks")
         .await

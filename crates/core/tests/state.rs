@@ -831,3 +831,72 @@ async fn a_load_answers_with_each_output_above_its_tables_and_with_the_error_of_
         "{state:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_reaches_only_what_its_question_asked() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output, a look at it and one question about a column",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n FROM s.t; \
+         INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('look', [['c', 'o'], ['c', 'o', 'k'], ['c', 'o', 'n']], 'the output?', 'c.o'); \
+         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('unit', [['c', 'o', 'n']], 'which unit?'); \
+         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('open', [['c', 'o', 'k']], 'what is k?')",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "person:p",
+        "answered",
+        "INSERT INTO c._gloss.decision (question_id, answer) VALUES ('look', 'confirmed'), ('unit', 'answered'), ('open', 'unknown')",
+    )
+    .await
+    .unwrap();
+    let decided = |comment_on: &'static str, facts: &'static str| {
+        let l = &l;
+        async move {
+            l.write(
+                "agent:a",
+                "stated",
+                &format!("COMMENT ON {comment_on} IS '{facts}'"),
+            )
+            .await
+            .unwrap();
+            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE property = 'description'")
+                .await
+        }
+    };
+    let on = |rows: &[glossdb_engine::Row], place: &str| {
+        rows.iter()
+            .find(|r| r["place"] == place)
+            .map(|r| r["decided"].clone())
+    };
+    // a look at the output decides nothing that is stated on it
+    let rows = decided("VIEW c.o", r#"{"description": "d", "decision": "look"}"#).await;
+    assert_eq!(on(&rows, "o."), Some(false.into()), "{rows:?}");
+    let rows = decided(
+        "COLUMN c.o.k",
+        r#"{"description": "d", "decision": "look"}"#,
+    )
+    .await;
+    assert_eq!(on(&rows, "o.k"), Some(false.into()), "{rows:?}");
+    // a question about the column, answered by a person, does
+    let rows = decided(
+        "COLUMN c.o.n",
+        r#"{"description": "d", "decision": "unit"}"#,
+    )
+    .await;
+    assert_eq!(on(&rows, "o.n"), Some(true.into()), "{rows:?}");
+    // not on another column, not where the person did not know, not a decision nobody gave
+    for named in ["unit", "open", "none"] {
+        let rows = decided(
+            "COLUMN c.o.k",
+            Box::leak(format!(r#"{{"description": "d", "decision": "{named}"}}"#).into_boxed_str()),
+        )
+        .await;
+        assert_eq!(on(&rows, "o.k"), Some(false.into()), "{named}: {rows:?}");
+    }
+    let stands = l.rows("FROM gloss.contract('c')").await;
+    assert_eq!(stands[0]["terms_decided"], 1, "{stands:?}");
+}

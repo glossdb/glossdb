@@ -95,6 +95,6 @@ or a stock figure without its additivity is a fact to state. Change nothing the
 owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, basis FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
 SELECT object_name, rule, severity, dimension FROM gloss.checks('<contract>');
 ```

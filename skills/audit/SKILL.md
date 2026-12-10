@@ -93,7 +93,7 @@ The checks that watch it, and the facts stated on what is made from it:
 SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
 FROM gloss.checks('<contract>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
-SELECT f.object_name, f.column_name, f.property, f.value, f.basis
+SELECT f.object_name, f.column_name, f.property, f.value, f.decided, f.measured
 FROM gloss.facts('<contract>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
 WHERE i.basis = 'value';
@@ -119,7 +119,7 @@ so.
 |---|---|
 | Which facts are stated on this output and on what it reads? | `gloss.facts('<schema>')`, for the output's contract and for the schema of each row of `gloss.upstream('<contract>', '<output>')` |
 | Who stated each, why, since when? | `author`, `reason`, `snapshot_id` of `gloss.facts('<schema>')`; the time is the snapshot's in `lake.snapshots()` |
-| What does each term of the contract rest on? | `basis` of `gloss.facts('<contract>')`: `decided`, `measured` or `assumed` |
+| What does each term of the contract rest on? | `decided` and `measured` of `gloss.facts('<contract>')`; neither is an assumption |
 | Which did a person decide? | `decision` of `gloss.facts('<contract>')`, then `<contract>._gloss.decision` and its question |
 | What do the checks find, and how much does each matter? | `gloss.checks('<contract>')`: `severity`, and `sql`, the query that counts its rows now |
 | Which rows break a stated filter? | the row view `<schema>._checks.<table>_checked` |
@@ -135,7 +135,7 @@ so.
 | How was it at an earlier time? | `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` for a table, an output, a check or a row view |
 
 ```sql read
-SELECT object_name, column_name, property, value, author, reason, decision, basis FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, column_name, property, value, author, reason, decision, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
 SELECT snapshot_id, snapshot_time, author, commit_message FROM lake.snapshots() ORDER BY snapshot_id DESC LIMIT 20;
 ```
 

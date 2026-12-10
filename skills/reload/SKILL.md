@@ -23,7 +23,7 @@ this delivery, not your own first impression of the data. Read them first:
 
 ```sql read
 FROM gloss.contract('<contract>'); FROM gloss.checks('<contract>'); FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
-SELECT object_name, column_name, property, value, decision, basis FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, column_name, property, value, decision, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
 ```
 
 ## What is yours

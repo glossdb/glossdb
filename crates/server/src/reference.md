@@ -410,7 +410,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.schemas`: every schema by its parts: a source or contract has `part` `''` | `schema_id, schema_name, part` |
 | `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
-| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
+| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: it is a stated filter and the row view marks what breaks it. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
 | `gloss.checks('<schema>')`: every check of a source or contract and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or contract that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
@@ -472,7 +472,7 @@ facts there. The reads that take a name read only that source or contract; the n
 written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.facts('<source>'); FROM gloss.facts('<contract>') WHERE basis = 'assumed'; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
+FROM gloss.facts('<source>'); FROM gloss.facts('<contract>') WHERE NOT decided AND NOT measured; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
 FROM gloss.contract('<contract>'); FROM gloss.odcs('<contract>');
 FROM gloss.checks('<contract>'); FROM gloss.broken_views('<contract>'); FROM gloss.unspecified('<contract>');
 FROM gloss.upstream('<contract>', '<output>'); FROM gloss.downstream('<source>', '<table>');

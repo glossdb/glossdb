@@ -7,9 +7,12 @@
 -- is not a JSON object is a description in plain words. A fact belongs to a name: a replaced view keeps what was
 -- stated on the one before it. A fact on a column that is no longer there has ended; on a view the engine no longer
 -- accepts no column is known, so its facts stand.
--- `basis` says what a fact rests on. decided: a person stated it, or its comment names a person's decision
--- (`decision`). measured: it is a stated filter, so the row view marks the rows that break it. assumed: an agent
--- stated it and nothing watches it. `problem`: the vocabulary does not know the property (a misspelt name, or one
+-- What a fact rests on is two things that do not exclude each other. `decided`: a person stated it, or its comment
+-- names a decision (`decision`) that a person gave on a question about this very table, view or column: the
+-- question lists it among its `subjects` and put a form or a plain question, not a table to look at. A decision on
+-- a `proposal` settles which columns an output has and what they are called, and nothing that is stated on them.
+-- `measured`: it is a stated filter, so the row view marks the rows that break it. Neither: an agent stated it and
+-- nothing watches it. `problem`: the vocabulary does not know the property (a misspelt name, or one
 -- to declare with a row in gloss.vocabulary), or the value is not of a JSON type the vocabulary gives it.
 CREATE MACRO gloss.facts(of) AS TABLE
 WITH n AS (SELECT object_id, any_value(part) AS part, arg_max(object_name, begin_snapshot) AS object_name FROM gloss._lib.named WHERE schema_name = of GROUP BY 1),
@@ -35,16 +38,22 @@ said AS (
 f AS (
   SELECT of AS schema_name, s.part, s.object_name, s.column_name, k.key AS property, k.value, s.snapshot_id, w.author, w.commit_message AS reason
   FROM said s JOIN __ducklake_metadata_lake.ducklake_snapshot_changes w USING (snapshot_id),
-       json_each(CASE WHEN s.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(s.comment)), '') = 'OBJECT' THEN s.comment ELSE json_object('description', s.comment) END) k)
+       json_each(CASE WHEN s.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(s.comment)), '') = 'OBJECT' THEN s.comment ELSE json_object('description', s.comment) END) k),
+-- the questions a person decided that asked about a term, not about a table to look at
+given AS (
+  SELECT q.question_id, any_value(q.subjects) AS subjects
+  FROM query_table(gloss._lib.ident(of) || '._gloss.question') q JOIN query_table(gloss._lib.ident(of) || '._gloss.decision') a USING (question_id)
+  WHERE q.proposal IS NULL AND a.answer <> 'unknown' GROUP BY 1)
 SELECT f.*, d.value->>'$' AS decision,
-       CASE WHEN f.author LIKE 'person:%' OR d.value IS NOT NULL THEN 'decided'
-            WHEN f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
-                   SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')) THEN 'measured'
-            ELSE 'assumed' END AS basis,
+       f.author LIKE 'person:%' OR g.question_id IS NOT NULL AS decided,
+       f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
+         SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')) AS measured,
        CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
             WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape END AS problem
 FROM f
 LEFT JOIN f d ON d.property = 'decision' AND (d.part, d.object_name, d.column_name) = (f.part, f.object_name, f.column_name)
+LEFT JOIN given g ON g.question_id = d.value->>'$'
+                 AND list_contains(g.subjects, list_filter([of, f.part, f.object_name, f.column_name], lambda x: x <> ''))
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property;
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
@@ -284,8 +293,8 @@ WHERE v.snapshot_id < g.snapshot_id;
 -- A contract as it stands, its facts side by side. Nothing is rolled into one figure: that is the owner's to say.
 CREATE MACRO gloss.contract(of) AS TABLE
 SELECT of AS schema_name,
-       count(*) FILTER (part = '' AND basis = 'decided') AS terms_decided, count(*) FILTER (part = '' AND basis = 'measured') AS terms_measured,
-       count(*) FILTER (part = '' AND basis = 'assumed') AS terms_assumed,
+       count(*) FILTER (part = '' AND decided) AS terms_decided, count(*) FILTER (part = '' AND measured) AS terms_measured,
+       count(*) FILTER (part = '' AND NOT decided AND NOT measured) AS terms_assumed,
        count(*) FILTER (property = 'check' AND column_name = '' AND object_name <> '') AS checks,
        (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
 FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason') AND (part = '' OR property = 'check');
@@ -293,7 +302,7 @@ FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason') AND (part = ''
 -- A contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.
 CREATE MACRO gloss.odcs(of) AS TABLE
 WITH said AS (
-  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(basis <> 'decided') AS open
+  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(NOT decided) AS open
   FROM gloss.facts(of) WHERE part = '' AND property NOT IN ('decision', 'reason') GROUP BY ALL),
 typed AS (
   SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'

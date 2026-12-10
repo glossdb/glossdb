@@ -104,11 +104,14 @@ VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the outp
 
 4. **State what was agreed.** When the owner has answered, read their
    decisions (`<contract>._gloss.decision`: `value` holds the fields or what they
-   changed, `note` what they wrote beside them) and write each comment
-   again as agreed, with the decision it rests on:
-   `"decision": "<question id>"`. Where the answer changes a column or
-   a type, change the view.
-5. **Read what is open**: `gloss.facts('<contract>')` where `basis = 'assumed'`, and
+   changed, `note` what they wrote beside them). Where the answer changes a column or
+   a type, change the view. A term the owner settled names their decision:
+   `"decision": "<question id>"` in the comment of the table or column the question was
+   about. A decision reaches what its question asked and no further: the owner looking
+   at an output settles which columns it has and what they are called, and nothing you
+   stated on them. What a term means, which rows count, a unit, a limit: each is a
+   question of its own about that column, and it is decided when they answered that.
+5. **Read what is open**: `gloss.facts('<contract>')` where neither `decided` nor `measured` holds, and
    `gloss.open_questions('<contract>')`. A term the owner could not settle stays open
    with your proposal stated; say so in the report.
 

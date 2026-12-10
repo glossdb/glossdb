@@ -119,7 +119,7 @@ An output its owner can sign, and a lake the next agent can carry on from withou
 you. Read it once as they will:
 
 ```sql read
-SELECT object_name, column_name, property, value, decision, basis, problem FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, column_name, property, value, decision, decided, measured, problem FROM gloss.facts('<contract>') WHERE part = '';
 FROM gloss.contract('<contract>'); FROM gloss.open_questions('<contract>'); FROM gloss.checks('<contract>');
 FROM gloss.unspecified('<contract>');
 ```
