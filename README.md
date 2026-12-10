@@ -15,7 +15,7 @@ the lake and makes that work answerable:
 - **The model is stated too.** What one row is, whether a table is a
   fact or a dimension, which column is a measure, its unit and how it
   adds up, what an empty value means. An agent reads it before it sums
-  anything, and `gloss.not_stated` lists what nobody said yet.
+  anything, and `gloss.unspecified('<schema>')` lists what nobody said yet.
 - **What an agent works towards is a data contract**: a schema whose
   outputs are views, with their meaning, their rules and their owner,
   readable as a document of the Open Data Contract Standard.
@@ -97,7 +97,7 @@ be held against a contract that exists. Serve them with `--skills kits`.
 Statements go to `/read`, or to `/write` with the reason as `?reason=`:
 
 ```bash
-curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.fact('<schema>')"
+curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.facts('<schema>')"
 ```
 
 What arrives here is recorded as a person's. On either interface a
@@ -109,15 +109,15 @@ questions of a source or contract, as a page.
 
 | Question | Read |
 |---|---|
-| Which facts are stated on a source or contract, by whom, why, and what does each rest on? | `gloss.fact('<schema>')` |
-| What of the model did nobody state yet? | `gloss.not_stated` |
+| Which facts are stated on a source or contract, by whom, why, and what does each rest on? | `gloss.facts('<schema>')` |
+| What of the model did nobody state yet? | `gloss.unspecified('<schema>')` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
-| What does each check find now, and which dimension of quality does it measure? | `gloss.check_state` gives its query |
+| What does each check find now, and which dimension of quality does it measure? | `gloss.checks('<schema>')` gives its query |
 | Which rows break a stated filter? | `<schema>._checks.<table>_checked` |
-| What does a view read, through every view between? | `gloss.reads` |
-| Is a view built on a column that is gone? | `gloss.column_gone` |
-| How does a contract stand, and what is it as a document? | `gloss.contract_state('<contract>')`, `gloss.odcs('<contract>')` |
-| What waits for a person? | `gloss.question_open('<schema>')` |
+| What does a view read, and what reads a table, through every view between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
+| Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
+| How does a contract stand, and what is it as a document? | `gloss.contract('<contract>')`, `gloss.odcs('<contract>')` |
+| What waits for a person? | `gloss.open_questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout

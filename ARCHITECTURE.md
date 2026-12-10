@@ -18,7 +18,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 4. No measurement is stored. The state of a table, a view or a check is computed when
    it is read, now or as of a load (`FROM <view> AT (VERSION => n)` gives the definition
    and the data of snapshot n, run). The answer to a call carries the fresh state of
-   what the call touched. Stored is only what the lake does not show by itself: the
+   what the call changed. Stored is only what the lake does not show by itself: the
    outcome of a load (rows delivered, or the engine's error).
 
 ## What happens when
@@ -27,24 +27,33 @@ catalog. The catalog for several processes is PostgreSQL 18.
 |---|---|
 | A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
-| An agent or a person states a filter, a fact, a check, or changes a table or view | rewrites the row view where a filter came, went or changed its value (its text holds the values, so it reads as of a snapshot); then computes, for the answer only, the checks the call created or that name what it touched, and the filter breaks of the tables it touched |
+| An agent or a person states a filter or a key | rewrites the row view (its text holds the values, so it reads as of a snapshot), and answers with the rows that break it |
+| Rows of a table change (a load, an insert, a rebuild) | answers with the table's rows, the rows that break each stated filter, and the checks that read the table through any views between |
+| A check is created or replaced, or a fact is stated on it | runs that check for the answer |
+| Another view is created or replaced, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
+| Anything else is stated | nothing is read for the answer |
 | A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
 | A view is created or replaced | in the call, right after the engine ran the statement: reads the view with polyglot-sql, to see that its lineage can be read when someone asks; a view that cannot be read stops the call, which is rolled back. Nothing of the reading is kept |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
-"Is it current" is one comparison per source and contract, made in the pass
-(`after/unit.sql`): its last run is not older than the last change in its own schema and in what its views
-read elsewhere.
+**After a call the server makes one plan from what the call changed, and runs it once.**
+DuckLake's record of the call's snapshot names the tables and views that came, went,
+were defined or got rows. With the server's model of who reads whom this gives the
+sources and contracts the call concerns: those it touched and those of the views above.
+Their facts are read once, each schema by its name. From them: the tables to fill (a
+source's when a load was asked for or its build view was defined; a contract's when
+its build view was defined or reads something the call reached), ordered so that a
+table is filled after the tables its view reads; then the row views to write, where a
+table has none or its stated filters give another text. The tables are one
+transaction, the row views a second. A step the engine refuses is stored as that
+thing's result with the engine's words, and the others run again without it. Nothing
+looks for work a call did not cause: there is no record of runs and no pass that asks
+whether something is current. The metadata of a source the call does not concern is not read.
 
-**After a call the server starts from what happened.** DuckLake's record of the snapshots
-since the last finished pass names the tables and views that changed, came or went. Their
-schemas, and the schemas whose views read them (`gloss.reads`), are the ones the pass
-asks whether they are current, each by its name; of those, the ones that are not get
-their metadata read (`load`, `result`, `run`, the schema's comment) and their work done.
-The metadata of a source nothing happened in is not read. A process that has finished no
-pass yet asks every source and contract once. What the server could not do is reported
-for the sources and contracts it worked on after the call.
+**The answer runs what the call changed and nothing else** (the table above). A fact on
+a column of an output ran 15 checks before, 2.4 s of 3.1 s, to report nothing that
+could have changed; it now reads no data (measured below).
 
 ## The layout in the lake
 
@@ -55,8 +64,8 @@ for the sources and contracts it worked on after the call.
 | `<source>._checks` | its checks, and the row view per table we generate | none |
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks and row views | none |
-| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results, runs). 7 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
-| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), our views and macros. No stored object reads the metadata of every schema: a read takes the schema (`gloss.fact('<schema>')`, `gloss.rows('<schema>', '<table>')`), and the server generates its statements for the schemas of a pass | `gloss/…` (small; inlined in the catalog by default) |
+| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results). 6 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
+| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), the reads an agent or a person calls. No stored object reads the metadata of every schema: a read takes the schema (`gloss.facts('<schema>')`), and the server generates its statements for the schemas a call concerns. `gloss._lib` holds what our own statements and the generated row views call (names, the rules of the filters), apart from what agents call | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
 puts a top-level schema's files under its name and a nested schema's under a generated
@@ -67,7 +76,7 @@ context says where it belongs.
 
 The engine's catalogs name a nested schema by its last part only, so `_build` of two
 sources looks alike there. Schemas and their parts are read from DuckLake's own tables
-(`gloss.schema_path`, `gloss.object`).
+(`gloss.schemas`, `gloss.objects`).
 
 **polyglot-sql runs on threads of its own.** It calls itself once for each nested part
 of a statement and not every pass of it grows its stack (tobilg/polyglot#602): on the
@@ -83,11 +92,11 @@ loadable extension, and is there for every connection. The engine's memory stays
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, worked out when asked from the view's text and the columns as they are.
-Two reads are built on it, nothing of them stored: `gloss.lineage('<schema>', '<view>')`
+Two reads are built on it, nothing of them stored: `gloss.column_lineage('<schema>', '<view>')`
 follows a view's columns back to the columns of tables, through every view between and
-across schemas, value sources and row-deciding columns apart; `gloss.dependent('<schema>',
+across schemas, value sources and row-deciding columns apart; `gloss.column_impact('<schema>',
 '<table>', '<column>')` is the same from the other end. They analyse only the views on the
-way (`gloss.reads` says which). A view that cannot be read is a row of the answer.
+way (`gloss.upstream` and `gloss.downstream` say which), each given the columns of what it names. A view that cannot be read is a row of the answer.
 Experimental; it may become a function or an extension of its own.
 
 **polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
@@ -103,33 +112,55 @@ fixes.
 it, in the caller's transaction, so the statements after it can write there. That is
 the only way a schema gets it.
 
-**A read of the metadata names its schema first.** `gloss.rows('<schema>', '<table>')` is
-DuckLake's change feed of one metadata table: each row as it stands, with the snapshot
-that wrote it and its place among the rows. It gives the same rows as naming the table
-(`SELECT snapshot_id, rowid, * FROM <schema>._gloss.<table>`); the feed is used because
-it takes the table's name as a value. The reads built on it (`gloss.fact`,
-`gloss.question_open`, `gloss.contract_state`, `gloss.odcs`) are macros in `gloss`, one
-definition each, that take the source or contract. In a pass the server names the tables
-(runs, schema comments, loads), which is faster; the names come from `gloss.metadata()`.
+**A read of the metadata names its schema first.** The reads on it (`gloss.facts`,
+`gloss.checks`, `gloss.unspecified`, `gloss.open_questions`, `gloss.results`,
+`gloss.broken_views`, `gloss.contract`, `gloss.odcs`) are macros in `gloss`, one definition
+each, that take the source or contract. A table of the metadata is read like any other,
+`<schema>._gloss.<table>`; where the schema is a value, through DuckLake's change feed
+(`gloss._lib.rows`), which takes the name as a value. After a call the server reads the
+facts of the schemas the call concerns with one generated statement that names each.
+
+**The server's model: what DuckLake does not record, in memory.** An in-memory database
+attached to the engine, `gloss_model`, seen by every connection, with two tables keyed by
+a view's id: `edge` (each name the view's text reads, from the engine's parser) and
+`column` (the view's columns with types, as the engine binds it). Nothing DuckLake records
+is copied: objects, a table's columns, comments, who and why are joined in from DuckLake.
+It is of now only and made again at every start; nothing of it is written to the lake.
+DuckLake says when definitions moved (`schema_version` of a snapshot moves with every
+table, view, schema or comment and with no row) and what moved (`begin_snapshot`,
+`end_snapshot`). The server brings the model up to the lake at the start of every call, reading or writing,
+and after each commit of a writing call (the caller's, the tables', the row views') before it reads on: the views that came are parsed,
+and the views that came or sit above a changed definition are asked from the engine
+again, by their names as values in one generated statement, so that it binds them and
+no other. In a transaction of its own: the engine lets one transaction write one
+database. A replaced view has a new id, so a row of `edge` is never updated; whom a name
+means is found when read, since what it names may be replaced.
+
+**The reads are five layers, each reading only those before it.** Names: `gloss.schemas`,
+`gloss.objects`, `gloss.columns` (never asks the engine). Facts: `gloss.facts(schema)`.
+The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`,
+`gloss.column_impact`. State: `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`,
+`gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`, `gloss.odcs`. From
+the facts up each takes its schema. The graph does not read the facts: a row view's edges
+come from its text like any view's.
 
 ## The structures
 
 | Structure | Leans on | Ours |
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
-| Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | 2 views |
-| Schema comment, question, remark, decision, load request, result, run, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 7 tables per schema and 1 in `gloss`, written by inserts |
-| **A view read at the door**: whether polyglot-sql can read its query, so that its lineage can be worked out when asked | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction) | nothing. The row views the server writes are read the same way |
-| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.not_stated`: what of it nobody stated for an output and what it reads |
+| Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss.facts('<schema>')`, one definition |
+| Schema comment, question, remark, decision, load request, result, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 6 tables per schema and 1 in `gloss`, written by inserts |
+| **A view read at the door**: whether polyglot-sql can read its query, so that its lineage can be worked out when asked | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction) | nothing. The row views the server writes are not read there: their lineage is read when asked |
+| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.unspecified('<schema>')`: what of it nobody stated for an output and what it reads |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
-| **The graph: who reads whom** | DuckDB's parser (`json_serialize_sql`) over each view's text | `gloss.edge` (one row per view and name it reads), `gloss.reads` (the edges followed to the end) |
+| **The graph: who reads whom**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over each view's text, once per view; `duckdb_columns()` asked by name; DuckLake's record of what began and ended | `gloss_model.edge`, `gloss_model.column`, in memory; `gloss.upstream`, `gloss.downstream` |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
-| Is it current | `snapshots().changes`, the graph, `<schema>._gloss.run` | one statement in the pass (`after/unit.sql`) |
+| What a call makes the server do | `snapshots().changes` of the call's snapshot, the graph, the facts of the schemas it concerns | `plan/*.sql`: one plan, run once |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |
 
-The graph is worked out whole, once per question, from the views as they stand; nothing
-of it is stored. Every question about what depends on what is a join on `gloss.reads`:
-what a contract rests on, what a change to a table affects, in which order to build.
+Every question about what depends on what is a recursive read over `gloss_model.edge`:
+what a contract rests on, what a change to a table affects, in which order to fill tables.
 
 Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the loop.
 
@@ -138,14 +169,10 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
 - The walk: 18 scenarios, the two expected engine errors, all three units current at the
   end, the change feed shows exactly the rows a delivery moved. A comment on a source no
   longer reads its file (81 snapshots instead of 87).
-- "Is it current" over the whole lake: 13 ms on 100 tables, 16 ms on 1,000 tables (it was
-  49 and 229 ms while the recursion parsed the views again at every step).
 - Following the edges to the end on 10,000 objects in 10 layers: 316 ms for 9 million
   pairs; a question on the result 1 ms.
-- One call of 10 rows and one comment into a source: 15 ms for the caller, then 153 ms
-  of the server (100 tables in the lake) and 35 + 84 ms (1,000 tables), three passes,
-  no table scanned. Not in these figures: the fresh state for the answer. Why the
-  smaller lake is slower is not looked into.
+- What reads and writing calls cost on a lake of 363 views, before and after the
+  server kept a model: `docs/telemetry.md`.
 - The walk: a check added red is in that call's answer; a dropped column turns the
   check that names it red in the answer of the call that dropped it; a check read now
   and as of the snapshot before a load gives 0 and 1. The ledger holds 24 rows at the
@@ -165,7 +192,7 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
 1. **A view that reads a dropped or renamed column fails with the engine's error** for
    everyone who reads it. That is the red contract. The call that dropped the column
    gets every view above it back as broken, without a row being read (walk 8), and
-   `gloss.column_gone` lists such views with who dropped the column and why.
+   `gloss.broken_views('<schema>')` lists such views with who dropped the column and why.
 2. **A `full` or `patch` delivery that repeats its key stops the load, the first as every later one.** DuckDB removed that check from
    `MERGE` in 2.0.1 on purpose, for speed (duckdb/duckdb#28701: "trades correctness for
    performance", a proper fix planned for 2.1; our report is #29861). Until then one
@@ -180,9 +207,10 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
 
 ## Open
 
-1. **The fresh state in an answer costs a scan of what the call touched** and of the
-   checks that name it. Not timed on large tables. Views further away are only asked
-   whether the engine still accepts them; their numbers are computed when read.
+1. **A call that changes rows of a table runs every check that reads it**, through any
+   views between. On the six-system lake an insert into one source table runs 20 checks,
+   2.9 s of the call. Not looked at: whether a check should run only above the columns
+   that changed.
 2. The benchmark's call is slower on 100 tables than on 1,000; not looked into.
 
 ## Looked at and not used
@@ -206,6 +234,7 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 1. PostgreSQL 18 for several processes; a DuckDB file for one user. One process is one
    DuckDB instance on the shared lake; one error enum.
    One user, one process for now: no queue, no lock and no retry of ours; the engine's error is the answer.
+   The server's own model in memory is brought up to the lake by one call at a time.
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL in its own
    files; a step is one set-based statement; temporary tables under a fixed prefix.
 3. We do not refuse what is wrong with the data or with what was stated. Checks turn red; the
@@ -218,7 +247,9 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing. DuckLake records a table's columns and
    not a view's: a view's columns are read from the engine's catalog (`duckdb_columns()`),
-   as the engine binds the view now. A column's fact ends with the column.
+   as the engine binds the view, asked by name when the view or something below it was
+   defined and kept in memory until the next such change (10 December). A column's fact
+   ends with the column.
 5. A source states what a delivery is: `full`, `patch` or `append`. The key is the stated identity of a row. Loads arrive in batches; a
    source is read only on a load; a contract states freshness.
 6. A contract is a view. Tables are where sources land. State is computed when asked;

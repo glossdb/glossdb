@@ -24,7 +24,7 @@ attributes follow OpenTelemetry's conventions where one exists (`error.type`,
 |---|---|---|
 | `call` | every call | `call_kind` (read, write), `actor`, `interface`, `statement_count`, `snapshot_id`, `code`, `error.type` (the engine's kind), `statement_number` of a failure |
 | `transaction` | every call | `rows_changed` |
-| `after` | a writing call that committed | `passes`, `tables_built`, `row_views_written` |
+| `after` | a writing call that committed | `tables_built`, `row_views_written` |
 | `build` | per table a load or a changed build view fills | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
 | `state_after_call` | a writing call that touched something | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
 
@@ -43,98 +43,56 @@ value. Both stay for now.
   `characters` (the length of the view's query) and `read` (whether polyglot could
   read it). No metric for it: the two above come first.
 
-## Measured: reading views (9 December 2026)
-
-A release build on a laptop, on a test lake of 143 tables and 358 views. polyglot-sql
-from our fork (0.14.6 with our three changes).
-
-| What | Time |
-|---|---|
-| The engine binds every view of the lake to give their columns (`duckdb_columns()` with no filter it can use), first time after the process starts or after a call that changed a table's or view's definition | about 330 ms, near 1 ms per view |
-| The engine gives the columns of one view, or of one schema's views, named as values in the `WHERE` | 5 ms, 20 ms |
-| The same again, also after calls that only changed rows | about 6 ms |
-| `gloss.lineage` of an output over 8 tables, 2 views deep | 70 to 90 ms |
-| `gloss.dependent` of a table's column, 26 views above the table | 270 to 300 ms |
-| `gloss.hop` over all 358 views at once | about 290 ms |
-
-Where the time goes:
-
-- The engine binds only the views a read names, when the names stand in the `WHERE` as
-  conditions of their own with values or a macro's parameters. A row comparison
-  (`(schema_name, object_name) = (…)`), a join, a subquery or `json_each` beside the
-  rows does not reach it, and every view is bound.
-- The engine names a part of a schema by the part alone (`_checks`) and says whose it is
-  in `duckdb_schemas()`. So a schema with its parts cannot be named to the engine as a
-  value: `gloss.column` for one schema, and with it one schema's facts on view columns
-  (`gloss.object_fact`, `gloss.fact`), bind every view. Named by object (`object_name =
-  '…'`) it binds only views of that name: 10 ms.
-- Not binding any view: facts on tables and views themselves, so `gloss.check_state`
-  (10 ms) and `gloss.key_now` (20 ms); the columns of tables (`kind = 'table'`).
-- Binding every view: `gloss.not_stated` (it needs the types of the outputs' columns),
-  and facts on columns read by schema or for the whole lake. Since 10 December no
-  longer: `gloss.hop` (so `gloss.lineage`, `gloss.dependent`) and `gloss.column_gone`;
-  see the next section.
-- `gloss.dependent` and the read over all views cost the same because two views carry
-  nearly all of it: two checks of 40 and 47 parts of `UNION ALL`, 136 ms and 150 ms each
-  in polyglot. Every other view on the way takes 3 to 10 ms. Views are read in parallel.
-- polyglot's time grows faster than the query with the number of parts of a `UNION ALL`:
-
-  | Parts of `UNION ALL`, two columns each | polyglot | of it outside its set-operation facts |
-  |---|---|---|
-  | 50 | 0.15 s | not measured |
-  | 100 | 0.9 s | 0.14 s |
-  | 200 | 7.3 s | 0.5 s |
-  | 400 | 286 s | 2.0 s |
-  | 513 and more | refused in milliseconds by polyglot's depth guard (512) | |
-
-  Most of it is in `collect_set_operation_facts` (`query_analysis.rs`): at each level of
-  the chain it works out the projections of the whole chain below again. We do not use
-  that part of the answer, and polyglot has no option to leave it out. The engine's own
-  parser reads the 400 parts in 5 ms.
-- From 65 parts on, polyglot's lineage stops at a name inside the query
-  (`MAX_LINEAGE_DEPTH`, reported as tobilg/polyglot#604). The reads say so with `basis`
-  `not read`.
-
-What this means in use: a view with a few hundred parts of `UNION ALL` makes the call
-that creates it wait for seconds to minutes, inside the call's deadline, and makes each
-lineage read that passes it wait as long. Nothing here is tuned.
-
 ## Measured: the six-system lake (10 December 2026)
 
-The same build, on a lake made by this code from the recorded calls of a test run: six
-sources and one contract, 194 tables, 369 views written by an agent (outputs over six
-sources each, with `UNION ALL BY NAME` and stars; 72 checks). Each read in a process of
-its own, so nothing is warm.
+A release build on a laptop, on a lake made by this code from the recorded calls of a
+test run: six sources and one contract, 187 tables, 363 views (outputs over six sources
+each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of its own.
+"Before" is the code before the server kept a model (the graph worked out per question,
+a view's columns asked from the engine by every read, passes after a call).
 
-| Read | Before | Now |
+The first call of a process fills the model: about 330 ms here, of which 320 ms is the
+engine binding all 363 views once. After that a call pays 1 ms to ask whether
+definitions moved, and a change pays for the views above it (about 1 ms each).
+
+| Read | Before | Now, first call of a process | Now, later |
+|---|---|---|---|
+| `gloss.columns` of a contract (1,028 columns) | 310 ms | 338 ms | 4 ms |
+| `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 342 ms | 6 ms |
+| `gloss.facts` of a contract (864 facts) | 337 ms | 392 ms | 55 ms |
+| `gloss.checks` of a contract | 10 ms | 393 ms | 54 ms |
+| `gloss.unspecified` of a contract | 332 ms | 407 ms | 63 ms |
+| `gloss.contract` | 392 ms | 429 ms | 78 ms |
+| `gloss.odcs` (a document of 140,000 characters) | 364 ms | 428 ms | 94 ms |
+| `gloss.broken_views` of a contract | 36 ms | 350 ms | 13 ms |
+| `gloss.column_lineage` of an output over six sources | 66 ms | 374 ms | 40 ms |
+| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 514 ms | 174 ms |
+| `gloss.column_impact` of a source table's column | 357 ms | 617 ms | 284 ms |
+
+The answers are the same rows as before (lineage and impact compared by a checksum of
+every row). `gloss.checks` is slower than before: it is read from the facts of its
+schema now, one definition, where it had a read of its own.
+What is left in the lineage reads is polyglot-sql analysing the views on the way.
+
+| Writing call | Before | Now |
 |---|---|---|
-| `gloss.lineage` of an output over six sources | 372 ms | 66 ms |
-| `gloss.lineage` of a check of 28,000 characters | 501 ms | 187 ms |
-| `gloss.dependent` of a source table's column | 614 ms | 347 ms |
-| `gloss.column_gone` | 330 ms | 37 ms; with a dropped column in the lake 383 ms |
-| `gloss.hop` over all 369 views | 645 ms | 347 ms |
-| `gloss.not_stated` | 336 ms | 337 ms |
+| a row into a table of the metadata (a remark) | 528 ms | 24 ms |
+| a new view over an output | 1,344 ms | 246 ms |
+| a fact on a column of an output | 3,208 ms | 163 ms |
+| a fact on a column of a source table | 1,318 ms | 219 ms |
+| ten rows into a source table | 1,042 ms | 2,980 ms |
+| a load of all six sources (143 tables) | 9.2 s | 11.9 s |
+| the 19 calls that build this lake | 24.2 s | 15.9 s |
 
-What changed:
+The two that got slower run more checks than before, on purpose: every check that reads
+a table whose rows changed, through any views between (20 after the ten rows), where
+before only the checks that name the table ran (2). One of the 20 takes 0.7 s.
 
-- The graph's edges (`gloss.edge`) read the stated relationships through the facts on
-  columns of the whole lake, and whether a view's column exists made the engine bind
-  every view: 320 ms in every read that follows the graph. The edges now read what is
-  stated (`gloss.stated`) and ask for no column.
-- A view's columns are no longer taken from the engine for lineage. The function gets
-  the tables with their columns as DuckLake records them and the views with their
-  text, and works a view's columns out from that. On all 369 views the rows of
-  `gloss.hop` are the same as with the engine's columns (8,177 rows). A view that reads
-  a file with a star has no worked-out columns; what reads it is followed by name.
-- The function keeps polyglot's answer for a text with the same columns for the life
-  of the process: a view that many views read is read once.
-
-What a writing call costs on this lake, each in a process of its own: a row into a
-ledger table 0.5 s; a new view over an output 1.3 s; a fact on a column of a source
-table 1.3 s; a fact on a column of an output 3.1 s. Of the 3.1 s, 2.4 s are the answer
-running the 15 checks that read the output (34 to 684 ms each), 0.33 s the engine
-binding every view to see which facts on view columns stand, 0.13 s the runs, comments
-and loads of the pass.
+On a generated lake of 10,000 views in ten layers (a spike, 10 December): filling the
+edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
+binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
+first fill of such a lake is of the order of a minute, and a changed column under 2,661
+views about 2.7 s, once. Accepted as rare (the lead, 10 December).
 
 ## The stack
 
@@ -155,8 +113,6 @@ an agent's trace continues into the server. No file of ours is written per call.
 2. The cost per call is not measured.
 3. `actor` on a span is a name. Where telemetry goes to an outside service, that is the
    operator's decision; the page for it has to say so.
-4. The spike's passes are transactions of the server; whether each becomes a span or
-   only a count on `after` is open. A count is the start.
 
 ## Decided by the lead
 
