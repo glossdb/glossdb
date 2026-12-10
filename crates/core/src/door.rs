@@ -3,7 +3,8 @@
 //! and what a view's query reads column by column. `functions/lineage.rs` offers the same reading inside the engine.
 
 use polyglot_sql::expressions::TableRef;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
 use polyglot_sql::validation::ValidationSchema;
@@ -100,32 +101,89 @@ pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> V
     }
 }
 
-/// What a query reads, for a caller that knows the columns of the tables and views it may name: per output column
+/// Columns by name and type, and those already worked out, by place.
+type Columns = Vec<(String, String)>;
+type Known = HashMap<(String, String, String), Columns>;
+
+/// The columns of what a query names, from what the caller gave: a table's columns as they are; a view's worked
+/// out here from its text and the columns of what it names in turn, so the engine is not asked to bind it. A view
+/// whose columns cannot be worked out (it reads a file with a star, or polyglot does not read it) has none.
+fn columns_given(place: &Place, given: &Value, known: &mut Known, depth: usize) -> Columns {
+    let key = (place.schema.clone(), place.part.clone(), place.name.clone());
+    if let Some(columns) = known.get(&key) {
+        return columns.clone();
+    }
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+    let entry = given.as_array().and_then(|all| {
+        all.iter().find(|t| {
+            (
+                text(t, "schema_name"),
+                text(t, "part"),
+                text(t, "object_name"),
+            ) == key
+        })
+    });
+    let columns = match entry {
+        Some(t) if t["columns"].is_array() => t["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| (text(c, "name"), text(c, "type")))
+            .collect(),
+        // views read views: a hundred deep is a text that names itself
+        Some(t) if t["sql"].is_string() && depth < 100 => {
+            let query = text(t, "sql");
+            let mut made = || -> Result<Vec<(String, String)>, String> {
+                let names = names(&query)?;
+                let columns: Vec<_> = names
+                    .iter()
+                    .map(|named| match &named.place {
+                        Some(place) => columns_given(place, given, known, depth + 1),
+                        None => Vec::new(),
+                    })
+                    .collect();
+                let read = reading(&query, &names, &columns)?;
+                let mut made: Vec<(i64, String)> = read["projections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| (p["index"].as_i64().unwrap_or(0), text(p, "name")))
+                    .collect();
+                made.sort();
+                // a star polyglot could not open says nothing about the columns behind it
+                if made
+                    .iter()
+                    .any(|(_, name)| name == "*" || name.ends_with(".*"))
+                {
+                    return Ok(Vec::new());
+                }
+                Ok(made
+                    .into_iter()
+                    .map(|(_, name)| (name, String::new()))
+                    .collect())
+            };
+            made().unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    known.insert(key, columns.clone());
+    columns
+}
+
+/// What a query reads, for a caller that knows what the tables and views it may name are: per output column
 /// the columns its value comes from, and the columns that decide its rows, each by its place in the lake.
-/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]`. A name the caller gave no columns for
-/// is read without them. An unreadable query answers `{"error": ...}`.
+/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]` for a table, and
+/// `[{schema_name, part, object_name, sql}]` for a view, with everything that view reads in the same list. A name
+/// the caller gave nothing for is read without columns. An unreadable query answers `{"error": ...}`.
 pub fn lineage(query: &str, tables: &Value) -> Value {
     let read = || -> Result<Value, String> {
         let names = names(query)?;
-        let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+        let mut known = HashMap::new();
         let columns: Vec<Vec<(String, String)>> = names
             .iter()
-            .map(|named| {
-                let known = named.place.as_ref().and_then(|place| {
-                    tables.as_array()?.iter().find(|t| {
-                        (
-                            text(t, "schema_name"),
-                            text(t, "part"),
-                            text(t, "object_name"),
-                        ) == (place.schema.clone(), place.part.clone(), place.name.clone())
-                    })
-                });
-                known
-                    .and_then(|t| t["columns"].as_array())
-                    .into_iter()
-                    .flatten()
-                    .map(|c| (text(c, "name"), text(c, "type")))
-                    .collect()
+            .map(|named| match &named.place {
+                Some(place) => columns_given(place, tables, &mut known, 0),
+                None => Vec::new(),
             })
             .collect();
         let read = reading(query, &names, &columns)?;
@@ -212,16 +270,45 @@ impl Named {
     }
 }
 
-fn analysis(query: &str, schema: Option<ValidationSchema>) -> Result<Value, String> {
-    let options = AnalyzeQueryOptions {
-        complexity_guard: None,
-        dialect: DialectType::DuckDB,
-        schema,
-    };
-    with_stack(|| {
-        let read = analyze_query(query, options).map_err(|e| e.to_string())?;
-        serde_json::to_value(read).map_err(|e| e.to_string())
-    })?
+/// polyglot's reading of a query, given the columns of what it names (`tables`, as polyglot's schema) or nothing.
+/// The same text with the same columns reads the same, so an answer is kept for the process and worked out once:
+/// a view that many views read is not read again for each of them.
+fn analysis(query: &str, tables: Option<Value>) -> Result<Arc<Value>, String> {
+    type Kept = HashMap<(String, String), Result<Arc<Value>, String>>;
+    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
+    let kept = KEPT.get_or_init(Default::default);
+    let key = (
+        query.to_string(),
+        tables.as_ref().map(Value::to_string).unwrap_or_default(),
+    );
+    if let Some(read) = kept.lock().ok().and_then(|kept| kept.get(&key).cloned()) {
+        return read;
+    }
+    let read = || -> Result<Arc<Value>, String> {
+        let schema: Option<ValidationSchema> = match tables {
+            Some(tables) => Some(serde_json::from_value(tables).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let options = AnalyzeQueryOptions {
+            complexity_guard: None,
+            dialect: DialectType::DuckDB,
+            schema,
+        };
+        with_stack(|| {
+            let read = analyze_query(query, options).map_err(|e| e.to_string())?;
+            serde_json::to_value(read)
+                .map(Arc::new)
+                .map_err(|e| e.to_string())
+        })?
+    }();
+    if let Ok(mut kept) = kept.lock() {
+        // texts of a lake's views, a few thousand at most; past that the oldest are not worth telling apart
+        if kept.len() >= 8192 {
+            kept.clear();
+        }
+        kept.insert(key, read.clone());
+    }
+    read
 }
 
 /// The tables and views a query names, before anything is known about their columns.
@@ -265,7 +352,7 @@ pub fn reading(
     query: &str,
     names: &[Named],
     columns: &[Vec<(String, String)>],
-) -> Result<Value, String> {
+) -> Result<Arc<Value>, String> {
     let tables: Vec<Value> = names
         .iter()
         .zip(columns)
@@ -278,6 +365,5 @@ pub fn reading(
             json!({"name": named.table, "schema": named.schema, "columns": columns})
         })
         .collect();
-    let schema = serde_json::from_value(json!({ "tables": tables })).map_err(|e| e.to_string())?;
-    analysis(query, Some(schema))
+    analysis(query, Some(json!({ "tables": tables })))
 }

@@ -31,33 +31,35 @@ UNION ALL
 SELECT o.schema_name, o.part, o.object_name, t.column_name, t.begin_snapshot, t.value
 FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN gloss.object o ON o.object_id = t.view_id WHERE t.key = 'comment';
 
--- A fact on a table, a view or a column as it stands: the newest comment under a name that exists, one row per
--- key, with who and why. A column's fact ends with the column. On a view the engine no longer accepts no column is
--- known, so its facts stand. A comment that is not a JSON object is a description in plain words.
--- The server's steps read this; a person or an agent reads gloss.fact('<schema>'), which has the schema's own facts too.
--- Whether a column is there is asked only for a fact on a column, and by joins on the plain names: a read that
--- names a schema (`schema_name = '…'`) then has the engine bind that schema's views and no others (gloss.column).
-CREATE VIEW gloss.object_fact AS
+-- What is stated on a table, a view or a column: the newest comment under a name that exists, one row per key,
+-- with who and why. A comment that is not a JSON object is a description in plain words. No column is asked for
+-- here, so no view is bound: the graph reads this.
+CREATE VIEW gloss.stated AS
 WITH c AS NOT MATERIALIZED (
   SELECT c.schema_name, c.part, c.object_name, c.column_name, c.snapshot_id,
          CASE WHEN c.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(c.comment)), '') = 'OBJECT' THEN c.comment ELSE json_object('description', c.comment)::VARCHAR END AS stated
   FROM (FROM gloss.comment QUALIFY row_number() OVER (PARTITION BY schema_name, part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
-  JOIN gloss.object o ON o.live AND o.schema_name = c.schema_name AND o.part = c.part AND o.object_name = c.object_name),
-stands AS NOT MATERIALIZED (
-  FROM c WHERE column_name = ''
-  UNION ALL
-  SELECT c.* FROM c
-  LEFT JOIN gloss.column n ON n.schema_name = c.schema_name AND n.part = c.part AND n.object_name = c.object_name AND n.column_name = c.column_name
-  LEFT JOIN (SELECT DISTINCT schema_name, part, object_name FROM gloss.column) h
-    ON h.schema_name = c.schema_name AND h.part = c.part AND h.object_name = c.object_name
-  WHERE c.column_name <> '' AND (n.column_name IS NOT NULL OR h.object_name IS NULL))
+  JOIN gloss.object o ON o.live AND o.schema_name = c.schema_name AND o.part = c.part AND o.object_name = c.object_name)
 -- the keys are unpacked in the select list: through `json_each` beside the rows no filter of a reader passes
 SELECT c.schema_name, c.part, c.object_name, c.column_name, c.property, c.value,
        c.snapshot_id, n.author, n.commit_message AS reason
 FROM (SELECT c.*, unnest(json_keys(c.stated)) AS property,
              unnest(list_transform(json_keys(c.stated), lambda k: json_extract(c.stated, '$."' || replace(k, '"', '\"') || '"'))) AS value
-      FROM stands c) c
+      FROM c) c
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id);
+
+-- A fact as it stands: what is stated, without the facts on a column that is no longer there. On a view the engine
+-- no longer accepts no column is known, so its facts stand. Whether a column is there is asked only for a fact on a
+-- column, and by joins on the plain names. For a view's column the engine has to bind the view: a read that names
+-- the view binds that one; a read by schema or over the lake binds every view of the lake (gloss.column).
+CREATE VIEW gloss.object_fact AS
+SELECT c.* FROM gloss.stated c WHERE c.column_name = ''
+UNION ALL
+SELECT c.* FROM gloss.stated c
+LEFT JOIN gloss.column n ON n.schema_name = c.schema_name AND n.part = c.part AND n.object_name = c.object_name AND n.column_name = c.column_name
+LEFT JOIN (SELECT DISTINCT schema_name, part, object_name FROM gloss.column) h
+  ON h.schema_name = c.schema_name AND h.part = c.part AND h.object_name = c.object_name
+WHERE c.column_name <> '' AND (n.column_name IS NOT NULL OR h.object_name IS NULL);
 
 -- The stated key of a table or an output: the columns that say which thing a row is about. An output states it
 -- on itself; a table has the key of the view that fills it.
@@ -117,9 +119,9 @@ UNION ALL
 SELECT schema_name, part, object_name, schema_name, '', regexp_replace(object_name, '_checked$', '')
 FROM gloss.object WHERE live AND kind = 'view' AND part = '_checks' AND object_name LIKE '%\_checked' ESCAPE '\'
 UNION ALL
--- and the tables its stated relationships name
+-- and the tables its stated relationships name (as stated: a relationship on a column that is gone leaves its edge)
 SELECT f.schema_name, '_checks', f.object_name || '_checked', gloss.referenced(f.value).schema_name, gloss.referenced(f.value).part, gloss.referenced(f.value).object_name
-FROM gloss.object_fact f WHERE f.property = 'references' AND f.part = '' AND f.column_name <> '' AND json_type(f.value) = 'OBJECT';
+FROM gloss.stated f WHERE f.property = 'references' AND f.part = '' AND f.column_name <> '' AND json_type(f.value) = 'OBJECT';
 
 -- The graph, followed to the end: everything a view reads, through every view between, and the view itself.
 -- The edges are worked out once per query; every question about what depends on what is a join on this.
@@ -136,19 +138,29 @@ SELECT schema_name, part, object_name, schema_name, part, object_name FROM gloss
 -- Lineage, one hop, worked out when read and stored nowhere: for the views given by their ids, each output column
 -- with the columns its value comes from (`basis` 'value', `made_by`: direct, expression, aggregation, …) and, with
 -- no column name, the columns that decide which rows the view has (`basis` 'rows', `made_by`: join, filter, group, …).
+-- `gone`: columns tables no longer have, to read a view as if they were still there (gloss.column_gone).
 -- A source is named by its place in the lake. The server's function `gloss_lineage` reads the view's text as
 -- DuckLake keeps it, given the columns of what the view names. A view it cannot read has one row, `basis` 'not read',
 -- with the reason in `made_by`; so has a column it could follow only to a name inside the query.
-CREATE MACRO gloss.hop(ids) AS TABLE
+CREATE MACRO gloss.hop(ids, gone := CAST([] AS STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR, column_type VARCHAR)[])) AS TABLE
 WITH v AS (SELECT o.schema_name, o.part, o.object_name, w.sql
            FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL
            WHERE o.live AND list_contains(ids, o.object_id)),
+-- everything each of them reads, through every view between: a table with its columns as DuckLake records them,
+-- a view with its text. The function works a view's columns out from that; the engine is not asked to bind one.
 k AS (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type} ORDER BY column_order) AS columns
-      FROM gloss.column GROUP BY ALL),
-t AS (SELECT e.schema_name, e.part, e.object_name,
-             to_json(list({'schema_name': k.schema_name, 'part': k.part, 'object_name': k.object_name, 'columns': k.columns}))::VARCHAR AS tables
-      FROM gloss.edge e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
-      SEMI JOIN v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name) GROUP BY ALL),
+      FROM (SELECT schema_name, part, object_name, column_name, column_type, column_order FROM gloss.column WHERE kind = 'table'
+            UNION ALL SELECT g.schema_name, g.part, g.object_name, g.column_name, g.column_type, NULL FROM (SELECT unnest(gone) AS g))
+      GROUP BY ALL),
+t AS (SELECT r.schema_name, r.part, r.object_name,
+             to_json(list(CASE WHEN o.kind = 'view'
+                               THEN json_object('schema_name', o.schema_name, 'part', o.part, 'object_name', o.object_name, 'sql', w.sql)
+                               ELSE json_object('schema_name', o.schema_name, 'part', o.part, 'object_name', o.object_name, 'columns', k.columns) END))::VARCHAR AS tables
+      FROM gloss.reads r SEMI JOIN v ON (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name)
+      JOIN gloss.object o ON o.live AND (o.schema_name, o.part, o.object_name) = (r.in_schema, r.in_part, r.in_object)
+      LEFT JOIN __ducklake_metadata_lake.ducklake_view w ON o.kind = 'view' AND w.view_id = o.object_id AND w.end_snapshot IS NULL
+      LEFT JOIN k ON o.kind = 'table' AND (k.schema_name, k.part, k.object_name) = (o.schema_name, o.part, o.object_name)
+      WHERE (r.in_schema, r.in_part, r.in_object) <> (r.schema_name, r.part, r.object_name) GROUP BY ALL),
 a AS MATERIALIZED (SELECT v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a
                    FROM v LEFT JOIN t USING (schema_name, part, object_name))
 SELECT schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
@@ -229,29 +241,20 @@ WITH gone AS MATERIALIZED (
   FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.object o ON o.object_id = c.table_id
   WHERE c.end_snapshot IS NOT NULL AND c.parent_column IS NULL AND o.live
     AND NOT EXISTS (FROM __ducklake_metadata_lake.ducklake_column l WHERE l.table_id = c.table_id AND l.end_snapshot IS NULL AND l.column_name = c.column_name)),
-e AS MATERIALIZED (FROM gloss.edge),
--- the views over a table that lost a column
-v AS (SELECT DISTINCT o.schema_name, o.part, o.object_name, o.snapshot_id AS view_snapshot_id, w.sql
-      FROM gone g JOIN e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
-      JOIN gloss.object o ON o.live AND o.kind = 'view' AND (o.schema_name, o.part, o.object_name) = (e.schema_name, e.part, e.object_name)
-      JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL),
--- the columns of what they name: as they are, and those that are gone under the name they had
-k AS (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type}) AS columns
-      FROM (SELECT schema_name, part, object_name, column_name, column_type FROM gloss.column
-            UNION SELECT schema_name, part, object_name, column_name, column_type FROM gone) GROUP BY ALL),
-t AS (SELECT e.schema_name, e.part, e.object_name,
-             to_json(list({'schema_name': k.schema_name, 'part': k.part, 'object_name': k.object_name, 'columns': k.columns}))::VARCHAR AS tables
-      FROM e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
-      SEMI JOIN v ON (v.schema_name, v.part, v.object_name) = (e.schema_name, e.part, e.object_name) GROUP BY ALL),
-a AS MATERIALIZED (SELECT v.schema_name, v.part, v.object_name, v.view_snapshot_id, gloss_lineage(v.sql, t.tables)::JSON AS a
-                   FROM v JOIN t USING (schema_name, part, object_name)),
-used AS (SELECT schema_name, part, object_name, view_snapshot_id, f FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f)
-         UNION SELECT schema_name, part, object_name, view_snapshot_id, r FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r))
-SELECT DISTINCT u.schema_name, u.part, u.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
+-- the views over a table that lost a column, each read with the table's columns as they were
+v AS MATERIALIZED (
+  SELECT DISTINCT o.object_id, o.schema_name, o.part, o.object_name, o.snapshot_id
+  FROM gone g JOIN gloss.edge e ON (e.in_schema, e.in_part, e.in_object) = (g.schema_name, g.part, g.object_name)
+  JOIN gloss.object o ON o.live AND o.kind = 'view' AND (o.schema_name, o.part, o.object_name) = (e.schema_name, e.part, e.object_name))
+SELECT DISTINCT h.schema_name, h.part, h.object_name, g.schema_name AS in_schema, g.part AS in_part, g.object_name AS in_object,
        g.column_name, g.renamed_to, g.snapshot_id, n.author, n.commit_message AS reason
-FROM gone g JOIN used u ON (u.f->>'schema_name', u.f->>'part', u.f->>'object_name', u.f->>'column_name') = (g.schema_name, g.part, g.object_name, g.column_name)
-JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)
-WHERE u.view_snapshot_id < g.snapshot_id;
+FROM gone g
+JOIN gloss.hop((SELECT list(object_id) FROM v),
+               gone := (SELECT coalesce(list({'schema_name': schema_name, 'part': part, 'object_name': object_name, 'column_name': column_name, 'column_type': column_type}), []) FROM gone)) h
+  ON (h.in_schema, h.in_part, h.in_object, h.in_column) = (g.schema_name, g.part, g.object_name, g.column_name)
+JOIN v ON (v.schema_name, v.part, v.object_name) = (h.schema_name, h.part, h.object_name)
+JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = g.snapshot_id
+WHERE v.snapshot_id < g.snapshot_id;
 
 -- What of the model nobody stated yet. For each output and each table an output reads: what one row is,
 -- whether it is a fact or a dimension, the kind of a fact. For the columns of an output, which is what people

@@ -70,9 +70,10 @@ Where the time goes:
   '…'`) it binds only views of that name: 10 ms.
 - Not binding any view: facts on tables and views themselves, so `gloss.check_state`
   (10 ms) and `gloss.key_now` (20 ms); the columns of tables (`kind = 'table'`).
-- Binding every view: `gloss.hop` (so `gloss.lineage`, `gloss.dependent`),
-  `gloss.column_gone`, `gloss.not_stated`, and facts on columns read by schema or for
-  the whole lake.
+- Binding every view: `gloss.not_stated` (it needs the types of the outputs' columns),
+  and facts on columns read by schema or for the whole lake. Since 10 December no
+  longer: `gloss.hop` (so `gloss.lineage`, `gloss.dependent`) and `gloss.column_gone`;
+  see the next section.
 - `gloss.dependent` and the read over all views cost the same because two views carry
   nearly all of it: two checks of 40 and 47 parts of `UNION ALL`, 136 ms and 150 ms each
   in polyglot. Every other view on the way takes 3 to 10 ms. Views are read in parallel.
@@ -97,6 +98,43 @@ Where the time goes:
 What this means in use: a view with a few hundred parts of `UNION ALL` makes the call
 that creates it wait for seconds to minutes, inside the call's deadline, and makes each
 lineage read that passes it wait as long. Nothing here is tuned.
+
+## Measured: the six-system lake (10 December 2026)
+
+The same build, on a lake made by this code from the recorded calls of a test run: six
+sources and one contract, 194 tables, 369 views written by an agent (outputs over six
+sources each, with `UNION ALL BY NAME` and stars; 72 checks). Each read in a process of
+its own, so nothing is warm.
+
+| Read | Before | Now |
+|---|---|---|
+| `gloss.lineage` of an output over six sources | 372 ms | 66 ms |
+| `gloss.lineage` of a check of 28,000 characters | 501 ms | 187 ms |
+| `gloss.dependent` of a source table's column | 614 ms | 347 ms |
+| `gloss.column_gone` | 330 ms | 37 ms; with a dropped column in the lake 383 ms |
+| `gloss.hop` over all 369 views | 645 ms | 347 ms |
+| `gloss.not_stated` | 336 ms | 337 ms |
+
+What changed:
+
+- The graph's edges (`gloss.edge`) read the stated relationships through the facts on
+  columns of the whole lake, and whether a view's column exists made the engine bind
+  every view: 320 ms in every read that follows the graph. The edges now read what is
+  stated (`gloss.stated`) and ask for no column.
+- A view's columns are no longer taken from the engine for lineage. The function gets
+  the tables with their columns as DuckLake records them and the views with their
+  text, and works a view's columns out from that. On all 369 views the rows of
+  `gloss.hop` are the same as with the engine's columns (8,177 rows). A view that reads
+  a file with a star has no worked-out columns; what reads it is followed by name.
+- The function keeps polyglot's answer for a text with the same columns for the life
+  of the process: a view that many views read is read once.
+
+What a writing call costs on this lake, each in a process of its own: a row into a
+ledger table 0.5 s; a new view over an output 1.3 s; a fact on a column of a source
+table 1.3 s; a fact on a column of an output 3.1 s. Of the 3.1 s, 2.4 s are the answer
+running the 15 checks that read the output (34 to 684 ms each), 0.33 s the engine
+binding every view to see which facts on view columns stand, 0.13 s the runs, comments
+and loads of the pass.
 
 ## The stack
 
