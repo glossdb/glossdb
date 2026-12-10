@@ -337,10 +337,18 @@ async fn a_question_stays_open_through_a_remark_and_is_decided_in_its_schema_alo
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sum_and_a_decimal_are_answered_as_numbers() {
+async fn a_read_keeps_every_column_and_every_digit() {
     let l = lake();
-    let rows = l.rows("SELECT sum(x) AS s, 1.5::DECIMAL(5,2) AS d, 2::SMALLINT AS i FROM (VALUES (1::BIGINT), (2)) t(x)").await;
+    let rows = l.rows("SELECT sum(x) AS s, 1.5::DECIMAL(5,2) AS d, 2::SMALLINT AS i, 'nan'::DOUBLE AS n, 0.5::DOUBLE AS f, \
+                       1 AS k, 2 AS k, 3 AS K FROM (VALUES (1::BIGINT), (2)) t(x)").await;
     assert_eq!(rows[0]["s"], 3);
-    assert_eq!(rows[0]["d"], 1.5);
+    // a decimal as the engine prints it, a number that is none as its text
+    assert_eq!(rows[0]["d"], "1.50");
+    assert_eq!(rows[0]["n"], "nan");
+    assert_eq!(rows[0]["f"], 0.5);
     assert_eq!(rows[0]["i"], 2);
+    // a name the result has again keeps its column, named as the engine names it in a subquery
+    assert_eq!(rows[0]["k"], 1);
+    assert_eq!(rows[0]["k_1"], 2);
+    assert_eq!(rows[0]["K_2"], 3);
 }

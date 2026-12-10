@@ -142,6 +142,12 @@ a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. O
 row that is larger by itself (a whole file from `read_text`) is cut the same way:
 read a part of it with `substr`.
 
+A row is an object by column name, in the statement's order. A name the result has twice
+keeps both columns, the second as `<name>_1`, as the engine names it where the
+statement is read as a table. A whole number and a `DOUBLE` are JSON
+numbers; a `DECIMAL` is the engine's text, digit for digit (`"1.50"`), and so are a date,
+a time, `nan` and `inf`. A list and a struct are nested JSON.
+
 For the tables and views of the lake and their columns with types, read
 `gloss.objects` and `gloss.columns`: each row has its `schema_name` and its `part`, and
 no view is bound to answer. DuckDB's own catalog (`duckdb_tables()`, `duckdb_views()`,
