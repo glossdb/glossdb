@@ -32,10 +32,10 @@ FROM (SELECT schema_name, object_name, kind FROM o WHERE part = '' AND kind = 't
       UNION SELECT schema_name, object_name, kind FROM _gloss_down
             WHERE by_rows AND part = '' AND kind = 'view' AND EXISTS (FROM o WHERE part = '' AND kind = 'table' AND rows_changed)) o
 UNION ALL
--- the rows that break each stated filter: of a table whose rows changed, of a table with a relationship to one,
+-- the rows that break each stated filter, and whether the filter leaves them out of an output: of a table whose rows changed, of a table with a relationship to one,
 -- and where the server wrote the row view after this call
 SELECT 'filters_broken', concat_ws('.', r.schema_name, r.object_name),
-       'SELECT unnest(breaks) AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, '_checks', r.object_name || '_checked') || ' GROUP BY 1 ORDER BY 1'
+       'SELECT measure, count(*) AS value, bool_or(list_contains(left_out, measure)) AS leaves_out FROM (SELECT unnest(breaks) AS measure, left_out FROM ' || gloss._lib.sql_name(r.schema_name, '_checks', r.object_name || '_checked') || ') GROUP BY 1 ORDER BY 1'
 FROM row_view r
 WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_name) = (r.schema_name, '', r.object_name))
    OR r.object_id IN (SELECT object_id FROM o WHERE defined)

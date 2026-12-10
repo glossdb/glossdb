@@ -239,6 +239,86 @@ async fn a_limit_and_a_list_of_values_compare_numbers_as_numbers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() {
+    let l = lake();
+    let said = l.write("agent:a", "a table, two filters and a key", "CREATE SCHEMA s; CREATE SCHEMA s._checks;
+         CREATE TABLE s.t AS SELECT * FROM (VALUES (1, 5, 'a'), (1, 0, 'b'), (2, 9, NULL)) x(k, q, c);
+         COMMENT ON TABLE s.t IS '{\"key\": [\"k\"]}';
+         COMMENT ON COLUMN s.t.q IS '{\"minimum\": 1, \"maximum\": 8, \"leave_out\": [\"minimum\"]}';
+         COMMENT ON COLUMN s.t.c IS '{\"required\": true}'").await.unwrap();
+    let read = "SELECT q, breaks::VARCHAR AS b, left_out::VARCHAR AS o FROM s._checks.t_checked ORDER BY q";
+    let rows = l.rows(read).await;
+    let got = |rows: &[glossdb_engine::Row], i: usize| {
+        format!(
+            "{} {}",
+            rows[i]["b"].as_str().unwrap(),
+            rows[i]["o"].as_str().unwrap()
+        )
+    };
+    assert_eq!(
+        got(&rows, 0),
+        "['q: minimum', 'key: repeats'] ['q: minimum']"
+    );
+    assert_eq!(got(&rows, 1), "['key: repeats'] []");
+    assert_eq!(got(&rows, 2), "['c: required', 'q: maximum'] []");
+    // the answer says of each broken filter whether it leaves its rows out
+    let out: Vec<String> = said
+        .state_after_call
+        .filters_broken
+        .iter()
+        .map(|r| {
+            format!(
+                "{} {} {}",
+                r["filter"].as_str().unwrap(),
+                r["rows"],
+                r["leaves_out"]
+            )
+        })
+        .collect();
+    assert_eq!(
+        out,
+        [
+            "c: required 1 false",
+            "key: repeats 2 false",
+            "q: maximum 1 false",
+            "q: minimum 1 true"
+        ]
+    );
+    // stated on the table for its key, withdrawn on the column
+    l.write(
+        "agent:a",
+        "the key leaves out, the minimum no longer",
+        "COMMENT ON TABLE s.t IS '{\"key\": [\"k\"], \"leave_out\": [\"key\"]}';
+         COMMENT ON COLUMN s.t.q IS '{\"minimum\": 1, \"maximum\": 8}'",
+    )
+    .await
+    .unwrap();
+    let rows = l.rows(read).await;
+    assert_eq!(
+        got(&rows, 0),
+        "['q: minimum', 'key: repeats'] ['key: repeats']"
+    );
+    assert_eq!(got(&rows, 2), "['c: required', 'q: maximum'] []");
+    assert_eq!(
+        l.rows("FROM s._checks.t_checked WHERE len(left_out) = 0")
+            .await
+            .len(),
+        1
+    );
+    // a rule named that is not stated there shows as a fact not understood
+    let said = l
+        .write(
+            "agent:a",
+            "a name that is no rule here",
+            "COMMENT ON COLUMN s.t.c IS '{\"required\": true, \"leave_out\": [\"required\", \"pattern\"]}'",
+        )
+        .await
+        .unwrap();
+    let state = &said.state_after_call;
+    assert_eq!(state.facts_not_understood.len(), 1, "{state:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and_leaves_the_table()
 {
     let l = lake();

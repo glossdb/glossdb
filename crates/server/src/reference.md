@@ -306,8 +306,18 @@ Six properties are filters on a column's values: `required`, `allowed_values`,
 another column of the row: `{"column": "<other column>"}`. `references` states a
 relationship: `{"table": "<schema>.<table>", "column": "<column>"}` says that a value of
 this column is a value of that one, and a row whose value finds none breaks it. Each table and each output view with a
-filter has a row view, `<schema>._checks.<table>_checked`: every row, and in `breaks` the
-filters it breaks. The row view is the server's: it goes when its table or
+filter has a row view, `<schema>._checks.<table>_checked`: every row, in `breaks` the
+filters it breaks and in `left_out` those of them that leave the row out of an output.
+
+A filter that finds a row has detected something; it has not judged it. By itself it
+marks the row and the row passes on: a marked row may be a fault, a case the rule did
+not foresee, or a rule that is wrong. Which of these it is, is found by looking at rows
+the rule finds beside rows it does not, and what is done about it is the owner's to
+decide. Where the decision is that such rows do not belong in an output, state it where
+the rule is stated, with the decision it rests on: `"leave_out": ["minimum"]` on the
+column names its filters, `"leave_out": ["key"]` on the table the rows whose key repeats.
+
+The row view is the server's: it goes when its table or
 output goes, so do not name a check of your own `<name>_checked`.
 
 ```sql read
@@ -355,8 +365,16 @@ COMMENT ON VIEW <contract>.<output> IS '{"grain": "<what one row is>", "key": ["
 COMMENT ON COLUMN <contract>.<output>.<column> IS '{"description": "<what it means>", "required": true}';
 ```
 
-To pass on only rows that break no filter of the source, read its row view:
-`FROM <source>._checks.<table>_checked WHERE len(breaks) = 0`.
+An output that leaves out what was decided to be left out reads the row view,
+`FROM <source>._checks.<table>_checked WHERE len(left_out) = 0`, and what it left out
+is counted by rule, each with the decision behind it:
+
+```sql read
+SELECT unnest(left_out) AS rule, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
+```
+
+A row an output loses any other way, in a `WHERE` of its own or a join, is counted
+nowhere: a check that sets the output's rows and sums against the source's finds it.
 
 ## 7. The state is a query
 

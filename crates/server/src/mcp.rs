@@ -72,8 +72,8 @@ fn sql_tools() -> Vec<Tool> {
          rows that came, went and changed, and the read that sets what came against what \
          stood), `tables` (the rows of each table and output, and \
          how many filters are stated on it), `checks` (rows each check finds, or the engine's \
-         error), `filters_broken` (rows that break a stated filter; a table with filters stated \
-         and none here holds them all), `facts_not_understood` (a \
+         error), `filters_broken` (rows that break a stated filter, and whether it leaves them out of an \
+         output; a table with filters stated and none here holds them all), `facts_not_understood` (a \
          comment's property or value the vocabulary does not know), `views_broken` (views the \
          engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
          answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \

@@ -24,6 +24,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('minimum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the smallest value; or {"column": c}'),
   ('maximum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'filter: the largest value; or {"column": c}'),
   ('pattern', 'VARCHAR', 'filter: a regular expression the text matches'),
+  ('leave_out', 'ARRAY', 'which rules leave a row out of an output: on a column its filters by name, ["minimum"]; on a table ["key"] for a key that repeats. A rule not named marks its rows and passes them on'),
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
 
 -- The metadata about one source or contract: these tables, in its part `<schema>._gloss`. The part is made with

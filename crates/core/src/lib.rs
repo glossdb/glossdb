@@ -431,6 +431,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                     ("table", name.clone()),
                     ("filter", got(r, "measure")),
                     ("rows", got(r, "value")),
+                    ("leaves_out", got(r, "leaves_out")),
                 ])
             })),
             ("filters_broken", Err(e)) => state

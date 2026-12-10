@@ -12,7 +12,7 @@
 -- question lists it among its `subjects` and put a form or a plain question, not a table to look at. A decision on
 -- a `proposal` settles which columns an output has and what they are called, and nothing that is stated on them.
 -- `measured`: it is a stated filter, so the row view marks the rows that break it. Neither: an agent stated it and
--- nothing watches it. `problem`: the vocabulary does not know the property (a misspelt name, or one
+-- nothing watches it. `leave_out` names rules stated on the same table or column. `problem`: the vocabulary does not know the property (a misspelt name, or one
 -- to declare with a row in gloss.vocabulary), or the value is not of a JSON type the vocabulary gives it.
 CREATE MACRO gloss.facts(of) AS TABLE
 WITH n AS (SELECT object_id, any_value(part) AS part, arg_max(object_name, begin_snapshot) AS object_name FROM gloss._lib.named WHERE schema_name = of GROUP BY 1),
@@ -49,11 +49,15 @@ SELECT f.*, d.value->>'$' AS decision,
        f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
          SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')) AS measured,
        CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
-            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape END AS problem
+            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape
+            WHEN f.property = 'leave_out' AND len(list_filter(TRY_CAST(f.value AS VARCHAR[]), lambda x: NOT list_contains(b.stated, x))) > 0
+            THEN 'names a rule that is not stated here' END AS problem
 FROM f
 LEFT JOIN f d ON d.property = 'decision' AND (d.part, d.object_name, d.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN given g ON g.question_id = d.value->>'$'
                  AND list_contains(g.subjects, list_filter([of, f.part, f.object_name, f.column_name], lambda x: x <> ''))
+LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated FROM f GROUP BY ALL) b
+       ON f.property = 'leave_out' AND (b.part, b.object_name, b.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property;
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.

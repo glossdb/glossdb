@@ -11,7 +11,7 @@ async fn a_new_lake_has_the_vocabulary_and_nothing_else() {
     let l = lake();
     assert_eq!(
         l.rows("SELECT count(*) AS n FROM gloss.vocabulary").await[0]["n"],
-        28
+        29
     );
     assert!(
         l.rows("FROM gloss.objects WHERE schema_name <> 'gloss'")
