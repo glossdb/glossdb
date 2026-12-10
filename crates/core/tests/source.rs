@@ -232,7 +232,7 @@ async fn a_limit_and_a_list_of_values_compare_numbers_as_numbers() {
          COMMENT ON COLUMN s.t.d IS '{\"allowed_values\": [1, 2, 3]}';
          COMMENT ON COLUMN s.t.q IS '{\"maximum\": 2.5, \"minimum\": 1.4}'").await.unwrap();
     let rows = l
-        .rows("SELECT k, breaks::VARCHAR AS b FROM s._checks.t_checked ORDER BY k")
+        .rows("SELECT k, breaks::VARCHAR AS b FROM s._rows.t ORDER BY k")
         .await;
     assert_eq!(rows[0]["b"], "['q: maximum']");
     assert_eq!(rows[1]["b"], "['d: allowed_values', 'q: minimum']");
@@ -246,7 +246,7 @@ async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() 
          COMMENT ON TABLE s.t IS '{\"key\": [\"k\"]}';
          COMMENT ON COLUMN s.t.q IS '{\"minimum\": 1, \"maximum\": 8, \"leave_out\": [\"minimum\"]}';
          COMMENT ON COLUMN s.t.c IS '{\"required\": true}'").await.unwrap();
-    let read = "SELECT q, breaks::VARCHAR AS b, left_out::VARCHAR AS o FROM s._checks.t_checked ORDER BY q";
+    let read = "SELECT q, breaks::VARCHAR AS b, left_out::VARCHAR AS o FROM s._rows.t ORDER BY q";
     let rows = l.rows(read).await;
     let got = |rows: &[glossdb_engine::Row], i: usize| {
         format!(
@@ -300,9 +300,7 @@ async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() 
     );
     assert_eq!(got(&rows, 2), "['c: required', 'q: maximum'] []");
     assert_eq!(
-        l.rows("FROM s._checks.t_checked WHERE len(left_out) = 0")
-            .await
-            .len(),
+        l.rows("FROM s._rows.t WHERE len(left_out) = 0").await.len(),
         1
     );
     // a rule named that is not stated there shows as a fact not understood
@@ -370,16 +368,14 @@ async fn two_sources_that_reference_each_other_each_have_their_row_view_and_stil
     .unwrap();
     // each has its row view, which watches the reference into the other
     let watched = l
-        .rows("SELECT schema_name FROM gloss.objects WHERE part = '_checks' AND object_name IN ('t_checked', 'u_checked')")
+        .rows("SELECT schema_name FROM gloss.objects WHERE part = '_rows' AND object_name IN ('t', 'u')")
         .await;
     assert_eq!(watched.len(), 2);
     // a later load is still read
     l.deliver("c", "u", "k,t\n1,1\n2,9\n3,3\n").await;
     assert_eq!(l.rows("FROM c.u").await.len(), 3);
     assert_eq!(
-        l.rows("FROM c._checks.u_checked WHERE len(breaks) > 0")
-            .await
-            .len(),
+        l.rows("FROM c._rows.u WHERE len(breaks) > 0").await.len(),
         1
     );
 }
@@ -418,7 +414,7 @@ async fn a_key_stated_again_in_another_order_is_the_same_key_and_the_row_view_is
     )
     .await
     .unwrap();
-    let versions = "SELECT count(*) AS n FROM __ducklake_metadata_lake.ducklake_view WHERE view_name = 't_checked'";
+    let versions = "SELECT count(*) AS n FROM __ducklake_metadata_lake.ducklake_view v JOIN __ducklake_metadata_lake.ducklake_schema p USING (schema_id) WHERE v.view_name = 't' AND p.schema_name = '_rows'";
     let before = l.rows(versions).await[0]["n"].clone();
     for i in 0..6 {
         l.write(

@@ -9,8 +9,8 @@ WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
 checked AS (SELECT schema_name, part, object_name FROM _gloss_fact WHERE property = 'check' AND column_name = '' AND object_name <> ''),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
-             FROM (SELECT schema_name, regexp_replace(object_name, '_checked$', '') AS object_name, object_id FROM gloss.objects
-                   WHERE kind = 'view' AND part = '_checks' AND object_name LIKE '%\_checked' ESCAPE '\' AND schema_name IN (FROM _gloss_schema)) v
+             FROM (SELECT schema_name, object_name, object_id FROM gloss.objects
+                   WHERE kind = 'view' AND part = '_rows' AND schema_name IN (FROM _gloss_schema)) v
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')))
@@ -35,7 +35,7 @@ UNION ALL
 -- the rows that break each stated filter, and whether the filter leaves them out of an output: of a table whose rows changed, of a table with a relationship to one,
 -- and where the server wrote the row view after this call
 SELECT 'filters_broken', concat_ws('.', r.schema_name, r.object_name),
-       'SELECT measure, count(*) AS value, bool_or(list_contains(left_out, measure)) AS leaves_out FROM (SELECT unnest(breaks) AS measure, left_out FROM ' || gloss._lib.sql_name(r.schema_name, '_checks', r.object_name || '_checked') || ') GROUP BY 1 ORDER BY 1'
+       'SELECT measure, count(*) AS value, bool_or(list_contains(left_out, measure)) AS leaves_out FROM (SELECT unnest(breaks) AS measure, left_out FROM ' || gloss._lib.sql_name(r.schema_name, '_rows', r.object_name) || ') GROUP BY 1 ORDER BY 1'
 FROM row_view r
 WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_name) = (r.schema_name, '', r.object_name))
    OR r.object_id IN (SELECT object_id FROM o WHERE defined)

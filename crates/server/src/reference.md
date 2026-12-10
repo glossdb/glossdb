@@ -306,7 +306,7 @@ Six properties are filters on a column's values: `required`, `allowed_values`,
 another column of the row: `{"column": "<other column>"}`. `references` states a
 relationship: `{"table": "<schema>.<table>", "column": "<column>"}` says that a value of
 this column is a value of that one, and a row whose value finds none breaks it. Each table and each output view with a
-filter has a row view, `<schema>._checks.<table>_checked`: every row, in `breaks` the
+filter or a key stated has a row view, `<schema>._rows.<table>`: every row, in `breaks` the
 filters it breaks and in `left_out` those of them that leave the row out of an output.
 
 A filter that finds a row has detected something; it has not judged it. By itself it
@@ -317,18 +317,19 @@ decide. Where the decision is that such rows do not belong in an output, state i
 the rule is stated, with the decision it rests on: `"leave_out": ["minimum"]` on the
 column names its filters, `"leave_out": ["key"]` on the table the rows whose key repeats.
 
-The row view is the server's: it goes when its table or
-output goes, so do not name a check of your own `<name>_checked`.
+The part `_rows` is the server's, made with the schema. A row view is written when a
+first rule is stated on its table, written anew when a rule changes, and goes when its
+table or output goes.
 
 ```sql read
-SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
+SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
 ```
 
 ### The row view of a table
 
 ```sql read
-SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
-FROM <source>._checks.<table>_checked WHERE len(breaks) > 0 LIMIT 20;
+SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
+FROM <source>._rows.<table> WHERE len(breaks) > 0 LIMIT 20;
 ```
 
 A limit you chose is still yours: the row view shows that a value lies outside it, not
@@ -366,11 +367,11 @@ COMMENT ON COLUMN <contract>.<output>.<column> IS '{"description": "<what it mea
 ```
 
 An output that leaves out what was decided to be left out reads the row view,
-`FROM <source>._checks.<table>_checked WHERE len(left_out) = 0`, and what it left out
+`FROM <source>._rows.<table> WHERE len(left_out) = 0`, and what it left out
 is counted by rule, each with the decision behind it:
 
 ```sql read
-SELECT unnest(left_out) AS rule, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
+SELECT unnest(left_out) AS rule, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
 ```
 
 A row an output loses any other way, in a `WHERE` of its own or a join, is counted
@@ -386,7 +387,7 @@ SELECT count(*) AS rows_found FROM <source>._checks.<check>;
 SELECT count(*) AS rows_found FROM <source>._checks.<check> AT (VERSION => <snapshot_id>);
 ```
 
-A row view (`…_checked`) as of a snapshot gives the filters stated then on the rows of
+A row view (`<schema>._rows.<table>`) as of a snapshot gives the filters stated then on the rows of
 then.
 
 The answer to a `write` is `{snapshot_id, rows_changed, state_after_call,
@@ -482,7 +483,7 @@ nothing: state what the column is. `before` and `in_what_came` hold the two side
 No line is marked as wrong: you judge. It does not show rows that should have come
 and did not, a change in one part of a table, or what needs two columns or two tables.
 
-`part` is `''`, `_build`, `_checks` or `_gloss`. A comment on a schema goes into
+`part` is `''`, `_build`, `_checks`, `_rows` or `_gloss`. A comment on a schema goes into
 `<schema>._gloss.schema_comment` (`comment`): the engine takes no `COMMENT ON SCHEMA`.
 That table keeps every comment the schema ever had; the one that holds is the latest, and
 `gloss.facts('<schema>')` shows only that one, with `object_name` `''`. Read a schema's
@@ -494,7 +495,7 @@ FROM gloss.facts('<source>'); FROM gloss.facts('<contract>') WHERE NOT decided A
 FROM gloss.contract('<contract>'); FROM gloss.odcs('<contract>');
 FROM gloss.checks('<contract>'); FROM gloss.broken_views('<contract>'); FROM gloss.unspecified('<contract>');
 FROM gloss.upstream('<contract>', '<output>'); FROM gloss.downstream('<source>', '<table>');
-FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND object_name = '<table>';
+FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND part = '' AND object_name = '<table>';
 FROM gloss.column_lineage('<contract>', '<output>'); FROM gloss.column_impact('<source>', '<table>', '<column>');
 SELECT schema_name FROM gloss.schemas WHERE part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();

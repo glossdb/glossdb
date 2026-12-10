@@ -67,7 +67,7 @@ A reading call answers with `results`: per statement, its rows.
 3. What you know about a table or column is a JSON comment on it. The properties and
    the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
    `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row
-   view, `<schema>._checks.<table>_checked`, with the filters each row breaks.
+   view, `<schema>._rows.<table>`, with the filters each row breaks.
 4. A check is a view in `_checks` with a `check` comment; its rows are what is wrong.
    Run its query before you add it.
 5. A load is asked for with `INSERT INTO <source>._gloss.load`. Changing a build view rebuilds its

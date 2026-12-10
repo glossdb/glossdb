@@ -251,7 +251,7 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     let parts = l
         .rows("SELECT schema_name, part FROM gloss.schemas WHERE schema_name = 'a' ORDER BY 2")
         .await;
-    assert_eq!(parts.len(), 3);
+    assert_eq!(parts.len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]

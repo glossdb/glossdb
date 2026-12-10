@@ -29,7 +29,7 @@ async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_
     assert_eq!(state.filters_broken[0]["rows"], 1);
     // each row of the table with the filters it breaks, as a view
     let rows = l
-        .rows("SELECT k, len(breaks) AS n FROM s._checks.t_checked ORDER BY k")
+        .rows("SELECT k, len(breaks) AS n FROM s._rows.t ORDER BY k")
         .await;
     assert_eq!(
         rows.iter()
@@ -66,13 +66,13 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
     // the load touched the source's table: the output above it is in the answer only if it broke
     assert!(loaded.state_after_call.views_broken.is_empty());
     assert_eq!(
-        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked")
+        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out")
             .await[0]["n"],
         0
     );
     // the row view as of the snapshot that wrote it: the filter of then on the rows of then
     let written = l.rows("SELECT max(snapshot_id) AS n FROM lake.snapshots() WHERE snapshot_id < (SELECT max(snapshot_id) FROM lake.snapshots() WHERE author = 'person:p')").await[0]["n"].as_i64().unwrap();
-    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked AT (VERSION => {written})")).await[0]["n"], 1);
+    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out AT (VERSION => {written})")).await[0]["n"], 1);
     let missing = "SELECT count(*) AS n FROM c.out";
     assert_eq!(
         l.rows(&format!("{missing} WHERE v IS NULL")).await[0]["n"],
@@ -303,7 +303,7 @@ async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side
     let then = fixed.snapshot_id.unwrap() - 1;
     let was = l
         .rows(&format!(
-            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._checks.t_checked AT (VERSION => {then})"
+            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._rows.t AT (VERSION => {then})"
         ))
         .await;
     assert_eq!(was[0]["n"], 1);
@@ -518,13 +518,13 @@ async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
     l.write(
         "agent:a",
         "an output",
-        "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t; COMMENT ON COLUMN c.o.k IS '{\"required\": true}'",
     )
     .await
     .unwrap();
     let row_views =
-        "SELECT object_name FROM gloss.objects WHERE schema_name = 'c' AND part = '_checks'";
-    assert_eq!(l.rows(row_views).await[0]["object_name"], "o_checked");
+        "SELECT object_name FROM gloss.objects WHERE schema_name = 'c' AND part = '_rows'";
+    assert_eq!(l.rows(row_views).await[0]["object_name"], "o");
     let wrong = l
         .write(
             "agent:a",
@@ -543,9 +543,8 @@ async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
         .await
         .unwrap();
     assert!(gone.failed_after_call.is_empty());
-    let left = l.rows(row_views).await;
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0]["object_name"], "o2_checked");
+    // the output under its new name has no rule stated yet: no row view is left
+    assert!(l.rows(row_views).await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

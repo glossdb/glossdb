@@ -1,11 +1,12 @@
--- Generates the row view of a table or of a view that is an output, <schema>._checks.<table>_checked: every row with the stated filters it breaks,
+-- Generates the row view of a table or of a view that is an output, <schema>._rows.<table>: every row with the stated filters it breaks,
 -- and `key: repeats` where another row has the same stated key. `left_out` holds those of them that were stated to
 -- leave the row out of an output (`leave_out`, on the column for its filters, on the table for its key); a rule not
 -- named there marks its rows and passes them on.
 -- The text holds each stated filter with its value, so the view read AT (VERSION => n) gives the filters of
 -- then on the rows of then. Written after a call, for the sources and contracts it concerns, when a table has no such view or the view's stored text is not
 -- this text: a filter stated, changed or withdrawn rewrites it.
--- A row view whose table or output is gone is dropped.
+-- The part `_rows` is the server's, made with the schema: a row view has its table's name, and one whose table or
+-- output is gone is dropped.
 WITH lo AS (
   SELECT schema_name, object_name, column_name, unnest(CASE WHEN json_type(value) = 'ARRAY' THEN TRY(from_json(value, '["VARCHAR"]')) END) AS property
   FROM _gloss_fact WHERE part = '' AND property = 'leave_out'),
@@ -42,18 +43,21 @@ g AS (
   FROM gloss.objects o LEFT JOIN c ON (c.schema_name, c.object_name) = (o.schema_name, o.object_name)
        LEFT JOIN k ON (k.schema_name, k.object_name) = (o.schema_name, o.object_name)
   WHERE o.part = '' AND o.schema_name <> 'gloss'
-    AND EXISTS (FROM gloss.schemas p WHERE p.schema_name = o.schema_name AND p.part = '_checks')
+    AND EXISTS (FROM gloss.schemas p WHERE p.schema_name = o.schema_name AND p.part = '_rows')
     AND o.schema_name IN (SELECT schema_name FROM _gloss_schema)
-  GROUP BY o.schema_name, o.object_name, o.snapshot_id)
-SELECT 'filters' AS kind, g.schema_name, '_checks' AS part, g.object_name || '_checked' AS object_name,
-       'CREATE OR REPLACE VIEW ' || gloss._lib.sql_name(g.schema_name, '_checks', g.object_name || '_checked') || ' AS ' || g.body AS run
+  GROUP BY o.schema_name, o.object_name, o.snapshot_id
+  -- written when a first rule is stated; from then on it stays with its table, whatever is stated or withdrawn
+  HAVING count(c.marks) > 0 OR any_value(k.marks) IS NOT NULL
+      OR EXISTS (FROM gloss.objects v WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_rows', o.object_name)))
+SELECT 'filters' AS kind, g.schema_name, '_rows' AS part, g.object_name,
+       'CREATE OR REPLACE VIEW ' || gloss._lib.sql_name(g.schema_name, '_rows', g.object_name) || ' AS ' || g.body AS run
 FROM g
 WHERE coalesce((SELECT w.sql FROM gloss.objects v JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = v.object_id AND w.end_snapshot IS NULL
-                WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (g.schema_name, '_checks', g.object_name || '_checked')), '')
+                WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (g.schema_name, '_rows', g.object_name)), '')
       <> json_deserialize_sql(json_serialize_sql(g.body))
 UNION ALL
 SELECT 'filters', v.schema_name, v.part, v.object_name, 'DROP VIEW ' || gloss._lib.sql_name(v.schema_name, v.part, v.object_name)
 FROM gloss.objects v
-WHERE v.kind = 'view' AND v.part = '_checks' AND v.object_name LIKE '%\_checked' ESCAPE '\'
+WHERE v.kind = 'view' AND v.part = '_rows'
   AND v.schema_name IN (SELECT schema_name FROM _gloss_schema)
-  AND NOT EXISTS (FROM gloss.objects o WHERE (o.schema_name, o.part, o.object_name || '_checked') = (v.schema_name, '', v.object_name));
+  AND NOT EXISTS (FROM gloss.objects o WHERE (o.schema_name, o.part, o.object_name) = (v.schema_name, '', v.object_name));

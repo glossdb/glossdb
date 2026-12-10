@@ -262,7 +262,7 @@ SELECT r.* FROM (
   FROM gloss._lib.rows(of, 'result') GROUP BY ALL) r
 WHERE NOT (r.kind = 'filters' AND (
   EXISTS (FROM gloss.objects v WHERE v.snapshot_id > r.built_snapshot_id AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name))
-  OR NOT EXISTS (FROM gloss.objects w WHERE (w.schema_name, w.part, w.object_name || '_checked') = (r.schema_name, '', r.object_name))));
+  OR NOT EXISTS (FROM gloss.objects w WHERE (w.schema_name, w.part, w.object_name) = (r.schema_name, '', r.object_name))));
 
 -- The views of a source or contract that read a column a table no longer has (dropped, or renamed), and that were
 -- not changed since. From DuckLake's record of columns, the graph and the server's reading of the view: each view

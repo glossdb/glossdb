@@ -79,7 +79,7 @@ FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not 
 
 One row is one view above the table: with `basis` `value` the column of it that is
 made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
-and with it everything that view feeds. `part` `_checks` are checks and row views:
+and with it everything that view feeds. `part` `_checks` are checks, `part` `_rows` row views:
 those rows say what watches the column. No row for an output means it does not
 depend on the column, as far as the lineage is whole: a row with `basis` `not read`
 names, once, a view above the table that has a place not followed to a table. Whether
@@ -122,7 +122,7 @@ so.
 | What does each term of the contract rest on? | `decided` and `measured` of `gloss.facts('<contract>')`; neither is an assumption |
 | Which did a person decide? | `decision` of `gloss.facts('<contract>')`, then `<contract>._gloss.decision` and its question |
 | What do the checks find, and how much does each matter? | `gloss.checks('<contract>')`: `severity`, and `sql`, the query that counts its rows now |
-| Which rows break a stated filter? | the row view `<schema>._checks.<table>_checked` |
+| Which rows break a stated filter? | the row view `<schema>._rows.<table>` |
 | What waits for a person? | `gloss.open_questions('<schema>')`, for each source and contract |
 | How does a contract stand? | `gloss.contract('<contract>')`; the document is `gloss.odcs('<contract>')` |
 | Which source columns does this figure come from? | `gloss.column_lineage('<contract>', '<output>')`, the rows of the column with `basis` `value` |

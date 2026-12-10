@@ -11,7 +11,7 @@ use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{DialectType, Expression, generate, parse_one};
 use serde_json::{Value, json};
 
-/// A table or view by its place in the lake: the source or contract, the part (`''`, `_build`, `_checks`), its name.
+/// A table or view by its place in the lake: the source or contract, the part (`''`, `_build`, `_checks`, `_rows`), its name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
     pub schema: String,

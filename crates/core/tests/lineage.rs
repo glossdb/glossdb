@@ -186,17 +186,13 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
         [
             "c..o.total value",
             "c._build.b.w value",
-            "s._checks.t_checked.v value"
+            "s._rows.t.v value"
         ]
     );
     // a column that only decides rows: the views depend on it by their rows, not by a column
     assert_eq!(
         on("n").await,
-        [
-            "c..o. rows",
-            "c._build.b. rows",
-            "s._checks.t_checked.n value"
-        ]
+        ["c..o. rows", "c._build.b. rows", "s._rows.t.n value"]
     );
 }
 
@@ -238,10 +234,9 @@ async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_li
     .await
     .unwrap();
     let checked = l
-        .rows("SELECT count(*) AS columns, count(*) FILTER (basis = 'not read') AS not_read FROM gloss.column_lineage('s', 't_checked', of_part := '_checks') WHERE in_object = 't'")
+        .rows("SELECT count(*) AS n FROM gloss.column_lineage('s', 't', of_part := '_rows') WHERE (column_name, basis, in_object, in_column) = ('breaks', 'value', 't', 'v')")
         .await;
-    assert!(checked[0]["columns"].as_i64().unwrap() >= 3, "{checked:?}");
-    assert_eq!(checked[0]["not_read"], 0);
+    assert_eq!(checked[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -314,7 +309,7 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
     // the table's row: each of its columns
     let o = ends("h").await;
     let columns = l
-        .rows("SELECT column_name FROM gloss.columns WHERE (schema_name, object_name) = ('s', 't')")
+        .rows("SELECT column_name FROM gloss.columns WHERE (schema_name, part, object_name) = ('s', '', 't')")
         .await;
     for column in &columns {
         let end = format!(
