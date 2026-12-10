@@ -201,9 +201,11 @@ The skills, the served page and the vocabulary are the product as much as the co
   snapshot.
 - `MERGE` does not refuse a key repeated in a delivery (removed in
   2.0.1 on purpose, a fix is planned for 2.1); we raise the error.
-- Rewriting a view with the same text creates no snapshot. DuckLake
-  stores a view's text normalised, and records a table's columns but
-  not a view's.
+- Rewriting a view with the same text creates no snapshot. DuckDB
+  prints a view's text anew from what it parsed (every join and
+  condition in brackets, a list of values as a subquery named
+  `valueslist`); DuckLake stores that text as it is. DuckLake records
+  a table's columns but not a view's.
 - `duckdb_columns()` and `information_schema.columns` bind only the
   views a condition of its own names by a value or a macro parameter; a
   row comparison, a join, a subquery or `json_each` beside the rows
