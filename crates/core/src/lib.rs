@@ -505,7 +505,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     if generated(s, sql!("plan/facts"))? == 0 {
         return Ok(false);
     }
-    timed(s, sql!("plan/build"))?;
+    s.script(sql!("plan/build"))?;
     let builds = s.read::<Step>(
         "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY after, delivered",
         &[],
@@ -592,12 +592,6 @@ fn each_or_its_refusal(
 }
 
 /// A step, logged with its time.
-fn timed(s: &Session, file: &str) -> Result<(), Error> {
-    let start = std::time::Instant::now();
-    s.run(file, &[])?;
-    note(start, file);
-    Ok(())
-}
 fn note(start: std::time::Instant, what: &str) {
     let step = what.lines().next().unwrap_or("");
     tracing::debug!(ms = start.elapsed().as_secs_f64() * 1000.0, step, "step");
