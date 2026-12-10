@@ -30,7 +30,8 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | An agent or a person states a filter or a key | rewrites the row view (its text holds the values, so it reads as of a snapshot), and answers with the rows that break it |
 | Rows of a table change (a load, an insert, a rebuild) | answers with the table's rows, the rows that break each stated filter, and the checks that read the table through any views between |
 | A check is created or replaced, or a fact is stated on it | runs that check for the answer |
-| Another view is created or replaced, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
+| A view is replaced | as rows changed: the rows that break its stated filters, and the checks that read it |
+| Another view is created, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
 | Anything else is stated | nothing is read for the answer |
 | A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
 | A view is created or replaced | in the call, right after the engine ran the statement: reads the view with polyglot-sql, to see that its lineage can be read; a view that cannot be read stops the call, which is rolled back. After the commit the server reads it again for its model (the column edges); the reading at the door itself is not kept |

@@ -382,11 +382,11 @@ made or a fact stated, so no data is read:
 - `tables`: for each table whose rows the call changed, its `rows` and how many
   `filters_stated` it has. A load's tables are here where the delivery changed a row.
 - `checks`: for each check the call made or replaced, and each check that reads a
-  table whose rows it changed, through any views between: the rows it finds, or the
+  table whose rows it changed or a view it replaced, through any views between: the rows it finds, or the
   engine's error. A view is not read when you make it: an output that cannot be read
   to the end shows in the first check or filter that reads it.
 - `filters_broken`: per table and filter, the rows that break it: where rows changed,
-  and where you stated a filter or a key. A table with filters
+  where you replaced the output, and where you stated a filter or a key. A table with filters
   stated and no entry here holds them all. A stated `key` is watched like a filter, on
   a table and on an output: `key: repeats` counts the rows whose key another row has.
 - `facts_not_understood`: a property that is not in `gloss.vocabulary`, or a value of
@@ -423,7 +423,7 @@ quotes and a column by its name.
 | `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, a few values of each side alone, and the most rows one value has on each side (`a_most_rows_per_value`, `b_most_rows_per_value`): 1 and 1 is one to one, 1 and more is one to many, more on both is many to many |
 | `gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the values of the first column the second does not hold, with their rows |
 | `gloss.key_candidate('<schema>.<table>')` | the columns filled in every row with no value twice |
-| `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns in brackets |
+| `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns as a row, `(<column>, <column>)` |
 | `gloss.load_change('<schema>.<table>', <from snapshot>, <to snapshot>)` | what a load brought, against what stood: see below |
 | `gloss.text_shape('<schema>.<table>')` | per text column: how many values read as empty, as a number, as a date by family of formats, and the commonest shapes of the rest |
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |

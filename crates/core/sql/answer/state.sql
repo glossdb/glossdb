@@ -25,7 +25,7 @@ SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
        || (SELECT count(*) FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
              AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
        || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name))
-FROM o WHERE o.part = '' AND o.rows_changed
+FROM o WHERE o.part = '' AND o.kind = 'table' AND o.rows_changed
 UNION ALL
 -- the rows that break each stated filter: of a table whose rows changed, of a table with a relationship to one,
 -- and where the server wrote the row view after this call

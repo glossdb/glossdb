@@ -735,3 +735,51 @@ async fn a_check_runs_when_rows_below_it_changed_and_not_for_a_fact_or_an_unchan
         same.state_after_call
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_read_it() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
+    l.write("agent:a", "an output with a filter and a check", "
+        CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+        COMMENT ON COLUMN c.o.v IS '{\"required\": true}';
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL;
+        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+    // the same rows under a new definition: what was broken is still said
+    let same = l
+        .write(
+            "agent:a",
+            "one more column",
+            "CREATE OR REPLACE VIEW c.o AS SELECT k, v, n FROM s.t",
+        )
+        .await
+        .unwrap();
+    let state = &same.state_after_call;
+    assert_eq!(
+        number(&state.filters_broken, "table", "o", "rows"),
+        Some(1),
+        "{state:?}"
+    );
+    assert_eq!(
+        number(&state.checks, "check", "v_missing", "rows_found"),
+        Some(1),
+        "{state:?}"
+    );
+    // other rows under a new definition: the check finds none
+    let fewer = l
+        .write(
+            "agent:a",
+            "without the empty ones",
+            "CREATE OR REPLACE VIEW c.o AS SELECT k, v, n FROM s.t WHERE v IS NOT NULL",
+        )
+        .await
+        .unwrap();
+    let state = &fewer.state_after_call;
+    assert!(state.filters_broken.is_empty(), "{state:?}");
+    assert_eq!(
+        number(&state.checks, "check", "v_missing", "rows_found"),
+        Some(0),
+        "{state:?}"
+    );
+}
