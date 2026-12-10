@@ -8,7 +8,7 @@ description: Agree a data contract with the owner of an output before it is buil
 Agreeing here is requirements work done on the real data: the proposal is the output itself, as a view, and the
 owner agrees by looking at it and answering in a card. You bring what the sources can give; they say what they
 need and what its words mean. A contract here is a data contract as the trade knows it (it reads out as ODCS),
-and it is active by one act: its owner accepts it.
+and it is `active` in the lake where its owner, a person, stated so.
 
 You work for the owner of the output. Their time is what this costs.
 
@@ -21,7 +21,7 @@ You work for the owner of the output. Their time is what this costs.
 | 3 | Test the definition on figures | two or three figures the owner will read from it, computed by you from the view | where you had to choose between two columns or two readings, that choice is a question |
 | 4 | Walk the owner through the deliverable | a question with `proposal` `'<contract>.<output>'`, one per output; `subjects` lists the output and each column | in the card they keep, rename or drop columns and say what is missing |
 | 5 | Settle each definition, and what happens to a row that breaks a rule | one question per term with a `form`, your reading as its `default`, the counts as `evidence`; for a rule: mark the row or leave it out | `<contract>._gloss.decision`; then `"decision": "<question id>"` on the fact, `leave_out` where they said so, the view changed where they changed it |
-| 6 | Sign-off | the tool `ask` with the contract as `schema`: the questions, and below them the contract with the button to accept. Accepting is theirs; nothing you write does it | `gloss.contract('<contract>')`: `active`, `accepted_by`; later `changed_since` counts what was stated after |
+| 6 | Sign-off | the owner's: `status` `active` on the contract, stated by a person. `ask` with the contract as `schema` puts the open questions and the contract as it stands before them. A status you state does not count | `gloss.contract('<contract>')`: `active`, `accepted_by`; later `changed_since` counts what was stated after |
 
 ## What the answer tells you
 
