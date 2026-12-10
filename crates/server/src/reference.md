@@ -291,7 +291,7 @@ FROM gloss.unspecified('<source>') ORDER BY ALL;
 What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT object_name, column_name, value AS role FROM gloss.facts('<source>')
+SELECT object_name, column_name, value->>'$' AS role FROM gloss.facts('<source>')
 WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
 ```
 
@@ -404,7 +404,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.schemas`: every schema by its parts: a source or contract has `part` `''` | `schema_id, schema_name, part` |
 | `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
-| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
+| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
 | `gloss.checks('<schema>')`: every check of a source or contract and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or contract that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |

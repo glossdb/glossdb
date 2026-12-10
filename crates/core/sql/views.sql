@@ -94,7 +94,8 @@ t AS (SELECT e.view_id AS object_id,
       WHERE list_contains(ids, e.view_id) GROUP BY ALL),
 a AS MATERIALIZED (SELECT v.object_id, v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a,
                           t.tables IS NOT NULL AS reads_tables
-                   FROM v LEFT JOIN t USING (object_id))
+                   FROM v LEFT JOIN t USING (object_id)),
+e AS (
 SELECT object_id, schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
        f->>'schema_name' AS in_schema, f->>'part' AS in_part, f->>'object_name' AS in_object, f->>'column_name' AS in_column
 FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f)
@@ -122,7 +123,11 @@ SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'not read
 FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'inside' IS NOT NULL
 UNION ALL
 SELECT DISTINCT object_id, schema_name, part, object_name, '', 'not read', (r->>'used_in') || ' on ' || coalesce(nullif(r->>'inside', ''), r->>'column_name'), NULL, NULL, NULL, NULL
-FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'inside' IS NOT NULL;
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'inside' IS NOT NULL)
+-- a column is named as the engine names it in the view, whatever case the query wrote it in
+SELECT e.object_id, e.schema_name, e.part, e.object_name, coalesce(c.column_name, e.column_name) AS column_name,
+       e.basis, e.made_by, e.in_schema, e.in_part, e.in_object, e.in_column
+FROM e LEFT JOIN gloss_model.column c ON c.view_id = e.object_id AND lower(c.column_name) = lower(e.column_name);
 
 -- The model's column edges by the view's place: one step, as gloss._lib.step gave it when the view was last read.
 CREATE VIEW gloss._lib.column_edge AS

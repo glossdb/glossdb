@@ -390,3 +390,34 @@ async fn a_view_in_a_part_of_a_schema_has_its_columns_under_its_schema_and_part(
     assert_eq!(lineage.len(), 2, "{lineage:?}");
     assert_eq!(lineage[1]["source"], "t.v");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_written_in_another_case_is_the_table_the_engine_finds() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "names in capitals",
+        "CREATE SCHEMA c; CREATE VIEW c.u AS SELECT K, N FROM S.T; CREATE VIEW c.above AS SELECT K FROM C.U",
+    )
+    .await
+    .unwrap();
+    let up = l
+        .rows("SELECT schema_name || '.' || object_name AS o FROM gloss.upstream('c', 'above') ORDER BY distance")
+        .await;
+    assert_eq!(up.len(), 2, "{up:?}");
+    assert_eq!(up[0]["o"], "c.u");
+    assert_eq!(up[1]["o"], "s.t");
+    let down = l
+        .rows("SELECT object_name FROM gloss.downstream('s', 't') ORDER BY ALL")
+        .await;
+    assert!(down.iter().any(|r| r["object_name"] == "above"), "{down:?}");
+    let from = l
+        .rows("SELECT column_name, in_object, in_column FROM gloss.column_lineage('c', 'above') WHERE basis = 'value'")
+        .await;
+    assert!(
+        from.iter()
+            .any(|r| r["in_object"] == "t" && r["in_column"] == "k"),
+        "{from:?}"
+    );
+}

@@ -108,16 +108,29 @@ pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> V
 /// query answers `{"error": ...}`.
 pub fn lineage(query: &str, tables: &Value) -> Value {
     let read = || -> Result<Value, String> {
-        let names = names(query)?;
+        let mut names = names(query)?;
         let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+        // the engine finds a name in any case: a place is spelled as the lake spells it
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let entry_of = |place: &Place| {
+            tables.as_array().into_iter().flatten().find(|t| {
+                same(&text(t, "schema_name"), &place.schema)
+                    && same(&text(t, "part"), &place.part)
+                    && same(&text(t, "object_name"), &place.name)
+            })
+        };
+        for named in &mut names {
+            if let Some(place) = named.place.as_mut()
+                && let Some(t) = entry_of(place)
+            {
+                place.schema = text(t, "schema_name");
+                place.part = text(t, "part");
+                place.name = text(t, "object_name");
+            }
+        }
+        let names = names;
         let given = |place: &Place| {
-            let entry = tables.as_array().into_iter().flatten().find(|t| {
-                (
-                    text(t, "schema_name"),
-                    text(t, "part"),
-                    text(t, "object_name"),
-                ) == (place.schema.clone(), place.part.clone(), place.name.clone())
-            });
+            let entry = entry_of(place);
             let columns = entry.and_then(|t| t["columns"].as_array());
             columns
                 .into_iter()
@@ -136,6 +149,11 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
             let column = source["column"].as_str().unwrap_or_default();
             let table = source["table"].as_str();
             let at_place = |at: usize, column: &str| {
+                // a column the table has, as the table spells it
+                let column = columns[at]
+                    .iter()
+                    .find(|(name, _)| same(name, column))
+                    .map_or(column, |(name, _)| name.as_str());
                 names[at].place.as_ref().map(|place| {
                     json!({"schema_name": place.schema, "part": place.part, "object_name": place.name,
                            "column_name": column})

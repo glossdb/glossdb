@@ -47,10 +47,14 @@ FROM gloss_model.column c JOIN gloss.objects o ON o.object_id = c.view_id AND o.
 -- Who reads whom, one step: per view, each name its text reads, by its place in the lake. A name without a schema
 -- is in the view's own; a first part that is no catalog is a schema with a part (`<schema>._build.<view>`). A name
 -- that is no table or view of the lake is a name inside the query; who joins the objects leaves it out.
+-- The engine finds a name in any case, so a name is given as the catalog spells it where the lake has it.
 CREATE VIEW gloss._lib.edge AS
-SELECT e.view_id, CASE WHEN e.c NOT IN ('', 'lake') THEN e.c WHEN e.s <> '' THEN e.s ELSE o.schema_name END AS in_schema,
-       CASE WHEN e.c NOT IN ('', 'lake') THEN e.s WHEN e.s <> '' THEN '' ELSE o.part END AS in_part, e.n AS in_object
-FROM gloss_model.edge e JOIN gloss.objects o ON o.object_id = e.view_id;
+WITH named AS (
+  SELECT e.view_id, CASE WHEN e.c NOT IN ('', 'lake') THEN e.c WHEN e.s <> '' THEN e.s ELSE o.schema_name END AS s,
+         CASE WHEN e.c NOT IN ('', 'lake') THEN e.s WHEN e.s <> '' THEN '' ELSE o.part END AS p, e.n
+  FROM gloss_model.edge e JOIN gloss.objects o ON o.object_id = e.view_id)
+SELECT n.view_id, coalesce(t.schema_name, n.s) AS in_schema, coalesce(t.part, n.p) AS in_part, coalesce(t.object_name, n.n) AS in_object
+FROM named n LEFT JOIN gloss.objects t ON (lower(t.schema_name), lower(t.part), lower(t.object_name)) = (lower(n.s), lower(n.p), lower(n.n));
 
 -- Whether the lake has the table or view a graph read was asked for, and the column where one is named: a name it
 -- does not have is the engine's error with the name, so that no row is never read as "nothing depends on it".
