@@ -27,8 +27,8 @@ INSERT INTO gloss.vocabulary VALUES
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
 
 -- The metadata about one source or contract: these tables, in its part `<schema>._gloss`. The part is made with
--- the schema. `gloss.rows('<schema>', '<table>')` reads one of them with each row's `snapshot_id` and `rowid`.
-CREATE MACRO gloss.metadata() AS TABLE FROM (VALUES
+-- the schema. Each is read as any table, `<schema>._gloss.<table>`, with `snapshot_id` and `rowid` beside its columns.
+CREATE MACRO gloss._lib.metadata() AS TABLE FROM (VALUES
   -- written by people and agents
   ('schema_comment', MAP {'comment': 'JSON'}),            -- what is stated on the schema itself: DuckLake takes no comment on a schema
   ('load', MAP {'note': 'VARCHAR'}),                      -- "read this source's files again"
@@ -38,8 +38,6 @@ CREATE MACRO gloss.metadata() AS TABLE FROM (VALUES
   ('decision', MAP {'question_id': 'VARCHAR', 'answer': 'VARCHAR', 'note': 'VARCHAR', 'value': 'JSON'}),
   -- what someone says on a question without deciding it; the question stays open
   ('remark', MAP {'question_id': 'VARCHAR', 'remark': 'VARCHAR'}),
-  -- written by the server: what it did that the lake does not show by itself, and the snapshot it read
+  -- written by the server: what it did that the lake does not show by itself, and the snapshot it read then
   ('result', MAP {'kind': 'VARCHAR', 'part': 'VARCHAR', 'object_name': 'VARCHAR', 'column_name': 'VARCHAR', 'measure': 'VARCHAR',
-                  'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'}),
-  -- a run: everything stated for this source or contract was built and computed at the snapshot it read
-  ('run', MAP {'built_snapshot_id': 'BIGINT'})) m(table_name, columns);
+                  'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'})) m(table_name, columns);

@@ -184,12 +184,12 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     let answer = json!({"method": "POST", "question_id": "q1", "token": token, "f.u": "y"});
     // the token of one schema's question does not answer the other's
     s.send(card("c", answer.clone())).await;
-    let open = "SELECT (SELECT count(*) FROM gloss.question_open('s')) AS s, (SELECT count(*) FROM gloss.question_open('c')) AS c";
+    let open = "SELECT (SELECT count(*) FROM gloss.open_questions('s')) AS s, (SELECT count(*) FROM gloss.open_questions('c')) AS c";
     let (_, read) = s.post("/read", open).await;
     assert_eq!(read["results"][0][0], json!({"s": 1, "c": 1}));
     let (status, _) = s.send(card("s", answer)).await;
     assert_eq!(status, StatusCode::OK);
-    let decided = "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM gloss.rows('s', 'decision') d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id";
+    let decided = "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM s._gloss.decision d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id";
     let (_, read) = s.post("/read", &format!("{decided}; {open}")).await;
     let decision = &read["results"][0][0];
     assert_eq!(decision["author"], "person:p");
@@ -207,10 +207,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .await;
     assert!(refused["structuredContent"]["html"].is_string());
     let (_, read) = s
-        .post(
-            "/read",
-            "SELECT count(*) AS n FROM gloss.rows('s', 'decision')",
-        )
+        .post("/read", "SELECT count(*) AS n FROM s._gloss.decision")
         .await;
     assert_eq!(read["results"][0][0]["n"], 1);
 }

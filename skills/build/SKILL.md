@@ -32,7 +32,7 @@ Read `doc://glossdb/reference.md` before the first write.
 ## The target comes first
 
 Build to what was agreed: a data contract, a schema whose outputs are
-views and whose terms are stated facts (`gloss.fact('<contract>')`). Where no
+views and whose terms are stated facts (`gloss.facts('<contract>')`). Where no
 contract is agreed for what you were asked to build, agree one first:
 the skill `agree`.
 
@@ -54,7 +54,7 @@ Everything has its place:
    (the page, "A source"). State how you read each table: the `grain`, the `role`, and
    for the columns the output needs their `role`, each measure's `unit` and
    `additivity` (the skill `explore`, "Read each source as a model"). The output's
-   views get the same; `gloss.not_stated` lists what is still missing there.
+   views get the same; `gloss.unspecified('<contract>')` lists what is still missing there.
 2. **Shape in the contract's views, over the sources' tables.** A view is not stored:
    it shows the sources as they stand.
 3. **Whatever shapes a value is a stated fact.** A unit, which rows are in and which
@@ -116,9 +116,9 @@ An output its owner can sign, and a lake the next agent can carry on from withou
 you. Read it once as they will:
 
 ```sql read
-SELECT object_name, column_name, property, value, decision, basis, problem FROM gloss.fact('<contract>') WHERE part = '';
-FROM gloss.contract_state('<contract>'); FROM gloss.question_open('<contract>'); FROM gloss.check_state;
-FROM gloss.not_stated;
+SELECT object_name, column_name, property, value, decision, basis, problem FROM gloss.facts('<contract>') WHERE part = '';
+FROM gloss.contract('<contract>'); FROM gloss.open_questions('<contract>'); FROM gloss.checks('<contract>');
+FROM gloss.unspecified('<contract>');
 ```
 
 Then a short report: what was built, what the checks and filters find, what you

@@ -35,6 +35,7 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error>
             schema: OWN,
             fill: &fill,
             functions: &functions::ALL,
+            memory: sql!("model/open"),
         },
     )
 }
@@ -153,8 +154,7 @@ pub struct Answer {
     pub state_after_call: State,
     /// What the server could not do after the call: a load the engine stopped, a row view it refused.
     pub failed_after_call: Vec<Row>,
-    pub passes: u32,
-    /// Milliseconds: the caller's transaction, and the loop after it.
+    /// Milliseconds: the caller's transaction, and the server's work after it with the answer.
     pub ms: (f64, f64),
 }
 #[derive(Debug, Default)]
@@ -177,27 +177,24 @@ pub struct State {
 
 #[derive(Deserialize)]
 struct Snapshot {
-    snapshot: Option<i64>,
-}
-#[derive(Deserialize)]
-struct Base {
-    base: i64,
+    snapshot: i64,
 }
 
-/// What the process remembers between calls: the snapshot of its last finished loop. Everything was up to
-/// date then, so the loop reads only what is newer. A new process starts at -1 and looks at everything once.
+/// What the process counts between calls: the rows the server wrote since the inlined rows of our tables last
+/// went to files.
 pub struct Mark {
-    snapshot: std::sync::atomic::AtomicI64,
-    /// Rows the loop wrote since the inlined rows of our tables last went to files.
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
+    /// Held while the server's model is brought up to the lake: the model is the process's own, and two calls
+    /// that find it behind at the same moment would both write it.
+    model: std::sync::Mutex<()>,
 }
 impl Mark {
     pub fn new(flush_at: usize) -> Self {
         Mark {
-            snapshot: (-1).into(),
             written: 0.into(),
             flush_at,
+            model: std::sync::Mutex::new(()),
         }
     }
 }
@@ -207,6 +204,8 @@ struct Fresh {
     name: String,
     run: String,
 }
+/// One thing the server does after a call: a table it fills (`run`: the name its delivery is read into) or a row
+/// view it writes (`run`: the statement).
 #[derive(Deserialize)]
 struct Step {
     kind: String,
@@ -214,6 +213,33 @@ struct Step {
     part: String,
     object_name: String,
     run: String,
+}
+
+#[derive(Deserialize)]
+struct Moved {
+    snapshot_id: i64,
+    at: i64,
+}
+/// Brings the server's model (`gloss_model`: who reads whom, the columns of views) up to the lake, where the lake's
+/// definitions moved since it was last done. In a transaction of its own: the engine lets one transaction write one
+/// database. Before a call's transaction, so that the call reads the lake as it is, also after a change from
+/// outside; and after a commit, before the server works on what the call left.
+fn sync(s: &Session, mark: &Mark) -> Result<(), Error> {
+    let _one_at_a_time = mark.model.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(moved) = s.read::<Moved>(sql!("model/moved"), &[])?.pop() else {
+        return Ok(());
+    };
+    let t = std::time::Instant::now();
+    s.set("model_at", &moved.at)?;
+    s.set("model_to", &moved.snapshot_id)?;
+    s.run("BEGIN", &[])?;
+    let filled = s
+        .script(sql!("model/sync"))
+        .and_then(|()| generated(s, sql!("model/columns")));
+    or_rolled_back(s, filled)?;
+    s.run("COMMIT", &[])?;
+    note(t, "-- the model, brought up to the lake");
+    Ok(())
 }
 
 fn begin(s: &Session, actor: &str, reason: &str, call: &str) -> Result<(), Error> {
@@ -270,7 +296,8 @@ pub struct Read {
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
 /// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
-fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+fn reading(s: &Session, statements: &[Statement], most: Most, mark: &Mark) -> Result<Read, Error> {
+    sync(s, mark)?;
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let (most, mut room) = most.unwrap_or((usize::MAX, usize::MAX));
     let mut read = Read {
@@ -320,13 +347,16 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
     done
 }
 
-/// The server's work after a committed call, and the state of what the call touched.
-fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State, Vec<Row>), Error> {
+/// The server's work after a committed call, and the state of what the call changed.
+fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Error> {
     let t = std::time::Instant::now();
-    let passes = up_to_date(s, mark)?;
-    note(t, "after: all passes");
-    s.set("since", &snapshot.unwrap_or(i64::MAX))?;
+    sync(s, mark)?;
+    s.set("since", &since)?;
     let mut state = State::default();
+    if !work(s, mark)? {
+        return Ok((state, Vec::new()));
+    }
+    note(t, "after: the server's work");
     let row = |pairs: Vec<(&str, serde_json::Value)>| -> Row {
         pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     };
@@ -420,35 +450,37 @@ fn after(s: &Session, snapshot: Option<i64>, mark: &Mark) -> Result<(u32, State,
     for read in s.read::<Run>(sql!("answer/failed"), &[])? {
         failed.extend(s.rows(&read.run, &[])?);
     }
-    Ok((passes, state, failed))
+    Ok((state, failed))
 }
 
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
-    let before = s.one::<Snapshot>(sql!("tx/committed"), &[])?.snapshot;
+    sync(s, mark)?;
+    let before = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
     let rows = or_rolled_back(s, transact(s, c))?;
     // a call that changed nothing commits no snapshot
-    let snapshot = s
-        .one::<Snapshot>(sql!("tx/committed"), &[])?
-        .snapshot
-        .filter(|after| Some(*after) != before);
+    let now = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
     let ms_call = start.elapsed().as_secs_f64() * 1000.0;
     // from here the call is committed, whatever becomes of the server's work after it: that is answered as
-    // what could not be done, and the next writing call finds it due
-    let (passes, state, failed) = after(s, snapshot, mark).unwrap_or_else(|e| {
-        let _ = s.run("ROLLBACK", &[]);
-        tracing::warn!(code = ?e.code, error = %e.message, "the work after a committed call did not finish");
-        let failed = [
-            ("kind", "after the call".into()),
-            ("name", "".into()),
-            ("error", format!("{:?}: {}", e.code, e.message).into()),
-        ];
-        let failed = failed.into_iter().map(|(k, v): (&str, serde_json::Value)| (k.to_string(), v));
-        (0, State::default(), vec![failed.collect()])
-    });
-    let ms_loop = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
+    // what could not be done
+    let (state, failed) = if now == before {
+        (State::default(), Vec::new())
+    } else {
+        after(s, before, mark).unwrap_or_else(|e| {
+            let _ = s.run("ROLLBACK", &[]);
+            tracing::warn!(code = ?e.code, error = %e.message, "the work after a committed call did not finish");
+            let failed = [
+                ("kind", "after the call".into()),
+                ("name", "".into()),
+                ("error", format!("{:?}: {}", e.code, e.message).into()),
+            ];
+            let failed = failed.into_iter().map(|(k, v): (&str, serde_json::Value)| (k.to_string(), v));
+            (State::default(), vec![failed.collect()])
+        })
+    };
+    let ms_after = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
     Ok(Answer {
-        snapshot_id: snapshot,
+        snapshot_id: (now != before).then_some(now),
         rows_changed: rows
             .iter()
             .enumerate()
@@ -462,45 +494,102 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             .collect(),
         state_after_call: state,
         failed_after_call: failed,
-        passes,
-        ms: (ms_call, ms_loop),
+        ms: (ms_call, ms_after),
     })
 }
 
-/// The loop: pass after pass until nothing is outdated. Returns the passes it took.
-pub fn up_to_date(s: &Session, mark: &Mark) -> Result<u32, Error> {
-    use std::sync::atomic::Ordering::SeqCst;
-    s.set("mark", &mark.snapshot.load(SeqCst))?;
-    s.script(sql!("after/worked"))?;
-    let mut passes = 0;
-    // the graph is the lake's, not a pass's: worked out before the first pass, and again only after a pass that
-    // wrote or dropped a row view
-    let mut graph_is_old = true;
-    loop {
-        if graph_is_old {
-            let t = std::time::Instant::now();
-            s.script(sql!("after/graph"))?;
-            note(t, "-- the graph of the lake");
-            graph_is_old = false;
-        }
-        passes += 1;
-        if !or_rolled_back(s, pass(s, mark, &mut graph_is_old))? {
-            break;
-        }
+/// The server's work after a call, made as one plan from what the call touched and run once: the tables to fill,
+/// in their order, then the row views to write. False: the call concerns no source and no contract, and there is
+/// nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
+fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
+    s.script(sql!("plan/touched"))?;
+    if generated(s, sql!("plan/facts"))? == 0 {
+        return Ok(false);
     }
-    // the last pass left nothing outdated at the snapshot it read
-    mark.snapshot.store(
-        s.one::<Base>("SELECT getvariable('base')::BIGINT AS base", &[])?
-            .base,
-        SeqCst,
-    );
-    if mark.written.load(SeqCst) >= mark.flush_at {
+    timed(s, sql!("plan/build"))?;
+    let builds = s.read::<Step>(
+        "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY after, delivered",
+        &[],
+    )?;
+    let mut wrote = each_or_its_refusal(s, &builds, &|build| {
+        // what the view delivers is read first: the statements after it depend on its columns
+        s.set("delivered", &build.run.as_str())?;
+        generated(s, sql!("plan/build_in"))?;
+        let mut rows = 0;
+        for step in s.read::<Run>(sql!("plan/build_run"), &[])? {
+            rows += s.run(&step.run, &[])?;
+        }
+        Ok(rows)
+    })?;
+    // a table that came is in the model before its row view is written
+    sync(s, mark)?;
+    let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
+    wrote += each_or_its_refusal(s, &views, &|view| s.run(&view.run, &[]))?;
+    if !builds.is_empty() || !views.is_empty() {
+        sync(s, mark)?;
+        s.script(sql!("plan/touched"))?;
+    }
+    use std::sync::atomic::Ordering::SeqCst;
+    if mark.written.fetch_add(wrote, SeqCst) + wrote >= mark.flush_at {
         let t = std::time::Instant::now();
         generated(s, sql!("metadata/flush"))?;
         note(t, "-- metadata: flush");
         mark.written.store(0, SeqCst);
     }
-    Ok(passes)
+    Ok(true)
+}
+
+/// Steps of the server in one transaction: the rows they wrote. A step the engine refuses is stored as that thing's
+/// result with the engine's words, in a commit of its own, and the others are run again without it.
+fn each_or_its_refusal(
+    s: &Session,
+    steps: &[Step],
+    run: &dyn Fn(&Step) -> Result<usize, Error>,
+) -> Result<usize, Error> {
+    let mut refused = Vec::new();
+    while refused.len() < steps.len() {
+        begin(s, "server", "brought up to date", "")?;
+        let mut wrote = 0;
+        let mut stopped = None;
+        for (i, step) in steps.iter().enumerate() {
+            if refused.contains(&i) {
+                continue;
+            }
+            let t = std::time::Instant::now();
+            let ran = run(step);
+            note(
+                t,
+                &format!("{} {}.{}", step.kind, step.schema_name, step.object_name),
+            );
+            match ran {
+                Ok(rows) => wrote += rows,
+                Err(e) if e.code == Code::Statement => {
+                    stopped = Some((i, e));
+                    break;
+                }
+                Err(e) => return or_rolled_back(s, Err(e)),
+            }
+        }
+        let Some((i, e)) = stopped else {
+            s.run("COMMIT", &[])?;
+            return Ok(wrote);
+        };
+        // an error ends the transaction: what could not run is stored on its own
+        let _ = s.run("ROLLBACK", &[]);
+        begin(s, "server", "could not be brought up to date", "")?;
+        s.set("kind", &steps[i].kind.as_str())?;
+        s.set("schema_name", &steps[i].schema_name.as_str())?;
+        s.set("part", &steps[i].part.as_str())?;
+        s.set("object_name", &steps[i].object_name.as_str())?;
+        s.set(
+            "error",
+            &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
+        )?;
+        generated(s, sql!("plan/failed"))?;
+        s.run("COMMIT", &[])?;
+        refused.push(i);
+    }
+    Ok(0)
 }
 
 /// A step, logged with its time.
@@ -515,117 +604,12 @@ fn note(start: std::time::Instant, what: &str) {
     tracing::debug!(ms = start.elapsed().as_secs_f64() * 1000.0, step, "step");
 }
 
-/// Runs generated steps in the open transaction. False: the engine refused one; the transaction is rolled back
-/// and the refusal is stored as that thing's result.
-fn steps_run(s: &Session, steps: &[Step], wrote: &mut usize) -> Result<bool, Error> {
-    for step in steps {
-        let t = std::time::Instant::now();
-        let ran = s.run(&step.run, &[]);
-        note(t, &step.run);
-        if let Ok(rows) = ran {
-            *wrote += rows;
-            // a row view the server wrote is read like a caller's view
-            if step.kind == "filters"
-                && let Some(why) = match door::made(&step.run) {
-                    Ok(Some(made)) => at_the_door(s, made)?.err(),
-                    Ok(None) => None,
-                    Err(why) => Some(why),
-                }
-            {
-                tracing::warn!(
-                    view = step.object_name,
-                    why,
-                    "a row view was not read at the door"
-                );
-            }
-        }
-        if let Err(e) = ran {
-            if e.code != Code::Statement {
-                return Err(e);
-            }
-            // an error ends the transaction: what could not run is stored on its own
-            let _ = s.run("ROLLBACK", &[]);
-            begin(s, "server", "could not be brought up to date", "")?;
-            s.set("kind", &step.kind.as_str())?;
-            s.set("schema_name", &step.schema_name.as_str())?;
-            s.set("part", &step.part.as_str())?;
-            s.set("object_name", &step.object_name.as_str())?;
-            s.set(
-                "error",
-                &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
-            )?;
-            generated(s, sql!("after/failed"))?;
-            s.run("COMMIT", &[])?;
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// One pass, one transaction: the kept tables that are
-/// outdated; or, when none is, the measurements and checks that are. A step that cannot run is stored
-/// as its result with the engine's error, and the pass starts again without it. True: another pass follows.
-fn pass(s: &Session, mark: &Mark, graph_is_old: &mut bool) -> Result<bool, Error> {
-    let t = std::time::Instant::now();
-    begin(s, "server", "brought up to date", "")?;
-    note(t, "-- pass: begin and message");
-    for file in [sql!("after/base"), sql!("after/candidate")] {
-        timed(s, file)?;
-    }
-    let t = std::time::Instant::now();
-    generated(s, sql!("after/rows"))?;
-    note(t, "generator: the runs, comments and loads of this pass");
-    timed(s, sql!("after/unit"))?;
-    if s.one::<Base>("SELECT count(*) AS base FROM _gloss_unit", &[])?
-        .base
-        == 0
-    {
-        s.run("ROLLBACK", &[])?;
-        return Ok(false);
-    }
-    let t = std::time::Instant::now();
-    generated(s, sql!("after/fact"))?;
-    note(t, "generator: the metadata of this pass");
-    for file in [sql!("after/kept"), sql!("after/build_due")] {
-        timed(s, file)?;
-    }
-    let t = std::time::Instant::now();
-    let mut steps = s.read::<Step>(sql!("after/filters"), &[])?;
-    note(t, "generator: filters");
-    *graph_is_old = !steps.is_empty();
-    if steps.is_empty() {
-        // what each due view delivers is read first: the statements after it depend on its columns
-        let delivered = s.read::<Step>(sql!("after/build_in"), &[])?;
-        let mut none = 0;
-        if !steps_run(s, &delivered, &mut none)? {
-            return Ok(true);
-        }
-        steps = s.read::<Step>(sql!("after/build"), &[])?;
-    }
-    if steps.is_empty() {
-        let t = std::time::Instant::now();
-        steps = s.read::<Step>(sql!("after/results"), &[])?;
-        note(t, "generator: results");
-    }
-    let mut wrote = 0;
-    if !steps.is_empty() && !steps_run(s, &steps, &mut wrote)? {
-        return Ok(true);
-    }
-    let t = std::time::Instant::now();
-    s.run("COMMIT", &[])?;
-    note(t, "COMMIT");
-    mark.written
-        .fetch_add(wrote, std::sync::atomic::Ordering::SeqCst);
-    Ok(true)
-}
-
 /// A writing call: the caller's statements in one transaction with who and why, the server's work after
 /// it, and the answer.
 pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let done = writing(s, c, mark);
     let snapshot_id = done.as_ref().ok().and_then(|a| a.snapshot_id);
-    let passes = done.as_ref().ok().map(|a| a.passes);
     log(
         "write",
         &c.actor,
@@ -633,22 +617,20 @@ pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
         start,
         done.as_ref().err(),
         snapshot_id,
-        passes,
     );
     done
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+pub fn read(s: &Session, statements: &[Statement], most: Most, mark: &Mark) -> Result<Read, Error> {
     let start = std::time::Instant::now();
-    let done = reading(s, statements, most);
+    let done = reading(s, statements, most, mark);
     log(
         "read",
         "",
         statements.len(),
         start,
         done.as_ref().err(),
-        None,
         None,
     );
     done
@@ -662,7 +644,6 @@ fn log(
     start: std::time::Instant,
     error: Option<&Error>,
     snapshot_id: Option<i64>,
-    passes: Option<u32>,
 ) {
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     let code = error.map(|e| format!("{:?}", e.code).to_lowercase());
@@ -677,7 +658,6 @@ fn log(
         engine_error_kind,
         statement_number,
         snapshot_id,
-        passes,
         "call"
     );
 }
@@ -725,7 +705,10 @@ impl Lake {
         statements: &str,
     ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let all = self.db.read(caller, move |s| read(s, &statements, None));
+        let mark = std::sync::Arc::clone(&self.mark);
+        let all = self
+            .db
+            .read(caller, move |s| read(s, &statements, None, &mark));
         Ok(all.await?.results)
     }
 
@@ -737,8 +720,9 @@ impl Lake {
     ) -> Result<Read, Error> {
         let statements = statements_of(&self.db, statements)?;
         let most = Some((self.db.limits.answer_rows, self.db.limits.answer_chars));
+        let mark = std::sync::Arc::clone(&self.mark);
         self.db
-            .read(caller, move |s| read(s, &statements, most))
+            .read(caller, move |s| read(s, &statements, most, &mark))
             .await
     }
 

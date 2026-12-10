@@ -1,0 +1,41 @@
+-- The tables this call makes the server fill, in the order to fill them. A view's comment asks for a table
+-- (`table`), by what its source says a delivery is: `full` (the whole table), `patch` (new and changed rows) or
+-- `append` (new rows). A source's table is read from its files when a load was asked for, or when its build view
+-- was defined in the call. A contract's table is built when its build view was defined in the call or reads, through
+-- any views and tables filled before it, something the call touched. What was appended stays: a changed build view
+-- appends nothing again, the next load reads through it.
+CREATE OR REPLACE TEMP TABLE _gloss_build AS
+WITH RECURSIVE f AS (SELECT schema_name, part, object_name, max(value) FILTER (property = 'table') AS t, max(value) FILTER (property = 'key') AS k
+           FROM _gloss_fact WHERE column_name = '' AND object_name <> '' GROUP BY ALL),
+v AS (SELECT f.schema_name, f.part, f.object_name,
+             CASE WHEN json_array_length(f.t) = 2 THEN [f.t->>0, '', f.t->>1] ELSE TRY_CAST(f.t AS VARCHAR[]) END AS target,
+             CASE WHEN json_type(f.k) = 'ARRAY' AND json_array_length(f.k) > 0 THEN TRY_CAST(f.k AS VARCHAR[]) END AS key,
+             coalesce(s.value->>'delivery', 'full') AS delivery, s.value IS NOT NULL AS source,
+             EXISTS (FROM _gloss_touched t WHERE t.defined AND (t.schema_name, t.part, t.object_name) = (f.schema_name, f.part, f.object_name)) AS defined
+      FROM f LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = f.schema_name
+      WHERE json_type(f.t) = 'ARRAY' AND json_array_length(f.t) IN (2, 3)),
+-- what the call reaches: what it touched, the tables a load fills, the views that read either, the tables those fill
+reach(schema_name, part, object_name) AS (
+  SELECT schema_name, part, object_name FROM _gloss_touched WHERE part <> '_gloss'
+  UNION SELECT target[1], target[2], target[3] FROM v WHERE source AND schema_name IN (FROM _gloss_loaded)
+  UNION
+  SELECT x.schema_name, x.part, x.object_name FROM reach r, LATERAL (
+    SELECT o.schema_name, o.part, o.object_name FROM gloss._lib.edge e JOIN gloss.objects o ON o.object_id = e.view_id
+    WHERE (e.in_schema, e.in_part, e.in_object) = (r.schema_name, r.part, r.object_name)
+    UNION ALL SELECT v.target[1], v.target[2], v.target[3] FROM v WHERE (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name)) x),
+due AS (SELECT v.* FROM v WHERE CASE WHEN v.source THEN v.schema_name IN (FROM _gloss_loaded) OR (v.defined AND v.delivery <> 'append')
+                                    ELSE v.defined OR (v.schema_name, v.part, v.object_name) IN (FROM reach) END),
+-- a table is filled after every table its view reads that is filled here too: the more of them, the later
+up(schema_name, part, object_name, in_schema, in_part, in_object) AS (
+  SELECT d.schema_name, d.part, d.object_name, e.in_schema, e.in_part, e.in_object
+  FROM due d JOIN gloss.objects o USING (schema_name, part, object_name) JOIN gloss._lib.edge e ON e.view_id = o.object_id
+  UNION
+  SELECT u.schema_name, u.part, u.object_name, x.in_schema, x.in_part, x.in_object FROM up u, LATERAL (
+    SELECT e.in_schema, e.in_part, e.in_object FROM gloss.objects o JOIN gloss._lib.edge e ON e.view_id = o.object_id
+    WHERE (o.schema_name, o.part, o.object_name) = (u.in_schema, u.in_part, u.in_object)
+    UNION ALL
+    SELECT d.schema_name, d.part, d.object_name FROM due d WHERE d.target = [u.in_schema, u.in_part, u.in_object]) x)
+SELECT d.* EXCLUDE (defined), '_gloss_in_' || row_number() OVER (ORDER BY d.schema_name, d.part, d.object_name) AS delivered,
+       (SELECT count(DISTINCT o.target) FROM up u JOIN due o ON o.target = [u.in_schema, u.in_part, u.in_object]
+        WHERE (u.schema_name, u.part, u.object_name) = (d.schema_name, d.part, d.object_name)) AS after
+FROM due d;

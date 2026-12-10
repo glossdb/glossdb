@@ -224,6 +224,8 @@ pub struct Own<'a> {
     pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
     /// The server's own functions inside the engine, registered each time the lake is opened.
     pub functions: &'a [TextFunction],
+    /// Run each time the lake is opened: what the server keeps in memory beside the lake.
+    pub memory: &'a str,
 }
 
 /// The instance drops before the environment: field order.
@@ -282,6 +284,7 @@ impl Db {
         for function in own.functions {
             function::register(&session.conn, function)?;
         }
+        session.script(own.memory)?;
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
             "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",

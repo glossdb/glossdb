@@ -7,7 +7,7 @@ use common::lake;
 /// Every table and view with its columns, as the function takes them.
 const TABLES: &str = "(SELECT json_group_array(json_object('schema_name', schema_name, 'part', part, 'object_name', object_name, 'columns', columns))::VARCHAR
   FROM (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type} ORDER BY column_order) AS columns
-        FROM gloss.column GROUP BY ALL))";
+        FROM gloss.columns GROUP BY ALL))";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_views_query_is_read_from_sql_column_by_column_with_each_source_by_its_place() {
@@ -25,8 +25,8 @@ async fn a_views_query_is_read_from_sql_column_by_column_with_each_source_by_its
     // the views' texts are the lake's; the function is called on them as rows
     let read = format!(
         "WITH a AS (SELECT o.part, o.object_name, gloss_lineage(v.sql, {TABLES})::JSON AS a
-                    FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
-                    WHERE o.live AND o.schema_name = 'c')
+                    FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
+                    WHERE o.schema_name = 'c')
          SELECT a.part, a.object_name, c->>'name' AS column_name, c->>'made_by' AS made_by, f->>'schema_name' AS schema_name, f->>'part' AS in_part,
                 f->>'object_name' AS in_object, f->>'column_name' AS in_column
          FROM a, unnest(from_json(a.a->'columns', '[\"JSON\"]')) AS x(c), unnest(from_json(c->'from', '[\"JSON\"]')) AS y(f)
@@ -117,9 +117,9 @@ async fn a_view_is_read_whole_from_the_text_the_lake_keeps_of_it() {
         .rows(&format!(
             "SELECT o.object_name, v.sql LIKE '%(%JOIN%' OR v.sql LIKE '%valueslist%' AS rewritten,
                     list_transform(from_json(gloss_lineage(v.sql, {TABLES})::JSON->'columns', '[{{\"name\":\"VARCHAR\"}}]'), lambda c: c.name) AS read,
-                    (SELECT list(column_name ORDER BY column_order) FROM gloss.column c WHERE (c.schema_name, c.object_name) = (o.schema_name, o.object_name)) AS engine
-             FROM gloss.object o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
-             WHERE o.live AND o.schema_name = 'c' ORDER BY ALL"
+                    (SELECT list(column_name ORDER BY column_order) FROM gloss.columns c WHERE (c.schema_name, c.object_name) = (o.schema_name, o.object_name)) AS engine
+             FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
+             WHERE o.schema_name = 'c' ORDER BY ALL"
         ))
         .await;
     assert_eq!(rows.len(), 2);
@@ -145,7 +145,7 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
     .unwrap();
     // nothing of it is stored: the reads work it out
     let from = l
-        .rows("SELECT column_name, basis, in_schema || '.' || in_object || '.' || in_column AS source, hops FROM gloss.lineage('c', 'o') ORDER BY ALL")
+        .rows("SELECT column_name, basis, in_schema || '.' || in_object || '.' || in_column AS source, hops FROM gloss.column_lineage('c', 'o') ORDER BY ALL")
         .await;
     let has = |column: &str, basis: &str, source: &str, hops: i64| {
         assert!(
@@ -172,7 +172,7 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
         let l = &l;
         async move {
             l.rows(&format!(
-                "SELECT schema_name || '.' || part || '.' || object_name || '.' || column_name AS place, basis FROM gloss.dependent('s', 't', '{column}') ORDER BY ALL"
+                "SELECT schema_name || '.' || part || '.' || object_name || '.' || column_name AS place, basis FROM gloss.column_impact('s', 't', '{column}') ORDER BY ALL"
             ))
             .await
             .iter()
@@ -215,7 +215,7 @@ async fn a_lineage_that_is_not_whole_says_so() {
     .await
     .unwrap();
     let read = l
-        .rows("SELECT column_name, basis, in_object FROM gloss.lineage('c', 'wide') ORDER BY ALL")
+        .rows("SELECT column_name, basis, in_object FROM gloss.column_lineage('c', 'wide') ORDER BY ALL")
         .await;
     for column in ["k", "n"] {
         let of: Vec<_> = read.iter().filter(|r| r["column_name"] == column).collect();
@@ -242,7 +242,7 @@ async fn a_view_in_a_part_of_a_schema_has_its_columns_under_its_schema_and_part(
     .await
     .unwrap();
     let columns = l
-        .rows("SELECT schema_name || '.' || part || '.' || object_name AS view, list(column_name ORDER BY column_order)::VARCHAR AS columns FROM gloss.column WHERE kind = 'view' AND object_name IN ('step', 'o') GROUP BY ALL ORDER BY 1")
+        .rows("SELECT schema_name || '.' || part || '.' || object_name AS view, list(column_name ORDER BY column_order)::VARCHAR AS columns FROM gloss.columns WHERE kind = 'view' AND object_name IN ('step', 'o') GROUP BY ALL ORDER BY 1")
         .await;
     let got: Vec<(&str, &str)> = columns
         .iter()
@@ -258,7 +258,7 @@ async fn a_view_in_a_part_of_a_schema_has_its_columns_under_its_schema_and_part(
     );
     // so a star over a view in a part is followed to the table
     let lineage = l
-        .rows("SELECT column_name, in_object || '.' || in_column AS source FROM gloss.lineage('c', 'o') WHERE basis = 'value' ORDER BY 1")
+        .rows("SELECT column_name, in_object || '.' || in_column AS source FROM gloss.column_lineage('c', 'o') WHERE basis = 'value' ORDER BY 1")
         .await;
     assert_eq!(lineage.len(), 2, "{lineage:?}");
     assert_eq!(lineage[1]["source"], "t.v");

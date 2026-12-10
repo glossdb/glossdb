@@ -37,7 +37,7 @@ Read `doc://glossdb/reference.md`, "A contract", before the first write.
 - **Its terms are stated facts**, each where it belongs: in
   `<contract>._gloss.schema_comment` what holds for the whole contract (purpose,
   owner), on a view what one row is and its key, on a column what it
-  means and the filters it must hold. `gloss.fact('<contract>')` lists them with what
+  means and the filters it must hold. `gloss.facts('<contract>')` lists them with what
   each rests on: `decided` (a person's decision), `measured` (a filter
   the lake counts) or `assumed`.
 
@@ -108,8 +108,8 @@ VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the outp
    again as agreed, with the decision it rests on:
    `"decision": "<question id>"`. Where the answer changes a column or
    a type, change the view.
-5. **Read what is open**: `gloss.fact('<contract>')` where `basis = 'assumed'`, and
-   `gloss.question_open('<contract>')`. A term the owner could not settle stays open
+5. **Read what is open**: `gloss.facts('<contract>')` where `basis = 'assumed'`, and
+   `gloss.open_questions('<contract>')`. A term the owner could not settle stays open
    with your proposal stated; say so in the report.
 
 **A contract is agreed by its owner looking at it.** You propose it,
@@ -148,5 +148,5 @@ contract as a document of the Open Data Contract Standard:
 
 ```sql read
 SELECT document FROM gloss.odcs('<contract>');
-FROM gloss.contract_state('<contract>');
+FROM gloss.contract('<contract>');
 ```

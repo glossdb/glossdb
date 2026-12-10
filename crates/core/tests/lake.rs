@@ -13,9 +13,13 @@ async fn a_new_lake_has_the_vocabulary_and_nothing_else() {
         l.rows("SELECT count(*) AS n FROM gloss.vocabulary").await[0]["n"],
         28
     );
-    assert!(l.rows("FROM gloss.object_fact").await.is_empty());
     assert!(
-        l.rows("FROM gloss.schema_path WHERE schema_name NOT IN ('gloss', 'main')")
+        l.rows("FROM gloss.objects WHERE schema_name <> 'gloss'")
+            .await
+            .is_empty()
+    );
+    assert!(
+        l.rows("FROM gloss.schemas WHERE schema_name NOT IN ('gloss', 'main')")
             .await
             .is_empty()
     );
@@ -47,7 +51,7 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT property, author, reason FROM gloss.fact('s') WHERE object_name = 't' AND column_name = 'n'").await;
+    let fact = l.rows("SELECT property, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
     assert_eq!(fact.len(), 1);
     assert_eq!(fact[0]["property"], "required");
     assert_eq!(fact[0]["author"], "agent:a");
@@ -171,8 +175,9 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
     let data = dir.path().join("data/").display().to_string();
     let lake = glossdb_core::Lake::open(&catalog, &data, limits).unwrap();
     let said = lake
-        .write("agent:a", "an output that takes long to read",
-               "CREATE SCHEMA c; CREATE VIEW c.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b")
+        .write("agent:a", "a check that takes long to read",
+               "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c._checks.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b;
+                COMMENT ON VIEW c._checks.slow IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'")
         .await
         .unwrap();
     assert!(said.snapshot_id.is_some());
@@ -222,6 +227,7 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         schema: glossdb_core::OWN,
         fill: &|s| s.script("SELECT * FROM not_there"),
         functions: &[],
+        memory: "",
     };
     assert!(glossdb_engine::Db::open(&catalog, &data, limits(), &own).is_err());
     let lake = glossdb_core::Lake::open(&catalog, &data, limits()).unwrap();
@@ -248,13 +254,13 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     .unwrap();
     // each is read by its name, a row with the snapshot that wrote it
     let a = l
-        .rows("SELECT c.schema_name, c.comment->>'purpose' AS purpose, n.author FROM gloss.rows('a', 'schema_comment') c JOIN lake.snapshots() n USING (snapshot_id)")
+        .rows("SELECT c.schema_name, c.comment->>'purpose' AS purpose, n.author FROM (SELECT 'a' AS schema_name, snapshot_id, * FROM a._gloss.schema_comment) c JOIN lake.snapshots() n USING (snapshot_id)")
         .await;
     assert_eq!(a.len(), 1);
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, basis FROM gloss.fact('b.c')")
+        .rows("SELECT property, value->>'$' AS value, basis FROM gloss.facts('b.c')")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
@@ -264,7 +270,7 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
         .await
         .unwrap();
     let parts = l
-        .rows("SELECT schema_name, part FROM gloss.schema_path WHERE live AND schema_name = 'a' ORDER BY 2")
+        .rows("SELECT schema_name, part FROM gloss.schemas WHERE schema_name = 'a' ORDER BY 2")
         .await;
     assert_eq!(parts.len(), 3);
 }
@@ -288,7 +294,7 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
         "{:?}",
         dropped.failed_after_call
     );
-    let loads = l.rows("SELECT note FROM gloss.rows('a', 'load')").await;
+    let loads = l.rows("SELECT note FROM a._gloss.load").await;
     assert_eq!(loads.len(), 1);
     // the read that takes the schema and the table named directly give the same rows, also after a row went
     l.write(
@@ -299,11 +305,11 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
     .await
     .unwrap();
     let same = l
-        .rows("SELECT (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM gloss.rows('a', 'load')) = (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM a._gloss.load) AS same, (SELECT count(*) FROM a._gloss.load) AS n")
+        .rows("SELECT (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM gloss._lib.rows('a', 'load')) = (SELECT list((snapshot_id, rowid, note) ORDER BY rowid) FROM a._gloss.load) AS same, (SELECT count(*) FROM a._gloss.load) AS n")
         .await;
     assert_eq!(same[0]["same"], true);
     assert_eq!(same[0]["n"], 2);
-    assert!(l.read("FROM gloss.rows('b', 'load')").await.is_err());
+    assert!(l.read("FROM b._gloss.load").await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -325,6 +331,6 @@ async fn a_question_is_asked_in_one_schema_and_decided_there() {
     )
     .await
     .unwrap();
-    assert!(l.rows("FROM gloss.question_open('a')").await.is_empty());
-    assert_eq!(l.rows("FROM gloss.question_open('b')").await.len(), 1);
+    assert!(l.rows("FROM gloss.open_questions('a')").await.is_empty());
+    assert_eq!(l.rows("FROM gloss.open_questions('b')").await.len(), 1);
 }

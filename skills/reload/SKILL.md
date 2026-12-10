@@ -22,8 +22,8 @@ They stated, agreed and decided things before you came. Those are the measure fo
 this delivery, not your own first impression of the data. Read them first:
 
 ```sql read
-FROM gloss.contract_state('<contract>'); FROM gloss.check_state; FROM gloss.question_open('<source>'); FROM gloss.question_open('<contract>');
-SELECT object_name, column_name, property, value, decision, basis FROM gloss.fact('<contract>') WHERE part = '';
+FROM gloss.contract('<contract>'); FROM gloss.checks('<contract>'); FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
+SELECT object_name, column_name, property, value, decision, basis FROM gloss.facts('<contract>') WHERE part = '';
 ```
 
 ## What is yours
@@ -110,5 +110,5 @@ Everything in it is also in the lake. A reader who asks tomorrow whether to rely
 the output finds the answer there, not in your report:
 
 ```sql read
-FROM gloss.contract_state('<contract>'); FROM gloss.question_open('<source>'); FROM gloss.question_open('<contract>');
+FROM gloss.contract('<contract>'); FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
 ```

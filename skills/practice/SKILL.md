@@ -387,7 +387,7 @@ A source delivers `full`, `patch` or `append` (the page, "A source"). After each
 
 - **Read the answer**: what came, went and changed per table, what is red.
 - **The shape**: a new column is added by the server; a column that is gone shows in
-  `gloss.column_gone`; a type that no longer fits stops the load. Each is a finding
+  `gloss.broken_views('<contract>')`; a type that no longer fits stops the load. Each is a finding
   for the steward.
 - **What changed, by period.** New rows belong to the new period. Rows that changed
   in a period long closed mean the source restated its past: say which periods.

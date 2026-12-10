@@ -140,16 +140,15 @@ characters in all. Where a statement returns more, the rest is not fetched and `
 in the answer names the statement and the rows it answered: nothing is hidden without
 a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
 row that is larger by itself (a whole file from `read_text`) is cut the same way:
-read a part of it with `substr`. On a
-lake with many tables `gloss.reads` is thousands of rows: read it for one schema or
-one table (`WHERE schema_name = '<source>'`).
+read a part of it with `substr`.
 
-For what the engine itself knows of tables, views and columns, read DuckDB's own
-catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
-and `column_name`, as the views of `gloss` do. `information_schema` says `table_schema`.
-The engine's catalog names a part of a schema (`_build`, `_checks`, `_gloss`) without
-the schema it belongs to, so two sources look alike there. `gloss.object` lists every
-table and view with its `schema_name` and its `part`, from the lake's own record.
+For the tables and views of the lake and their columns with types, read
+`gloss.objects` and `gloss.columns`: each row has its `schema_name` and its `part`, and
+no view is bound to answer. DuckDB's own catalog (`duckdb_tables()`, `duckdb_views()`,
+`duckdb_columns()`, `information_schema`) names a part of a schema (`_build`,
+`_checks`, `_gloss`) without the schema it belongs to, so two sources look alike
+there; and it binds every view it lists, unless you name the view (`table_name =
+'<view>'`).
 
 ## 2. Sources and contracts
 
@@ -163,11 +162,11 @@ A top-level schema is a source or a data contract. Say which in its
 - `<schema>._gloss` holds what the lake keeps about this one source or contract and
   the engine has no place for: what is stated on the schema itself (`schema_comment`),
   its loads (`load`), the questions about it and their answers (`question`, `decision`,
-  `remark`), and what the server did for it (`result`, `run`). What a view reads,
-  column by column, is not kept there: `gloss.lineage` works it out when you ask. The server adds it in
+  `remark`), and what the server did for it (`result`). What a view reads,
+  column by column, is not kept there: `gloss.column_lineage` works it out when you ask. The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
-  `gloss.rows('<schema>', '<table>')` reads one of these tables with each row's
+  Each of these tables is read like any other, `<schema>._gloss.<table>`, with
   `snapshot_id` and `rowid` beside its columns. No read goes over every schema:
   what is kept about a source or contract is asked for by its name.
 
@@ -286,13 +285,13 @@ its unit or additivity. Not every column needs a role: a text or a date is read
 rightly without one. A number is not: nobody can tell whether to sum it.
 
 ```sql read
-FROM gloss.not_stated ORDER BY ALL;
+FROM gloss.unspecified('<source>') ORDER BY ALL;
 ```
 
 What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT object_name, column_name, value AS role FROM gloss.fact('<source>')
+SELECT object_name, column_name, value AS role FROM gloss.facts('<source>')
 WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
 ```
 
@@ -337,7 +336,7 @@ COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in wo
 ```
 
 `dimension` is what the check measures: `uniqueness`, `completeness`, `conformity`,
-`consistency`, `accuracy`, `timeliness` or `coverage`. `gloss.check_state` gives it, so
+`consistency`, `accuracy`, `timeliness` or `coverage`. `gloss.checks('<contract>')` gives it, so
 a contract's quality can be read dimension by dimension.
 
 ## 6. A contract
@@ -370,7 +369,9 @@ The answer to a `write` is `{snapshot_id, rows_changed, state_after_call,
 failed_after_call}`. `rows_changed` names each statement that changed rows, by its number
 from 1. The server's work after a call (a load, a row view) commits snapshots of its own,
 author `server`, so the ids of your calls are not consecutive. `state_after_call` is the state, computed now, of what the call
-touched:
+changed. What is run follows from that: rows of a table changed, so its filters and the
+checks that read it are run; a check was made, so that check is run; another view was
+made or a fact stated, so no data is read:
 
 - `load_changed`: for each table of a source you asked a load for, the rows that came,
   went and changed, the columns in which the changed rows differ, and `read`: the
@@ -378,35 +379,40 @@ touched:
   A table whose delivery changed nothing is listed with zeros. A load that lists no
   table at all read no file: the schema you named is no source (names are compared
   as written, `'R'` is not `r`), or it has no build view.
-- `tables`: for each table and output the call touched, its `rows` and how many
-  `filters_stated` it has, or the engine's error when it cannot be read to the end. A
-  load's tables are here with the rows it loaded.
-- `checks`: for each check the call made or that names a table it touched, the rows it
-  finds, or the engine's error.
-- `filters_broken`: per table and filter, the rows that break it. A table with filters
+- `tables`: for each table whose rows the call changed, its `rows` and how many
+  `filters_stated` it has. A load's tables are here where the delivery changed a row.
+- `checks`: for each check the call made or replaced, and each check that reads a
+  table whose rows it changed, through any views between: the rows it finds, or the
+  engine's error. A view is not read when you make it: an output that cannot be read
+  to the end shows in the first check or filter that reads it.
+- `filters_broken`: per table and filter, the rows that break it: where rows changed,
+  and where you stated a filter or a key. A table with filters
   stated and no entry here holds them all. A stated `key` is watched like a filter, on
   a table and on an output: `key: repeats` counts the rows whose key another row has.
 - `facts_not_understood`: a property that is not in `gloss.vocabulary`, or a value of
   another type than the property takes.
-- `views_broken`: each view above what the call touched that the engine no longer
-  accepts, with the engine's error.
+- `views_broken`: each view the call made or changed, and each view above something it
+  changed, that the engine no longer accepts, with the engine's error.
 
 Read the rest when you need it. The columns of each read:
 
 | Read | Columns |
 |---|---|
-| `gloss.object`: every table and view the lake holds or held (`live`), by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id, live` |
-| `gloss.fact('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
-| `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
-| `gloss.contract_state('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
+| `gloss.schemas`: every schema by its parts: a source or contract has `part` `''` | `schema_id, schema_name, part` |
+| `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
+| `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
+| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. `basis` is what it rests on: `decided` (a person stated it or it names a person's `decision`), `measured` (a stated filter: the row view marks what breaks it), `assumed`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, basis, problem` |
+| `gloss.checks('<schema>')`: every check of a source or contract and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
+| `gloss.broken_views('<schema>')`: the views of a source or contract that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
+| `gloss.contract('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
 | `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
-| `gloss.question_open('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
-| `gloss.result_now('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
-| `gloss.rows('<schema>', '<table>')`: one table of `<schema>._gloss` with who wrote each row | `schema_name, snapshot_id, rowid`, then the table's columns |
-| `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
-| `gloss.lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row with `basis` `not read` names a view on the way, or a column of it, that the server could not follow, with the reason in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
-| `gloss.dependent('<schema>', '<table>', '<column>')`: what rests on a column of a table: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`) | `schema_name, part, object_name, column_name, basis, hops` |
+| `gloss.open_questions('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
+| `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
+| `gloss.upstream('<schema>', '<view>')`: everything a view reads, through every view between, down to the tables; `distance` 1 is what its text names. For a view in a part add `of_part := '_checks'` | `schema_name, part, object_name, kind, distance, object_id` |
+| `gloss.downstream('<schema>', '<table or view>')`: everything that reads it, through every view between | `schema_name, part, object_name, kind, distance, object_id` |
+| `gloss.unspecified('<schema>')`: what of the model nobody stated yet | `schema_name, object_name, column_name, property` |
+| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row with `basis` `not read` names a view on the way, or a column of it, that the server could not follow, with the reason in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
+| `gloss.column_impact('<schema>', '<table>', '<column>')`: what rests on a column of a table: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`) | `schema_name, part, object_name, column_name, basis, hops` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 
 Reads on a table, for measuring before you assume. Each takes a table by its name in
@@ -452,16 +458,18 @@ and did not, a change in one part of a table, or what needs two columns or two t
 `part` is `''`, `_build`, `_checks` or `_gloss`. A comment on a schema goes into
 `<schema>._gloss.schema_comment` (`comment`): the engine takes no `COMMENT ON SCHEMA`.
 That table keeps every comment the schema ever had; the one that holds is the latest, and
-`gloss.fact('<schema>')` shows only that one, with `object_name` `''`. Read a schema's
+`gloss.facts('<schema>')` shows only that one, with `object_name` `''`. Read a schema's
 facts there. The reads that take a name read only that source or contract; the name is
 written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.fact('<source>'); FROM gloss.fact('<contract>') WHERE basis = 'assumed'; FROM gloss.fact('<source>') WHERE problem IS NOT NULL;
-FROM gloss.contract_state('<contract>'); FROM gloss.odcs('<contract>');
-FROM gloss.check_state; FROM gloss.column_gone; FROM gloss.reads;
-FROM gloss.lineage('<contract>', '<output>'); FROM gloss.dependent('<source>', '<table>', '<column>');
-SELECT schema_name FROM gloss.schema_path WHERE live AND part = '' AND schema_name NOT IN ('gloss', 'main');
+FROM gloss.facts('<source>'); FROM gloss.facts('<contract>') WHERE basis = 'assumed'; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
+FROM gloss.contract('<contract>'); FROM gloss.odcs('<contract>');
+FROM gloss.checks('<contract>'); FROM gloss.broken_views('<contract>'); FROM gloss.unspecified('<contract>');
+FROM gloss.upstream('<contract>', '<output>'); FROM gloss.downstream('<source>', '<table>');
+FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND object_name = '<table>';
+FROM gloss.column_lineage('<contract>', '<output>'); FROM gloss.column_impact('<source>', '<table>', '<column>');
+SELECT schema_name FROM gloss.schemas WHERE part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```
 
@@ -490,7 +498,7 @@ changes, or the data was at fault.
 
 Who cannot decide a question says so in a remark, and the question stays open for the
 next person: "I do not know", "not mine, ask whoever keeps the source", a hint.
-`gloss.question_open('<source>')` shows the open questions of a source or contract, each
+`gloss.open_questions('<source>')` shows the open questions of a source or contract, each
 with its `remarks` and who made them.
 
 ```sql
@@ -498,6 +506,6 @@ INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say w
 ```
 
 ```sql read
-FROM gloss.question_open('<source>');
+FROM gloss.open_questions('<source>');
 SELECT question_id, answer, note, value FROM <source>._gloss.decision;
 ```

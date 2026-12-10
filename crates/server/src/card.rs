@@ -186,7 +186,7 @@ type Refs = Vec<(String, String)>;
 
 async fn refs(lake: &Lake, person: &str, schema: &str) -> Result<Refs, String> {
     let asked = format!(
-        "SELECT question_id, question FROM gloss.rows({}, 'question')",
+        "SELECT question_id, question FROM gloss._lib.rows({}, 'question')",
         quoted(schema)
     );
     let named = rows(lake, person, &asked).await?;
@@ -231,7 +231,7 @@ fn questions_of(schema: &str, which: &str) -> String {
     format!(
         "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
          d.value \
-         FROM gloss.rows({0}, 'question') q LEFT JOIN gloss.rows({0}, 'decision') d ON d.question_id = q.question_id \
+         FROM gloss._lib.rows({0}, 'question') q LEFT JOIN gloss._lib.rows({0}, 'decision') d ON d.question_id = q.question_id \
          {which} ORDER BY q.snapshot_id, q.rowid",
         quoted(schema)
     )

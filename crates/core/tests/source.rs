@@ -86,7 +86,7 @@ async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
     assert_eq!(repeats.len(), 1);
     assert_eq!(repeats[0]["rows"], 2);
     assert!(
-        l.rows("SELECT 1 AS x FROM gloss.object WHERE live AND schema_name = 'r' AND part = '' AND object_name = 't'")
+        l.rows("SELECT 1 AS x FROM gloss.objects WHERE schema_name = 'r' AND part = '' AND object_name = 't'")
             .await
             .is_empty()
     );
@@ -108,7 +108,7 @@ async fn a_call_is_told_what_failed_where_the_server_worked_after_it_and_not_els
     assert!(other.failed_after_call.is_empty());
     // the failure still stands and is read by the source's name
     let stands = l
-        .rows("SELECT kind FROM gloss.result_now('r') WHERE error IS NOT NULL")
+        .rows("SELECT kind FROM gloss.results('r') WHERE error IS NOT NULL")
         .await;
     assert_eq!(stands.len(), 1);
     // a call that asks for the load again is told again
@@ -178,9 +178,13 @@ async fn a_call_that_records_a_question_starts_no_work() {
     let l = lake();
     l.source().await;
     let answer = l.write("agent:a", "only a person knows", "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q1', [['s', 't', 'v']], 'which unit?')").await.unwrap();
-    assert_eq!(answer.passes, 1);
+    // the server wrote nothing after it: the call's snapshot is the lake's newest
+    let newest = l
+        .rows("SELECT max(snapshot_id) AS n FROM lake.snapshots()")
+        .await;
+    assert_eq!(newest[0]["n"], answer.snapshot_id.unwrap());
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.question_open('s')")
+        l.rows("SELECT count(*) AS n FROM gloss.open_questions('s')")
             .await[0]["n"],
         1
     );
@@ -192,32 +196,20 @@ async fn a_call_that_records_a_question_starts_no_work() {
     .await
     .unwrap();
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.question_open('s')")
+        l.rows("SELECT count(*) AS n FROM gloss.open_questions('s')")
             .await[0]["n"],
         0
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_with_the_rows_of_its_tables_and_an_output_that_cannot_be_read_with_the_error()
- {
+async fn a_load_answers_with_the_rows_of_its_tables() {
     let l = lake();
     l.source().await;
     let loaded = l.load("k,n,v\n1,a,0.2\n2,b,0.3\n").await;
     let tables = &loaded.state_after_call.tables;
     assert_eq!(tables.len(), 1, "{tables:?}");
     assert_eq!(tables[0]["rows"], 2);
-    // a view the engine accepts and cannot read to the end: the answer carries the engine's error
-    let made = l
-        .write(
-            "agent:a",
-            "an output",
-            "CREATE SCHEMA c; CREATE VIEW c.out AS SELECT k, n::BIGINT AS n FROM s.t",
-        )
-        .await
-        .unwrap();
-    let out = &made.state_after_call.tables;
-    assert!(out.iter().any(|t| t.contains_key("error")), "{out:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -440,7 +432,7 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
     .unwrap();
     // each has its row view, which watches the reference into the other
     let watched = l
-        .rows("SELECT schema_name FROM gloss.object WHERE live AND part = '_checks' AND object_name IN ('t_checked', 'u_checked')")
+        .rows("SELECT schema_name FROM gloss.objects WHERE part = '_checks' AND object_name IN ('t_checked', 'u_checked')")
         .await;
     assert_eq!(watched.len(), 2);
     // a later load is still read

@@ -49,7 +49,7 @@ async fn answered(
         person,
         &format!(
             "SELECT arg_max(d.value, d.snapshot_id) AS value \
-             FROM gloss.rows({0}, 'question') q JOIN gloss.rows({0}, 'decision') d ON d.question_id = q.question_id \
+             FROM gloss._lib.rows({0}, 'question') q JOIN gloss._lib.rows({0}, 'decision') d ON d.question_id = q.question_id \
              WHERE q.proposal = {1} AND d.answer <> 'unknown' AND d.value IS NOT NULL",
             quoted(schema),
             quoted(table)
@@ -71,7 +71,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         lake,
         person,
         &format!(
-            "SELECT 1 AS there FROM gloss.object WHERE live AND part = '' AND schema_name = {} AND object_name = {}",
+            "SELECT 1 AS there FROM gloss.objects WHERE part = '' AND schema_name = {} AND object_name = {}",
             quoted(schema),
             quoted(name)
         ),
@@ -99,7 +99,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         person,
         &format!(
             "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
-               property AS key, value::VARCHAR AS value FROM gloss.fact({}) \
+               property AS key, value::VARCHAR AS value FROM gloss.facts({}) \
              WHERE part = '' AND object_name = {} ORDER BY 1, 2",
             quoted(schema),
             quoted(name)

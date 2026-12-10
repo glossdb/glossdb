@@ -129,7 +129,7 @@ async fn card_page(
 ) -> Response {
     // a page for a source or contract the lake holds; any other address is not found
     let there = format!(
-        "SELECT 1 AS there FROM gloss.schema_path WHERE live AND part = '' AND schema_name = {}",
+        "SELECT 1 AS there FROM gloss.schemas WHERE part = '' AND schema_name = {}",
         card::quoted(&schema)
     );
     match card::rows(&lake, "", &there).await {

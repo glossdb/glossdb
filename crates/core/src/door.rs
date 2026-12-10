@@ -101,90 +101,33 @@ pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> V
     }
 }
 
-/// Columns by name and type, and those already worked out, by place.
-type Columns = Vec<(String, String)>;
-type Known = HashMap<(String, String, String), Columns>;
-
-/// The columns of what a query names, from what the caller gave: a table's columns as they are; a view's worked
-/// out here from its text and the columns of what it names in turn, so the engine is not asked to bind it. A view
-/// whose columns cannot be worked out (it reads a file with a star, or polyglot does not read it) has none.
-fn columns_given(place: &Place, given: &Value, known: &mut Known, depth: usize) -> Columns {
-    let key = (place.schema.clone(), place.part.clone(), place.name.clone());
-    if let Some(columns) = known.get(&key) {
-        return columns.clone();
-    }
-    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
-    let entry = given.as_array().and_then(|all| {
-        all.iter().find(|t| {
-            (
-                text(t, "schema_name"),
-                text(t, "part"),
-                text(t, "object_name"),
-            ) == key
-        })
-    });
-    let columns = match entry {
-        Some(t) if t["columns"].is_array() => t["columns"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|c| (text(c, "name"), text(c, "type")))
-            .collect(),
-        // views read views: a hundred deep is a text that names itself
-        Some(t) if t["sql"].is_string() && depth < 100 => {
-            let query = text(t, "sql");
-            let mut made = || -> Result<Vec<(String, String)>, String> {
-                let names = names(&query)?;
-                let columns: Vec<_> = names
-                    .iter()
-                    .map(|named| match &named.place {
-                        Some(place) => columns_given(place, given, known, depth + 1),
-                        None => Vec::new(),
-                    })
-                    .collect();
-                let read = reading(&query, &names, &columns)?;
-                let mut made: Vec<(i64, String)> = read["projections"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|p| (p["index"].as_i64().unwrap_or(0), text(p, "name")))
-                    .collect();
-                made.sort();
-                // a star polyglot could not open says nothing about the columns behind it
-                if made
-                    .iter()
-                    .any(|(_, name)| name == "*" || name.ends_with(".*"))
-                {
-                    return Ok(Vec::new());
-                }
-                Ok(made
-                    .into_iter()
-                    .map(|(_, name)| (name, String::new()))
-                    .collect())
-            };
-            made().unwrap_or_default()
-        }
-        _ => Vec::new(),
-    };
-    known.insert(key, columns.clone());
-    columns
-}
-
 /// What a query reads, for a caller that knows what the tables and views it may name are: per output column
 /// the columns its value comes from, and the columns that decide its rows, each by its place in the lake.
-/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]` for a table, and
-/// `[{schema_name, part, object_name, sql}]` for a view, with everything that view reads in the same list. A name
-/// the caller gave nothing for is read without columns. An unreadable query answers `{"error": ...}`.
+/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]`, a table's columns as DuckLake records
+/// them, a view's as the engine binds it. A name the caller gave nothing for is read without columns. An unreadable
+/// query answers `{"error": ...}`.
 pub fn lineage(query: &str, tables: &Value) -> Value {
     let read = || -> Result<Value, String> {
         let names = names(query)?;
-        let mut known = HashMap::new();
+        let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+        let given = |place: &Place| {
+            let entry = tables.as_array().into_iter().flatten().find(|t| {
+                (
+                    text(t, "schema_name"),
+                    text(t, "part"),
+                    text(t, "object_name"),
+                ) == (place.schema.clone(), place.part.clone(), place.name.clone())
+            });
+            let columns = entry.and_then(|t| t["columns"].as_array());
+            columns
+                .into_iter()
+                .flatten()
+                .map(|c| (text(c, "name"), text(c, "type")))
+                .collect()
+        };
         let columns: Vec<Vec<(String, String)>> = names
             .iter()
-            .map(|named| match &named.place {
-                Some(place) => columns_given(place, tables, &mut known, 0),
-                None => Vec::new(),
-            })
+            .map(|named| named.place.as_ref().map(given).unwrap_or_default())
             .collect();
         let read = reading(query, &names, &columns)?;
         // a source as polyglot names it, by its place: the name as written is the join
