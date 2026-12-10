@@ -336,6 +336,10 @@ pub async fn contract(lake: &Lake, person: &str, schema: &str) -> Result<Option<
         return Ok(None);
     }
     row["schema"] = schema.into();
+    // the person by their name, as the interface named them
+    row["accepted_name"] = text(&row, "accepted_by")
+        .map(|by| by.strip_prefix("person:").unwrap_or(by).to_string())
+        .into();
     row["token"] = token(&accepting(schema)).into();
     Ok(Some(row))
 }
