@@ -201,6 +201,50 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_like_any_view() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output over a step",
+        "CREATE SCHEMA c; CREATE SCHEMA c._build;
+         CREATE VIEW c._build.step AS SELECT k, v * 2 AS double FROM s.t WHERE n <> 'x';
+         CREATE VIEW c.o AS SELECT b.k, b.double, t.n FROM c._build.step b JOIN lake.s.t t ON t.k = b.k",
+    )
+    .await
+    .unwrap();
+    let double = |view: &'static str| {
+        let l = &l;
+        async move {
+            l.rows(&format!(
+                "SELECT in_schema || '.' || in_object || '.' || in_column AS source FROM gloss.column_lineage('c', '{view}') WHERE (column_name, basis) = ('double', 'value')"
+            ))
+            .await
+        }
+    };
+    assert_eq!(double("o").await[0]["source"], "s.t.v");
+    // a renamed view is read under its new name: there is nothing to carry along
+    l.write("agent:a", "a better name", "ALTER VIEW c.o RENAME TO out")
+        .await
+        .unwrap();
+    assert_eq!(double("out").await[0]["source"], "s.t.v");
+    assert!(double("o").await.is_empty());
+    // a row view the server writes is read like a caller's view
+    l.write(
+        "agent:a",
+        "a filter",
+        "COMMENT ON COLUMN s.t.v IS '{\"required\": true}'",
+    )
+    .await
+    .unwrap();
+    let checked = l
+        .rows("SELECT count(*) AS columns, count(*) FILTER (basis = 'not read') AS not_read FROM gloss.column_lineage('s', 't_checked', of_part := '_checks') WHERE in_object = 't'")
+        .await;
+    assert!(checked[0]["columns"].as_i64().unwrap() >= 3, "{checked:?}");
+    assert_eq!(checked[0]["not_read"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lineage_that_is_not_whole_says_so() {
     let l = lake();
     l.source().await;

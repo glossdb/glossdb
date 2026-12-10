@@ -1,7 +1,7 @@
 //! The lake as the server opens it, and the two kinds of call.
 
 mod common;
-use common::lake;
+use common::{lake, lake_with, limits, paths};
 use glossdb_engine::Code;
 
 const LAST: &str = "SELECT max(snapshot_id) AS last FROM lake.snapshots()";
@@ -76,7 +76,7 @@ async fn an_engine_error_stops_the_whole_call_and_names_its_statement() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reading_call_returns_rows_and_the_engine_stops_a_write_in_it() {
+async fn a_reading_call_returns_rows_and_cannot_write_also_after_a_commit_of_its_own() {
     let l = lake();
     l.write(
         "agent:a",
@@ -93,6 +93,13 @@ async fn a_reading_call_returns_rows_and_the_engine_stops_a_write_in_it() {
     assert_eq!(ok[1][0]["n"], 2);
     let stopped = l
         .read("SELECT 1; INSERT INTO s.t VALUES (3)")
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.code, Code::Statement);
+    assert_eq!(stopped.statement, Some(2));
+    // a caller that ends the server's transaction is still not let through
+    let stopped = l
+        .read("COMMIT; INSERT INTO s.t VALUES (3)")
         .await
         .unwrap_err();
     assert_eq!(stopped.code, Code::Statement);
@@ -122,20 +129,7 @@ async fn a_caller_that_commits_itself_writes_once_and_under_its_name() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reading_call_that_commits_still_cannot_write() {
-    let l = lake();
-    l.source().await;
-    let e = l
-        .read("COMMIT; INSERT INTO s.t VALUES (70, 'r', 1)")
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, glossdb_engine::Code::Statement);
-    assert_eq!(e.statement, Some(2));
-    assert_eq!(l.rows("FROM s.t WHERE k = 70").await.len(), 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn calls_write_at_once() {
+async fn calls_at_the_same_moment_all_commit() {
     let l = std::sync::Arc::new(lake());
     l.write("agent:a", "a schema", "CREATE SCHEMA w")
         .await
@@ -163,18 +157,9 @@ async fn calls_write_at_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_stopped() {
-    let dir = tempfile::tempdir().unwrap();
-    let limits = glossdb_engine::Limits {
-        connections: 4,
-        wait: std::time::Duration::from_secs(5),
-        deadline: std::time::Duration::from_secs(2),
-        answer_rows: 1000,
-        answer_chars: 60_000,
-    };
-    let catalog = dir.path().join("catalog.ducklake").display().to_string();
-    let data = dir.path().join("data/").display().to_string();
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits).unwrap();
-    let said = lake
+    // a call may take two seconds
+    let l = lake_with(limits(2));
+    let said = l
         .write("agent:a", "a check that takes long to read",
                "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c._checks.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b;
                 COMMENT ON VIEW c._checks.slow IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'")
@@ -213,15 +198,7 @@ async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
-    let catalog = dir.path().join("catalog.ducklake").display().to_string();
-    let data = dir.path().join("data/").display().to_string();
-    let limits = || glossdb_engine::Limits {
-        connections: 2,
-        wait: std::time::Duration::from_secs(5),
-        deadline: std::time::Duration::from_secs(120),
-        answer_rows: 1000,
-        answer_chars: 60_000,
-    };
+    let (catalog, data) = paths(&dir);
     // a start whose file fails leaves the schema and nothing in it
     let own = glossdb_engine::Own {
         schema: glossdb_core::OWN,
@@ -230,8 +207,8 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(glossdb_engine::Db::open(&catalog, &data, limits(), &own).is_err());
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits()).unwrap();
+    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own).is_err());
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120)).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -295,9 +272,20 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
         "{:?}",
         dropped.failed_after_call
     );
-    let loads = l.rows("SELECT note FROM a._gloss.load").await;
-    assert_eq!(loads.len(), 1);
-    // the read that takes the schema and the table named directly give the same rows, also after a row went
+    assert_eq!(l.rows("SELECT note FROM a._gloss.load").await.len(), 1);
+    assert!(l.read("FROM b._gloss.load").await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metadata_read_by_its_schema_as_a_value_gives_the_tables_rows_also_after_a_row_went() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "a schema",
+        "CREATE SCHEMA a; INSERT INTO a._gloss.load VALUES ('x')",
+    )
+    .await
+    .unwrap();
     l.write(
         "agent:a",
         "two more, one taken back",
@@ -310,11 +298,10 @@ async fn a_dropped_schema_takes_its_metadata_along_and_leaves_the_others() {
         .await;
     assert_eq!(same[0]["same"], true);
     assert_eq!(same[0]["n"], 2);
-    assert!(l.read("FROM b._gloss.load").await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_is_asked_in_one_schema_and_decided_there() {
+async fn a_question_stays_open_through_a_remark_and_is_decided_in_its_schema_alone() {
     let l = lake();
     l.write(
         "agent:a",
@@ -327,6 +314,19 @@ async fn a_question_is_asked_in_one_schema_and_decided_there() {
     .unwrap();
     l.write(
         "person:p",
+        "not mine",
+        "INSERT INTO a._gloss.remark VALUES ('q', 'ask whoever keeps the source')",
+    )
+    .await
+    .unwrap();
+    let open = l
+        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.open_questions('a')")
+        .await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["said_by"], "person:p");
+    assert_eq!(open[0]["n"], 1);
+    l.write(
+        "person:o",
         "decided for one",
         "INSERT INTO a._gloss.decision (question_id, answer) VALUES ('q', 'this')",
     )
@@ -334,4 +334,13 @@ async fn a_question_is_asked_in_one_schema_and_decided_there() {
     .unwrap();
     assert!(l.rows("FROM gloss.open_questions('a')").await.is_empty());
     assert_eq!(l.rows("FROM gloss.open_questions('b')").await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sum_and_a_decimal_are_answered_as_numbers() {
+    let l = lake();
+    let rows = l.rows("SELECT sum(x) AS s, 1.5::DECIMAL(5,2) AS d, 2::SMALLINT AS i FROM (VALUES (1::BIGINT), (2)) t(x)").await;
+    assert_eq!(rows[0]["s"], 3);
+    assert_eq!(rows[0]["d"], 1.5);
+    assert_eq!(rows[0]["i"], 2);
 }

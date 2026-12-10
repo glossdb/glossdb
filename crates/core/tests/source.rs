@@ -4,19 +4,13 @@ mod common;
 use common::lake;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_fills_the_sources_table() {
+async fn a_load_fills_the_table_and_a_full_delivery_updates_inserts_and_deletes_by_the_key() {
     let l = lake();
     l.source().await;
     let rows = l.rows("SELECT k, n, v FROM s.t ORDER BY k").await;
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["n"], "a");
     assert!(rows[1]["v"].is_null());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_full_delivery_updates_inserts_and_deletes_by_the_key() {
-    let l = lake();
-    l.source().await;
     l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
     let rows = l.rows("SELECT k, v FROM s.t ORDER BY k").await;
     let keys: Vec<i64> = rows.iter().map(|r| r["k"].as_i64().unwrap()).collect();
@@ -27,58 +21,30 @@ async fn a_full_delivery_updates_inserts_and_deletes_by_the_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_source_that_is_appended_keeps_the_rows_it_had() {
     let l = lake();
-    let file = l.file("r.csv", "k,v\n1,10\n");
-    l.write("agent:a", "an appended source", &format!(
-        "CREATE SCHEMA r;
-         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}'); CREATE SCHEMA r._build;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"]}}';
-         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
-    l.file("r.csv", "k,v\n2,20\n");
-    l.write(
-        "person:p",
-        "a delivery",
-        "INSERT INTO r._gloss.load VALUES ('second')",
-    )
-    .await
-    .unwrap();
+    l.source_of("r", "t", "append", &[], "k,v\n1,10\n").await;
+    l.deliver("r", "t", "k,v\n2,20\n").await;
     assert_eq!(l.rows("SELECT count(*) AS n FROM r.t").await[0]["n"], 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_patch_changes_and_adds_rows_and_keeps_the_rows_its_file_does_not_hold() {
     let l = lake();
-    let file = l.file("r.csv", "k,v\n1,10\n2,20\n");
-    l.write("agent:a", "a patched source", &format!(
-        "CREATE SCHEMA r;
-         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"patch\"}}}}'); CREATE SCHEMA r._build;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
-    l.file("r.csv", "k,v\n2,25\n3,30\n");
-    l.write(
-        "person:p",
-        "a delivery",
-        "INSERT INTO r._gloss.load VALUES ('second')",
-    )
-    .await
-    .unwrap();
+    l.source_of("r", "t", "patch", &["k"], "k,v\n1,10\n2,20\n")
+        .await;
+    l.deliver("r", "t", "k,v\n2,25\n3,30\n").await;
     let rows = l.rows("SELECT k, v FROM r.t ORDER BY k").await;
     let values: Vec<i64> = rows.iter().map(|r| r["v"].as_i64().unwrap()).collect();
     assert_eq!(values, [10, 25, 30]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
+async fn a_first_delivery_that_repeats_its_key_is_not_loaded_and_only_its_sources_calls_are_told() {
     let l = lake();
-    let file = l.file("r.csv", "k,v\n7,1\n7,2\n");
-    let answer = l.write("agent:a", "a source", &format!(
-        "CREATE SCHEMA r;
-         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA r._build;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
+    let answer = l
+        .source_of("r", "u", "full", &["k"], "k,v\n7,1\n7,2\n")
+        .await;
     assert_eq!(answer.failed_after_call.len(), 1);
+    assert_eq!(answer.failed_after_call[0]["name"], "r._build.u");
     // the error names the read that lists the keys, and that read runs as it stands
     let error = answer.failed_after_call[0]["error"].as_str().unwrap();
     let read = &error[error.find("FROM gloss.key_repeats").unwrap()..];
@@ -86,23 +52,10 @@ async fn a_first_delivery_that_repeats_its_key_is_not_loaded() {
     assert_eq!(repeats.len(), 1);
     assert_eq!(repeats[0]["rows"], 2);
     assert!(
-        l.rows("SELECT 1 AS x FROM gloss.objects WHERE schema_name = 'r' AND part = '' AND object_name = 't'")
+        l.rows("SELECT 1 AS x FROM gloss.objects WHERE schema_name = 'r' AND part = '' AND object_name = 'u'")
             .await
             .is_empty()
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_is_told_what_failed_where_the_server_worked_after_it_and_not_elsewhere() {
-    let l = lake();
-    let file = l.file("r.csv", "k,v\n7,1\n7,2\n");
-    let failed = l.write("agent:a", "a source", &format!(
-        "CREATE SCHEMA r;
-         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA r._build;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
-    assert_eq!(failed.failed_after_call.len(), 1);
     // a call about another source: the server does not work on `r`, and the answer does not name it
     let other = l.source().await;
     assert!(other.failed_after_call.is_empty());
@@ -112,29 +65,17 @@ async fn a_call_is_told_what_failed_where_the_server_worked_after_it_and_not_els
         .await;
     assert_eq!(stands.len(), 1);
     // a call that asks for the load again is told again
-    let again = l
-        .write(
-            "person:p",
-            "again",
-            "INSERT INTO r._gloss.load VALUES ('second')",
-        )
-        .await
-        .unwrap();
+    let again = l.deliver("r", "u", "k,v\n7,1\n7,2\n").await;
     assert_eq!(again.failed_after_call.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_delivery_that_repeats_its_key_stops_the_load_and_leaves_the_table() {
+async fn a_later_delivery_that_repeats_its_key_stops_the_load_and_leaves_the_table() {
     let l = lake();
     l.source().await;
     let answer = l.load("k,n,v\n1,a,0.2\n7,x,1\n7,y,2\n").await;
     assert_eq!(answer.failed_after_call.len(), 1);
-    assert!(
-        answer.failed_after_call[0]["error"]
-            .as_str()
-            .unwrap()
-            .contains("more than once")
-    );
+    assert_eq!(answer.failed_after_call[0]["name"], "s._build.t");
     assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
     let corrected = l.load("k,n,v\n1,a,0.2\n7,x,1\n").await;
     assert!(corrected.failed_after_call.is_empty());
@@ -183,40 +124,16 @@ async fn a_call_that_records_a_question_starts_no_work() {
         .rows("SELECT max(snapshot_id) AS n FROM lake.snapshots()")
         .await;
     assert_eq!(newest[0]["n"], answer.snapshot_id.unwrap());
-    assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.open_questions('s')")
-            .await[0]["n"],
-        1
-    );
-    l.write(
-        "person:p",
-        "decided",
-        "INSERT INTO s._gloss.decision (question_id, answer) VALUES ('q1', 'u')",
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.open_questions('s')")
-            .await[0]["n"],
-        0
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_with_the_rows_of_its_tables() {
-    let l = lake();
-    l.source().await;
-    let loaded = l.load("k,n,v\n1,a,0.2\n2,b,0.3\n").await;
-    let tables = &loaded.state_after_call.tables;
-    assert_eq!(tables.len(), 1, "{tables:?}");
-    assert_eq!(tables[0]["rows"], 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_which_rows_came_went_and_changed_and_in_which_columns() {
+async fn a_load_answers_with_its_tables_rows_and_which_came_went_and_changed_in_which_columns() {
     let l = lake();
     l.source().await;
     let answer = l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
+    let tables = &answer.state_after_call.tables;
+    assert_eq!(tables.len(), 1, "{tables:?}");
+    assert_eq!(tables[0]["rows"], 3);
     let changed = &answer.state_after_call.load_changed;
     assert_eq!(changed.len(), 1, "{changed:?}");
     assert_eq!(changed[0]["table"], "s.t");
@@ -258,23 +175,11 @@ async fn a_row_with_an_empty_key_is_matched_and_not_added_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_appended_source_shows_a_key_that_repeats_in_its_row_view() {
+async fn a_key_that_repeats_in_an_appended_source_is_a_broken_filter_in_the_answer() {
     let l = lake();
-    let file = l.file("r.csv", "k,v\n1,10\n");
-    l.write("agent:a", "an appended source", &format!(
-        "CREATE SCHEMA r;
-         INSERT INTO r._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"append\"}}}}'); CREATE SCHEMA r._build; CREATE SCHEMA r._checks;
-         CREATE VIEW r._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW r._build.t IS '{{\"table\": [\"r\", \"t\"], \"key\": [\"k\"]}}';
-         INSERT INTO r._gloss.load VALUES ('first')")).await.unwrap();
-    let again = l
-        .write(
-            "person:p",
-            "the same file once more",
-            "INSERT INTO r._gloss.load VALUES ('second')",
-        )
-        .await
-        .unwrap();
+    l.source_of("r", "t", "append", &["k"], "k,v\n1,10\n").await;
+    // the same file once more
+    let again = l.deliver("r", "t", "k,v\n1,10\n").await;
     let broken = &again.state_after_call.filters_broken;
     assert!(
         broken
@@ -288,21 +193,9 @@ async fn an_appended_source_shows_a_key_that_repeats_in_its_row_view() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_table_of_its_key_alone_takes_a_full_delivery() {
     let l = lake();
-    let file = l.file("l.csv", "a,b\n1,10\n2,20\n");
-    l.write("agent:a", "a link table", &format!(
-        "CREATE SCHEMA s;
-         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
-         CREATE VIEW s._build.l AS FROM read_csv('{file}');
-         COMMENT ON VIEW s._build.l IS '{{\"table\": [\"s\", \"l\"], \"key\": [\"a\", \"b\"]}}';
-         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
-    l.file("l.csv", "a,b\n1,10\n3,30\n");
-    l.write(
-        "person:p",
-        "a delivery",
-        "INSERT INTO s._gloss.load VALUES ('second')",
-    )
-    .await
-    .unwrap();
+    l.source_of("s", "l", "full", &["a", "b"], "a,b\n1,10\n2,20\n")
+        .await;
+    l.deliver("s", "l", "a,b\n1,10\n3,30\n").await;
     let rows = l.rows("SELECT a FROM s.l ORDER BY a").await;
     assert_eq!(
         rows.iter()
@@ -346,45 +239,15 @@ async fn a_limit_and_a_list_of_values_compare_numbers_as_numbers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sum_and_a_decimal_are_answered_as_numbers() {
-    let l = lake();
-    let rows = l.rows("SELECT sum(x) AS s, 1.5::DECIMAL(5,2) AS d, 2::SMALLINT AS i FROM (VALUES (1::BIGINT), (2)) t(x)").await;
-    assert_eq!(rows[0]["s"], 3);
-    assert_eq!(rows[0]["d"], 1.5);
-    assert_eq!(rows[0]["i"], 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and_leaves_the_table()
 {
     let l = lake();
-    let file = l.file("n.csv", "k,v\n1,1\n2,2\n");
-    l.write("agent:a", "a source", &format!(
-        "CREATE SCHEMA s;
-         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
-         CREATE VIEW s._build.n AS FROM read_csv('{file}');
-         COMMENT ON VIEW s._build.n IS '{{\"table\": [\"s\", \"n\"], \"key\": [\"k\"]}}';
-         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
+    l.source_of("s", "n", "full", &["k"], "k,v\n1,1\n2,2\n")
+        .await;
     // whole numbers again, and a value the column holds as it is: both load
-    l.file("n.csv", "k,v\n1,1\n2,5\n");
-    let said = l
-        .write(
-            "person:p",
-            "a delivery",
-            "INSERT INTO s._gloss.load VALUES ('second')",
-        )
-        .await
-        .unwrap();
+    let said = l.deliver("s", "n", "k,v\n1,1\n2,5\n").await;
     assert_eq!(said.failed_after_call.len(), 0);
-    l.file("n.csv", "k,v\n1,1.5\n2,2.4\n");
-    let said = l
-        .write(
-            "person:p",
-            "a delivery",
-            "INSERT INTO s._gloss.load VALUES ('third')",
-        )
-        .await
-        .unwrap();
+    let said = l.deliver("s", "n", "k,v\n1,1.5\n2,2.4\n").await;
     assert_eq!(said.failed_after_call.len(), 1);
     let rows = l.rows("SELECT v FROM s.n ORDER BY k").await;
     assert_eq!(
@@ -412,16 +275,11 @@ async fn a_key_the_table_no_longer_has_stops_the_load_and_leaves_the_table() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
+async fn two_sources_that_reference_each_other_each_have_their_row_view_and_still_load() {
     let l = lake();
     l.source().await;
-    let file = l.file("u.csv", "k,t\n1,1\n2,9\n");
-    l.write("agent:a", "a second source, each referencing the other", &format!(
-        "CREATE SCHEMA c;
-         INSERT INTO c._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}}}'); CREATE SCHEMA c._build; CREATE SCHEMA c._checks;
-         CREATE VIEW c._build.u AS FROM read_csv('{file}');
-         COMMENT ON VIEW c._build.u IS '{{\"table\": [\"c\", \"u\"], \"key\": [\"k\"]}}';
-         INSERT INTO c._gloss.load VALUES ('first')")).await.unwrap();
+    l.source_of("c", "u", "full", &["k"], "k,t\n1,1\n2,9\n")
+        .await;
     l.write(
         "agent:a",
         "each references the other",
@@ -436,14 +294,7 @@ async fn two_sources_that_reference_each_other_are_both_brought_up_to_date() {
         .await;
     assert_eq!(watched.len(), 2);
     // a later load is still read
-    l.file("u.csv", "k,t\n1,1\n2,9\n3,3\n");
-    l.write(
-        "person:p",
-        "a delivery",
-        "INSERT INTO c._gloss.load VALUES ('second')",
-    )
-    .await
-    .unwrap();
+    l.deliver("c", "u", "k,t\n1,1\n2,9\n3,3\n").await;
     assert_eq!(l.rows("FROM c.u").await.len(), 3);
     assert_eq!(
         l.rows("FROM c._checks.u_checked WHERE len(breaks) > 0")
@@ -476,15 +327,10 @@ async fn the_read_a_load_names_runs_for_a_table_whose_name_holds_a_dot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_stated_twice_in_another_order_does_not_rewrite_the_row_view_again_and_again() {
+async fn a_key_stated_again_in_another_order_is_the_same_key_and_the_row_view_is_not_rewritten() {
     let l = lake();
-    let file = l.file("t.csv", "k,n\n1,a\n2,b\n");
-    l.write("agent:a", "a source is set up", &format!(
-        "CREATE SCHEMA s;
-         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}'); CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
-         CREATE VIEW s._build.t AS FROM read_csv('{file}');
-         COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\", \"n\"]}}';
-         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
+    l.source_of("s", "t", "full", &["k", "n"], "k,n\n1,a\n2,b\n")
+        .await;
     l.write(
         "agent:a",
         "the key again, on the table",

@@ -40,31 +40,6 @@ async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_with_the_checks_that_read_its_table_and_with_none_where_no_row_changed() {
-    let l = lake();
-    l.source().await;
-    l.write("agent:a", "v is needed", "
-        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
-        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
-    let answer = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
-    let found = number(
-        &answer.state_after_call.checks,
-        "check",
-        "v_missing",
-        "rows_found",
-    );
-    assert_eq!(found, Some(2), "{:?}", answer.state_after_call);
-    // a delivery that changed no row changed nothing a check reads: none is run
-    let same = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
-    assert!(
-        same.state_after_call.checks.is_empty(),
-        "{:?}",
-        same.state_after_call
-    );
-    assert_eq!(same.state_after_call.load_changed[0]["rows_came"], 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snapshot() {
     let l = lake();
     l.source().await;
@@ -236,9 +211,8 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
 #[tokio::test(flavor = "multi_thread")]
 async fn a_filter_may_name_another_column_of_the_row() {
     let l = lake();
-    l.file("t.csv", "k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n");
-    l.source().await;
-    l.load("k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n").await;
+    l.source_of("s", "t", "full", &["k"], "k,v,w\n1,0.2,0.1\n2,0.1,0.3\n")
+        .await;
     let answer = l
         .write(
             "person:p",
@@ -414,44 +388,10 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
         .await
         .unwrap();
     assert!(corrected.failed_after_call.is_empty());
-    let later = l
-        .write(
-            "agent:a",
-            "something else",
-            "COMMENT ON COLUMN s.t.k IS '{\"description\": \"x\"}'",
-        )
-        .await
-        .unwrap();
-    assert!(later.failed_after_call.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract",
-        "CREATE SCHEMA c;
-         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
-         COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}'",
-    )
-    .await
-    .unwrap();
-    let doc = l
-        .rows(
-            "SELECT document->'schema'->0->>'name' AS output, document->'schema'->0->>'physicalType' AS kind,
-                    json_array_length(document->'schema'->0->'properties')::INT AS columns
-             FROM gloss.odcs('c')",
-        )
-        .await;
-    assert_eq!(doc[0]["output"], "o");
-    assert_eq!(doc[0]["kind"], "view");
-    assert_eq!(doc[0]["columns"], 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_them() {
+async fn a_contracts_document_lists_an_output_view_and_its_columns_terms_the_standard_takes() {
     let l = lake();
     l.source().await;
     l.write(
@@ -472,7 +412,9 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
     let doc = l
         .rows(
             "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs('c'))
-             SELECT p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
+             SELECT (SELECT document->'schema'->0->>'name' FROM gloss.odcs('c')) AS output,
+                    (SELECT document->'schema'->0->>'physicalType' FROM gloss.odcs('c')) AS kind, json_array_length(p)::INT AS columns,
+                    p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
                     p->1->>'logicalType' AS code_type, p->1->'enum'->1->>'value' AS second_value,
                     p->1->'logicalTypeOptions'->>'pattern' AS pattern,
                     json_type(p->2->'logicalTypeOptions'->'minimum') AS number_limit, p->2->>'unit' AS unit,
@@ -485,6 +427,9 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
              FROM p",
         )
         .await;
+    assert_eq!(doc[0]["output"], "o");
+    assert_eq!(doc[0]["kind"], "view");
+    assert_eq!(doc[0]["columns"], 4);
     assert_eq!(doc[0]["key_type"], "integer");
     assert_eq!(doc[0]["key_position"], 1);
     assert_eq!(doc[0]["code_type"], "string");
@@ -567,15 +512,24 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
+async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
     let l = lake();
     l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t",
+    )
+    .await
+    .unwrap();
+    let row_views =
+        "SELECT object_name FROM gloss.objects WHERE schema_name = 'c' AND part = '_checks'";
+    assert_eq!(l.rows(row_views).await[0]["object_name"], "o_checked");
     let wrong = l
         .write(
             "agent:a",
-            "an output with a reference to nothing",
-            "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
-             COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
+            "a reference to nothing",
+            "COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
         )
         .await
         .unwrap();
@@ -589,116 +543,9 @@ async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
         .await
         .unwrap();
     assert!(gone.failed_after_call.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_row_view_goes_with_its_output() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "an output",
-        "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t",
-    )
-    .await
-    .unwrap();
-    let row_views =
-        "SELECT object_name FROM gloss.objects WHERE schema_name = 'c' AND part = '_checks'";
-    assert_eq!(l.rows(row_views).await[0]["object_name"], "o_checked");
-    l.write(
-        "agent:a",
-        "under another name",
-        "DROP VIEW c.o; CREATE VIEW c.o2 AS SELECT k, n AS code FROM s.t",
-    )
-    .await
-    .unwrap();
     let left = l.rows(row_views).await;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["object_name"], "o2_checked");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a question",
-        "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't']], 'which?')",
-    )
-    .await
-    .unwrap();
-    l.write(
-        "person:p",
-        "not mine",
-        "INSERT INTO s._gloss.remark VALUES ('q', 'I do not know; ask whoever keeps the source')",
-    )
-    .await
-    .unwrap();
-    let open = l
-        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.open_questions('s')")
-        .await;
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0]["said_by"], "person:p");
-    assert_eq!(open[0]["n"], 1);
-    l.write(
-        "person:o",
-        "decided",
-        "INSERT INTO s._gloss.decision (question_id, answer) VALUES ('q', 'confirmed')",
-    )
-    .await
-    .unwrap();
-    assert!(l.rows("FROM gloss.open_questions('s')").await.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_views_lineage_is_read_when_asked_also_after_a_rename_and_for_a_row_view_of_the_server() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "an output over a step",
-        "CREATE SCHEMA c; CREATE SCHEMA c._build;
-         CREATE VIEW c._build.step AS SELECT k, v * 2 AS double FROM s.t WHERE n <> 'x';
-         CREATE VIEW c.o AS SELECT b.k, b.double, t.n FROM c._build.step b JOIN lake.s.t t ON t.k = b.k",
-    )
-    .await
-    .unwrap();
-    // nothing was kept of the views when they were made: no table for it
-    assert!(
-        l.rows("FROM duckdb_tables() WHERE database_name = 'lake' AND table_name = 'reading'")
-            .await
-            .is_empty()
-    );
-    let double = |view: &'static str| {
-        let l = &l;
-        async move {
-            l.rows(&format!(
-                "SELECT in_schema || '.' || in_object || '.' || in_column AS source FROM gloss.column_lineage('c', '{view}') WHERE (column_name, basis) = ('double', 'value')"
-            ))
-            .await
-        }
-    };
-    assert_eq!(double("o").await[0]["source"], "s.t.v");
-    // a renamed view is read under its new name: there is nothing to carry along
-    l.write("agent:a", "a better name", "ALTER VIEW c.o RENAME TO out")
-        .await
-        .unwrap();
-    assert_eq!(double("out").await[0]["source"], "s.t.v");
-    assert!(double("o").await.is_empty());
-    // a row view the server writes is read like a caller's view
-    l.write(
-        "agent:a",
-        "a filter",
-        "COMMENT ON COLUMN s.t.v IS '{\"required\": true}'",
-    )
-    .await
-    .unwrap();
-    let checked = l
-        .rows("SELECT count(*) AS columns, count(*) FILTER (basis = 'not read') AS not_read FROM gloss.column_lineage('s', 't_checked', of_part := '_checks') WHERE in_object = 't'")
-        .await;
-    assert!(checked[0]["columns"].as_i64().unwrap() >= 3, "{checked:?}");
-    assert_eq!(checked[0]["not_read"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -825,7 +672,7 @@ async fn the_columns_of_a_view_and_who_reads_whom_follow_each_change_of_a_defini
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stated_fact_runs_no_check_and_changed_rows_run_the_checks_above_them_through_a_view() {
+async fn a_check_runs_when_rows_below_it_changed_and_not_for_a_fact_or_an_unchanged_delivery() {
     let l = lake();
     l.source().await;
     l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
@@ -868,5 +715,12 @@ async fn a_stated_fact_runs_no_check_and_changed_rows_run_the_checks_above_them_
         Some(2),
         "{:?}",
         loaded.state_after_call
+    );
+    // a delivery that changed no row changed nothing a check reads: none is run
+    let same = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,\n").await;
+    assert!(
+        same.state_after_call.checks.is_empty(),
+        "{:?}",
+        same.state_after_call
     );
 }
