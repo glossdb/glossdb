@@ -170,7 +170,7 @@ The skills, the served page and the vocabulary are the product as much as the co
   in a run shows a general frame that is missing, and that frame is what gets written.
 - A function ships only with a measured case for it; otherwise a skill teaches it.
 - `../glossval` is ours to use and extend (runners for this product:
-  `evals/tools/lake_*.py`). **Rotate the data**: a change to what agents read is
+  `tools/*.py`, one per kind of case). **Rotate the data**: a change to what agents read is
   confirmed on at least two corpora of unrelated lines of business that were not
   looked at while it was written, and not the pair of the round before; the plan
   records which. A generated case whose faults we chose never confirms alone.
