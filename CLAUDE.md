@@ -147,8 +147,10 @@ polyglot-sql, never from rules on its text.
 One user, one process. Nothing is built for calls at the same moment
 or for several processes: no queue, no lock, no retry of ours. The
 engine keeps connections apart and its error is the answer. Access
-control and the actor model come later, as a design of their own; no
-partial step and no caution of that kind now.
+control (grants, authentication, who is allowed to do what) comes later,
+as a design of its own; no partial step and no caution of that kind now.
+Who acts, a person, an agent or the server, and what a person's word
+counts for is not postponed: it is designed like anything else.
 
 Where a case is not designed, the engine's error or a red result stands:
 rather an error than a more complicated core.

@@ -267,4 +267,4 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    no measurement is stored. Filters are per row of one table.
 7. ODCS is for people too. The served context tells an agent to run a check's query
    before adding it. OpenTelemetry for logs and traces.
-8. Access control and the actor model later; no partial steps now.
+8. Access control later; no partial steps now. Who acts and what a person's word counts for is not part of that.
