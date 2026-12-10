@@ -92,6 +92,9 @@ struct Column {
 /// contract gets its part for the metadata about it, so the statements after this one may write there. A view
 /// is read, to see that its lineage can be read later; nothing of the reading is kept. `Err` holds why a view could
 /// not be read.
+// FIXME: the two readings are of two texts. Here polyglot reads its own rendering of the caller's query; the model
+// reads the text DuckDB printed and DuckLake stored. A view could be accepted here and not be read there, or the
+// other way round; none was found. To settle: read the engine's text of the view here, inside the transaction.
 // TODO: polyglot-sql reads a new view twice, here to accept it and after the commit for the model (`model/columns`,
 // about 1 ms each). The reading here could be kept, in memory or a cache, and handed to the model.
 fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Error> {
