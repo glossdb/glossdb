@@ -114,8 +114,8 @@ The product and nothing else.
 | `crates/core` | a call, writing or reading; a statement read at the door; the server's work after a writing call; the answer |
 | `crates/core/sql` | every statement of ours, in `.sql` files: the vocabulary, the metadata's tables per schema, the views and macros, one file per step |
 | `crates/core/tests` | the walk: one test per scenario of the design |
-| `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the instructions every client loads (`src/instructions.md`) |
-| `skills/` | the product skills served to agents, one per job; `skills/explore/reference.md` is what they look up |
+| `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the instructions every client loads (`src/instructions.md`), the resource agents look things up in (`src/reference.md`) |
+| `skills/` | the product skills served to agents, one per job |
 | `kits/` | skills for a line of business, served only where a server is started with `--skills kits` |
 | `target/spike`, `target/design` | spikes and drafts; free, not committed |
 

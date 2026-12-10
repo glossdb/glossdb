@@ -77,7 +77,8 @@ extension) and readable as a resource at `skill://<name>/SKILL.md`. A
 skill does not teach data engineering: it says where each part of the
 trade goes here and what the lake answers. What to look up (statements,
 reads, the answer's fields) is
-[`skill://explore/reference.md`](skills/explore/reference.md):
+the resource [`doc://glossdb/reference.md`](crates/server/src/reference.md).
+The skills:
 
 | Skill | The job |
 |---|---|

@@ -26,4 +26,4 @@ something found that stays in your report alone.
 
 Skills: `explore` (a lake or a source you do not know), `agree` (a contract with its owner), `build` (an output to
 a contract), `reload` (a new delivery), `audit` (how a figure came about). Statements, reads and the answer's
-fields, to look up: `skill://explore/reference.md`.
+fields, to look up: the resource `doc://glossdb/reference.md`.

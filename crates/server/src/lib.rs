@@ -27,7 +27,7 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::json;
 
-pub use mcp::LakeMcp;
+pub use mcp::{LakeMcp, REFERENCE, REFERENCE_URI};
 pub use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// What every caller is named while the interfaces are served open.

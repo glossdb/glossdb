@@ -19,6 +19,10 @@ use glossdb_core::Lake;
 
 use crate::{Caller, card, wire};
 
+/// What an agent looks things up in: a resource, not a skill.
+pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
+pub const REFERENCE: &str = include_str!("reference.md");
+
 /// What every client loads in every session. Claude Code cuts it at 4,096 characters.
 const INSTRUCTIONS: &str = include_str!("instructions.md");
 
@@ -262,6 +266,12 @@ impl ServerHandler for LakeMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
         let mut resources = vec![
+            Resource::new(REFERENCE_URI, "reference")
+                .with_description(
+                    "To look up: each call and its answer, the layout, the vocabulary, every read with its columns.",
+                )
+                .with_mime_type("text/markdown")
+                .with_size(REFERENCE.len() as u64),
             Resource::new(card::ASK_URI, "questions")
                 .with_description("The card a person answers the open questions in.")
                 .with_mime_type(card::APP_MIME),
@@ -306,6 +316,12 @@ impl ServerHandler for LakeMcp {
             return Ok(ReadResourceResult::new(vec![
                 ResourceContents::text(card::page(None), request.uri)
                     .with_mime_type(card::APP_MIME),
+            ])
+            .into());
+        }
+        if request.uri == REFERENCE_URI {
+            return Ok(ReadResourceResult::new(vec![
+                ResourceContents::text(REFERENCE, request.uri).with_mime_type("text/markdown"),
             ])
             .into());
         }

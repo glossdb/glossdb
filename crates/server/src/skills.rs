@@ -5,34 +5,13 @@ use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
-/// The core's skills, each by its name with its files. The reference to look things up in is a file of `explore`.
-const CORE: [(&str, &[(&str, &str)]); 5] = [
-    (
-        "explore",
-        &[
-            ("SKILL.md", include_str!("../../../skills/explore/SKILL.md")),
-            (
-                "reference.md",
-                include_str!("../../../skills/explore/reference.md"),
-            ),
-        ],
-    ),
-    (
-        "agree",
-        &[("SKILL.md", include_str!("../../../skills/agree/SKILL.md"))],
-    ),
-    (
-        "build",
-        &[("SKILL.md", include_str!("../../../skills/build/SKILL.md"))],
-    ),
-    (
-        "reload",
-        &[("SKILL.md", include_str!("../../../skills/reload/SKILL.md"))],
-    ),
-    (
-        "audit",
-        &[("SKILL.md", include_str!("../../../skills/audit/SKILL.md"))],
-    ),
+/// The core's skills, each by its name.
+const CORE: [(&str, &str); 5] = [
+    ("explore", include_str!("../../../skills/explore/SKILL.md")),
+    ("agree", include_str!("../../../skills/agree/SKILL.md")),
+    ("build", include_str!("../../../skills/build/SKILL.md")),
+    ("reload", include_str!("../../../skills/reload/SKILL.md")),
+    ("audit", include_str!("../../../skills/audit/SKILL.md")),
 ];
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -60,12 +39,10 @@ pub fn catalog(
     if root.exists() {
         std::fs::remove_dir_all(root)?;
     }
-    for (name, files) in CORE {
+    for (name, text) in CORE {
         let folder = root.join(name);
         std::fs::create_dir_all(&folder)?;
-        for (file, text) in files {
-            std::fs::write(folder.join(file), text)?;
-        }
+        std::fs::write(folder.join("SKILL.md"), text)?;
     }
     for folder in added {
         copy(folder, root).map_err(|e| {
@@ -113,6 +90,5 @@ mod tests {
             ["agree", "audit", "build", "explore", "extra", "reload"]
         );
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
-        assert!(core.read_resource("skill://explore/reference.md").is_some());
     }
 }
