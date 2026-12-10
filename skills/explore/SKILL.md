@@ -33,12 +33,14 @@ Read before you load. Another session may have done the work.
 
 ```sql read
 SELECT schema_name, part, object_name, kind FROM gloss.objects WHERE schema_name <> 'gloss' AND part <> '_gloss';
+SELECT object_name, column_name, column_type FROM gloss.columns WHERE schema_name = '<source>' AND part = '' ORDER BY object_name, column_order;
 SELECT part, object_name, column_name, property, value, author, reason, basis FROM gloss.facts('<source>');
 FROM gloss.checks('<source>');
 FROM gloss.open_questions('<source>');
 ```
 
-The first read names the sources and contracts there are. What is stated about one,
+The first read names the sources and contracts there are, the second the columns of one
+with their types, tables and views alike. What is stated about one,
 its open questions and its decisions are asked for by its name, one source at a time:
 the facts with `object_name` `''` are those on the source itself.
 

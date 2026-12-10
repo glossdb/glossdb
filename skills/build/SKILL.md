@@ -90,7 +90,10 @@ Everything has its place:
    wrong or missing; `minor`, it is untidy and no figure changes. It is the owner's
    to set. Until they did, it is your assumption.
 5. **Read each call's answer.** `state_after_call` is the state of what the call
-   touched. A check that finds rows is a fault in the data or a rule that is wrong.
+   changed: rows of a table changed, so its filters and every check above it ran; a
+   check was made, so it ran; a view was made, so nothing was read. An output is
+   proven by reading it and by its checks, not by having been created. A check that
+   finds rows is a fault in the data or a rule that is wrong.
    Which, you say with the rows, and a person decides where a result they rely on
    changes. Do not change a rule to make it green.
 6. **State what you assume, and ask what the data cannot settle** (the page, "What

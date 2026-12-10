@@ -47,6 +47,9 @@ The answer is the state of the contract on this delivery, computed now:
 - `checks`, `filters_broken`: what was promised and does not hold in this delivery.
 - `views_broken`: an output the engine no longer accepts.
 
+A column that changed in the delivery: `gloss.column_impact('<source>', '<table>',
+'<column>')` says which outputs carry it and whose rows it decides, before you report.
+
 ## What was promised and does not hold
 
 A red check or a broken filter measures a rule someone stated. What it rests on says

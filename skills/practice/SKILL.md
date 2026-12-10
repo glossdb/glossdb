@@ -389,6 +389,11 @@ A source delivers `full`, `patch` or `append` (the page, "A source"). After each
 - **The shape**: a new column is added by the server; a column that is gone shows in
   `gloss.broken_views('<contract>')`; a type that no longer fits stops the load. Each is a finding
   for the steward.
+- **Impact, before you change something others read**: `gloss.downstream('<source>',
+  '<table>')` lists every view above a table, and `gloss.column_impact('<source>',
+  '<table>', '<column>')` the output columns made from one column and the views whose
+  rows it decides. A change to a column, to its meaning or to a fact assumed about it
+  concerns each of them and their owners.
 - **What changed, by period.** New rows belong to the new period. Rows that changed
   in a period long closed mean the source restated its past: say which periods.
 
