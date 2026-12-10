@@ -55,7 +55,7 @@ Opening the lake fills the model: about 330 ms here, of which 320 ms is the engi
 binding all 363 views once. No call pays for it. After a commit that moved a definition,
 the views above the change are bound again (about 1 ms each).
 
-| Read | Before | Now, first call of a process | Now, later |
+| Read | Before | Now |
 |---|---|---|
 | `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
 | `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
