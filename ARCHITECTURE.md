@@ -43,8 +43,9 @@ DuckLake's record of the call's snapshot names the tables and views that came, w
 were defined or got rows. With the server's model of who reads whom this gives the
 sources and contracts the call concerns: those it touched and those of the views above.
 Their facts are read once, each schema by its name. From them: the tables to fill (a
-source's when a load was asked for or its build view was defined; a contract's when
-its build view was defined or reads something the call reached), ordered so that a
+source's when a load was asked for or its build view came, new or with a new text; a
+contract's when its build view came or reads something the call reached; a view with
+something stated on it and no table yet counts as come), ordered so that a
 table is filled after the tables its view reads; then the row views to write, where a
 table has none or its stated filters give another text. The tables are one
 transaction, the row views a second. A step the engine refuses is stored as that

@@ -3,14 +3,18 @@
 -- `full` (the whole table), `patch` (new and changed rows) or `append` (new rows).
 CREATE OR REPLACE TEMP TABLE _gloss_target AS
 WITH f AS (SELECT schema_name, part, object_name, max(value) FILTER (property = 'table') AS t, max(value) FILTER (property = 'key') AS k
-           FROM _gloss_fact WHERE column_name = '' AND object_name <> '' GROUP BY ALL)
-SELECT f.schema_name, f.part, f.object_name,
-       CASE WHEN json_array_length(f.t) = 2 THEN [f.t->>0, '', f.t->>1] ELSE TRY_CAST(f.t AS VARCHAR[]) END AS target,
-       CASE WHEN json_type(f.k) = 'ARRAY' AND json_array_length(f.k) > 0 THEN TRY_CAST(f.k AS VARCHAR[]) END AS key,
-       coalesce(s.value->>'delivery', 'full') AS delivery, s.value IS NOT NULL AS source,
-       EXISTS (FROM _gloss_touched t WHERE t.defined AND (t.schema_name, t.part, t.object_name) = (f.schema_name, f.part, f.object_name)) AS defined
-FROM f LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = f.schema_name
-WHERE json_type(f.t) = 'ARRAY' AND json_array_length(f.t) IN (2, 3);
+           FROM _gloss_fact WHERE column_name = '' AND object_name <> '' GROUP BY ALL),
+v AS (SELECT f.schema_name, f.part, f.object_name,
+             CASE WHEN json_array_length(f.t) = 2 THEN [f.t->>0, '', f.t->>1] ELSE TRY_CAST(f.t AS VARCHAR[]) END AS target,
+             CASE WHEN json_type(f.k) = 'ARRAY' AND json_array_length(f.k) > 0 THEN TRY_CAST(f.k AS VARCHAR[]) END AS key,
+             coalesce(s.value->>'delivery', 'full') AS delivery, s.value IS NOT NULL AS source
+      FROM f LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = f.schema_name
+      WHERE json_type(f.t) = 'ARRAY' AND json_array_length(f.t) IN (2, 3))
+-- `asked`: the call asks for the table anew. Its view came (it is new or has a new text), or something was stated
+-- on the view and the table is not there yet. What is stated on a view whose table stands asks for nothing.
+SELECT v.*, coalesce(t.came OR (t.defined AND x.object_id IS NULL), false) AS asked
+FROM v LEFT JOIN _gloss_touched t USING (schema_name, part, object_name)
+       LEFT JOIN gloss.objects x ON [x.schema_name, x.part, x.object_name] = v.target;
 -- 2. What the call reaches: what it touched, the tables a load fills, the views that read either, the tables those fill.
 CREATE OR REPLACE TEMP TABLE _gloss_reach AS
 WITH RECURSIVE reach(schema_name, part, object_name) AS (
@@ -23,13 +27,13 @@ WITH RECURSIVE reach(schema_name, part, object_name) AS (
     UNION ALL SELECT v.target[1], v.target[2], v.target[3] FROM _gloss_target v
     WHERE (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name)) x)
 FROM reach;
--- 3. Which are due. A source's table is read from its files when a load was asked for, or when its build view was
--- defined in the call; what was appended stays: a changed build view appends nothing again, the next load reads
--- through it. A contract's table is built when its build view was defined in the call or the call reaches it.
+-- 3. Which are due. A source's table is read from its files when a load was asked for, or when the call asks for
+-- the table anew; what was appended stays: a changed build view appends nothing again, the next load reads
+-- through it. A contract's table is built when the call asks for it anew or reaches it.
 CREATE OR REPLACE TEMP TABLE _gloss_due AS
-SELECT v.* EXCLUDE (defined) FROM _gloss_target v
-WHERE CASE WHEN v.source THEN v.schema_name IN (FROM _gloss_loaded) OR (v.defined AND v.delivery <> 'append')
-           ELSE v.defined OR (v.schema_name, v.part, v.object_name) IN (FROM _gloss_reach) END;
+SELECT v.* EXCLUDE (asked) FROM _gloss_target v
+WHERE CASE WHEN v.source THEN v.schema_name IN (FROM _gloss_loaded) OR (v.asked AND v.delivery <> 'append')
+           ELSE v.asked OR (v.schema_name, v.part, v.object_name) IN (FROM _gloss_reach) END;
 -- 4. The order: a table is filled after every table its view reads, through any views, that is filled here too:
 -- the more of them, the later.
 CREATE OR REPLACE TEMP TABLE _gloss_build AS

@@ -431,3 +431,35 @@ async fn a_key_stated_again_in_another_order_is_the_same_key_and_the_row_view_is
     }
     assert_eq!(l.rows(versions).await[0]["n"], before);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn something_stated_on_a_build_view_reads_no_file() {
+    let l = lake();
+    l.source().await;
+    // the file changes and nobody asks for a load
+    l.file("t.csv", "k,n,v\n1,a,0.2\n9,z,0.9\n");
+    for stated in [
+        "COMMENT ON VIEW s._build.t IS '{\"table\": [\"s\", \"t\"], \"key\": [\"k\"], \"description\": \"d\"}'",
+        "COMMENT ON COLUMN s._build.t.n IS '{\"description\": \"d\"}'",
+    ] {
+        let said = l.write("agent:a", "stated", stated).await.unwrap();
+        assert!(
+            said.state_after_call.load_changed.is_empty(),
+            "{:?}",
+            said.state_after_call
+        );
+        assert_eq!(l.rows("FROM s.t").await.len(), 3);
+    }
+    // the view written anew is a new way to read the file: the table is read through it
+    l.write(
+        "agent:a",
+        "one column fewer",
+        &format!(
+            "CREATE OR REPLACE VIEW s._build.t AS SELECT k, n FROM read_csv('{}')",
+            l.file("t.csv", "k,n,v\n1,a,0.2\n9,z,0.9\n")
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("FROM s.t").await.len(), 2);
+}

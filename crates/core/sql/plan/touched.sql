@@ -1,5 +1,6 @@
 -- What the snapshots after `since` touched, by DuckLake's record of them: each table and view that came, whose
--- definition changed (`defined`: its text, its columns or a comment on it) or whose rows changed (`rows_changed`).
+-- definition changed (`defined`: its text, its columns or a comment on it; `came`: it is new or has a new text) or
+-- whose rows changed (`rows_changed`).
 -- A view that came gives other rows than whatever had its name before: a replaced output counts as rows changed.
 -- Read once after the caller's commit, for the plan, and once after the server's work, for the answer.
 SET VARIABLE base = (SELECT id FROM lake.current_snapshot());
@@ -10,7 +11,7 @@ WITH ids AS (
   FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id > getvariable('since'))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered') GROUP BY 1)
 SELECT o.object_id, o.kind, o.schema_name, o.part, o.object_name,
-       o.snapshot_id > getvariable('since') OR coalesce(i.altered, false) AS defined, coalesce(i.rows_changed, false) OR (o.kind = 'view' AND o.snapshot_id > getvariable('since')) AS rows_changed
+       o.snapshot_id > getvariable('since') AS came, o.snapshot_id > getvariable('since') OR coalesce(i.altered, false) AS defined, coalesce(i.rows_changed, false) OR (o.kind = 'view' AND o.snapshot_id > getvariable('since')) AS rows_changed
 FROM gloss.objects o LEFT JOIN ids i USING (object_id)
 WHERE o.schema_name <> 'gloss' AND (o.snapshot_id > getvariable('since') OR i.object_id IS NOT NULL);
 -- The sources a load was asked for: an insert into `<source>._gloss.load` is in a snapshot's record like any other.
