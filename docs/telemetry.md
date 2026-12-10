@@ -51,9 +51,10 @@ each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of 
 "Before" is the code before the server kept a model (the graph worked out per question,
 a view's columns asked from the engine by every read, passes after a call).
 
-Opening the lake fills the model: about 330 ms here, of which 320 ms is the engine
-binding all 363 views once. No call pays for it. After a commit that moved a definition,
-the views above the change are bound again (about 1 ms each).
+Opening the lake fills the model: about 0.6 s here, of which 320 ms is the engine
+binding all 363 views once and about 300 ms polyglot-sql reading them for their column
+edges (6,960 rows). No call pays for it. After a commit that moved a definition,
+the views above the change are bound and read again (about 1 ms each for either).
 
 | Read | Before | Now |
 |---|---|---|
@@ -65,14 +66,14 @@ the views above the change are bound again (about 1 ms each).
 | `gloss.contract` | 392 ms | 78 ms |
 | `gloss.odcs` (a document of 140,000 characters) | 364 ms | 94 ms |
 | `gloss.broken_views` of a contract | 36 ms | 13 ms |
-| `gloss.column_lineage` of an output over six sources | 66 ms | 40 ms |
-| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 174 ms |
-| `gloss.column_impact` of a source table's column | 357 ms | 284 ms |
+| `gloss.column_lineage` of an output over six sources | 66 ms | 9 ms |
+| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 9 ms |
+| `gloss.column_impact` of a source table's column | 357 ms | 8 ms |
 
 The answers are the same rows as before (lineage and impact compared by a checksum of
 every row). `gloss.checks` is slower than before: it is read from the facts of its
 schema now, one definition, where it had a read of its own.
-What is left in the lineage reads is polyglot-sql analysing the views on the way.
+The lineage reads no longer run polyglot-sql: they follow the model's column edges.
 
 | Writing call | Before | Now |
 |---|---|---|
@@ -92,7 +93,8 @@ On a generated lake of 10,000 views in ten layers (a spike, 10 December): fillin
 edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
 binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
 start of the server on such a lake is of the order of a minute, and a changed column under 2,661
-views about 2.7 s, once. Accepted as rare (the lead, 10 December).
+views about 2.7 s, once, and about as much again for polyglot-sql reading them (estimated
+from 1 ms a view, not run). Accepted as rare (the lead, 10 December).
 
 ## The stack
 

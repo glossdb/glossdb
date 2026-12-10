@@ -92,6 +92,8 @@ struct Column {
 /// contract gets its part for the metadata about it, so the statements after this one may write there. A view
 /// is read, to see that its lineage can be read later; nothing of the reading is kept. `Err` holds why a view could
 /// not be read.
+// TODO: polyglot-sql reads a new view twice, here to accept it and after the commit for the model (`model/columns`,
+// about 1 ms each). The reading here could be kept, in memory or a cache, and handed to the model.
 fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Error> {
     match made {
         door::Made::Schema(schema) => {

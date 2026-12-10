@@ -163,7 +163,7 @@ A top-level schema is a source or a data contract. Say which in its
   the engine has no place for: what is stated on the schema itself (`schema_comment`),
   its loads (`load`), the questions about it and their answers (`question`, `decision`,
   `remark`), and what the server did for it (`result`). What a view reads,
-  column by column, is not kept there: `gloss.column_lineage` works it out when you ask. The server adds it in
+  column by column, is not kept there: the server keeps it in memory, and `gloss.column_lineage` reads it. The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
   Each of these tables is read like any other, `<schema>._gloss.<table>`, with
@@ -411,7 +411,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.upstream('<schema>', '<view>')`: everything a view reads, through every view between, down to the tables; `distance` 1 is what its text names. For a view in a part add `of_part := '_checks'` | `schema_name, part, object_name, kind, distance, object_id` |
 | `gloss.downstream('<schema>', '<table or view>')`: everything that reads it, through every view between | `schema_name, part, object_name, kind, distance, object_id` |
 | `gloss.unspecified('<schema>')`: what of the model nobody stated yet | `schema_name, object_name, column_name, property` |
-| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from, worked out when you read it. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row with `basis` `not read` names a view on the way, or a column of it, that the server could not follow, with the reason in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
+| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row with `basis` `not read` names a view on the way, or a column of it, that the server could not follow, with the reason in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, hops` |
 | `gloss.column_impact('<schema>', '<table>', '<column>')`: what rests on a column of a table: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`) | `schema_name, part, object_name, column_name, basis, hops` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 

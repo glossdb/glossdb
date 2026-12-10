@@ -33,7 +33,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | Another view is created or replaced, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
 | Anything else is stated | nothing is read for the answer |
 | A source or contract is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
-| A view is created or replaced | in the call, right after the engine ran the statement: reads the view with polyglot-sql, to see that its lineage can be read when someone asks; a view that cannot be read stops the call, which is rolled back. Nothing of the reading is kept |
+| A view is created or replaced | in the call, right after the engine ran the statement: reads the view with polyglot-sql, to see that its lineage can be read; a view that cannot be read stops the call, which is rolled back. After the commit the server reads it again for its model (the column edges); the reading at the door itself is not kept |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the contract, the check, the row view |
 
@@ -91,12 +91,14 @@ the functions are in `crates/core/src/functions`). It is compiled into the serve
 loadable extension, and is there for every connection. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
-place in the lake, worked out when asked from the view's text and the columns as they are.
-Two reads are built on it, nothing of them stored: `gloss.column_lineage('<schema>', '<view>')`
+place in the lake, from the view's text and the columns as they are. The server runs it
+once per view when the view or something below it is defined, and keeps the result in its
+model (below). Two reads follow the model: `gloss.column_lineage('<schema>', '<view>')`
 follows a view's columns back to the columns of tables, through every view between and
 across schemas, value sources and row-deciding columns apart; `gloss.column_impact('<schema>',
-'<table>', '<column>')` is the same from the other end. They analyse only the views on the
-way (`gloss.upstream` and `gloss.downstream` say which), each given the columns of what it names. A view that cannot be read is a row of the answer.
+'<table>', '<column>')` is the same from the other end. Neither runs polyglot-sql: they are
+recursive reads over the model's column edges of the views on the way (`gloss.upstream` and
+`gloss.downstream` say which). A view that could not be read is a row of the answer.
 Experimental; it may become a function or an extension of its own.
 
 **polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
@@ -121,9 +123,12 @@ each, that take the source or contract. A table of the metadata is read like any
 facts of the schemas the call concerns with one generated statement that names each.
 
 **The server's model: what DuckLake does not record, in memory.** An in-memory database
-attached to the engine, `gloss_model`, seen by every connection, with two tables keyed by
-a view's id: `edge` (each name the view's text reads, from the engine's parser) and
-`column` (the view's columns with types, as the engine binds it). Nothing DuckLake records
+attached to the engine, `gloss_model`, seen by every connection, with three tables keyed by
+a view's id: `edge` (each name the view's text reads, from the engine's parser), `column`
+(the view's columns with types, as the engine binds it) and `column_edge` (each column
+with the columns of what the view names that its value is made from, and the columns that
+decide its rows, as polyglot-sql reads the text). The graph is over columns; over tables
+and views it is `edge`. Nothing DuckLake records
 is copied: objects, a table's columns, comments, who and why are joined in from DuckLake.
 It is of now only and made again at every start; nothing of it is written to the lake.
 DuckLake says when definitions moved (`schema_version` of a snapshot moves with every
@@ -132,7 +137,8 @@ table, view, schema or comment and with no row) and what moved (`begin_snapshot`
 after each commit of a writing call (the caller's, the tables', the row views') before it reads on: the views that came are parsed,
 and the views that came or sit above a changed definition are asked from the engine
 again, by their names as values in one generated statement, so that it binds them and
-no other. In a transaction of its own: the engine lets one transaction write one
+no other; with their columns known, the same views are read by polyglot-sql for their
+column edges. In a transaction of its own: the engine lets one transaction write one
 database. A replaced view has a new id, so a row of `edge` is never updated; whom a name
 means is found when read, since what it names may be replaced.
 
@@ -151,10 +157,10 @@ come from its text like any view's.
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss.facts('<schema>')`, one definition |
 | Schema comment, question, remark, decision, load request, result, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 6 tables per schema and 1 in `gloss`, written by inserts |
-| **A view read at the door**: whether polyglot-sql can read its query, so that its lineage can be worked out when asked | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction) | nothing. The row views the server writes are not read there: their lineage is read when asked |
+| **A view read at the door**: whether polyglot-sql can read its query, so that its column edges can enter the model | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction) | nothing. The row views the server writes are not read there; like every view they are read for the model after the commit |
 | The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.unspecified('<schema>')`: what of it nobody stated for an output and what it reads |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros | 1 generated view per table: each row with the filters it breaks |
-| **The graph: who reads whom**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over each view's text, once per view; `duckdb_columns()` asked by name; DuckLake's record of what began and ended | `gloss_model.edge`, `gloss_model.column`, in memory; `gloss.upstream`, `gloss.downstream` |
+| **The graph: who reads whom, column by column**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over each view's text, once per view; `duckdb_columns()` asked by name; polyglot-sql for the columns' sources; DuckLake's record of what began and ended | `gloss_model.edge`, `gloss_model.column`, `gloss_model.column_edge`, in memory; `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact` |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
 | What a call makes the server do | `snapshots().changes` of the call's snapshot, the graph, the facts of the schemas it concerns | `plan/*.sql`: one plan, run once |
 | Reads for people and agents: check state, what moved, contract state, ODCS | | views |

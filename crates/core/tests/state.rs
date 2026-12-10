@@ -630,7 +630,8 @@ async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_en
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_columns_of_a_view_and_who_reads_whom_follow_each_change_of_a_definition() {
+async fn the_columns_of_a_view_what_they_are_made_from_and_who_reads_whom_follow_each_change_of_a_definition()
+ {
     let l = lake();
     l.source().await;
     l.load("k,n,v\n1,a,0.2\n").await;
@@ -650,6 +651,14 @@ async fn the_columns_of_a_view_and_who_reads_whom_follow_each_change_of_a_defini
     .await
     .unwrap();
     assert_eq!(l.rows(columns).await[0]["c"], "[k, n, v, w]");
+    // and so does where it comes from, and what rests on it
+    let from = "SELECT coalesce(string_agg(column_name || ' from ' || in_schema || '.' || in_object || '.' || in_column, ', ' ORDER BY column_name), '') AS f FROM gloss.column_lineage('c', 'o') WHERE basis = 'value'";
+    assert_eq!(
+        l.rows(from).await[0]["f"],
+        "k from s.t.k, n from s.t.n, v from s.t.v, w from s.t.w"
+    );
+    let rests = "SELECT coalesce(string_agg(object_name || '.' || column_name, ', ' ORDER BY hops), '') AS r FROM gloss.column_impact('s', 't', 'w') WHERE schema_name = 'c'";
+    assert_eq!(l.rows(rests).await[0]["r"], "step.w, o.w");
     // a replaced step reads something else: the table is no longer read, the output has the step's columns
     l.write("agent:a", "another step", "
         CREATE TABLE c.other AS SELECT 1 AS k; CREATE OR REPLACE VIEW c._build.step AS SELECT k FROM c.other").await.unwrap();
@@ -657,6 +666,8 @@ async fn the_columns_of_a_view_and_who_reads_whom_follow_each_change_of_a_defini
     assert_eq!(l.rows(columns).await[0]["c"], "[k]");
     let below = l.rows("SELECT string_agg(object_name || ' ' || distance, ', ' ORDER BY distance) AS u FROM gloss.upstream('c', 'o')").await;
     assert_eq!(below[0]["u"], "step 1, other 2");
+    assert_eq!(l.rows(from).await[0]["f"], "k from c.other.k");
+    assert_eq!(l.rows(rests).await[0]["r"], "");
     // a view the engine no longer accepts has no columns, and says so in the answer of the call that broke it
     let broke = l
         .write("agent:a", "the table goes", "DROP TABLE c.other")

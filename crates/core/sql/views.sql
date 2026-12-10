@@ -71,12 +71,13 @@ CREATE MACRO gloss._lib.referenced(stated) AS {
 
 
 -- 2. The graph, column by column. (Who reads whom: gloss.upstream and gloss.downstream.)
--- Lineage, one step, worked out when read and stored nowhere: for the views given by their ids, each output column
+-- Lineage, one step: for the views given by their ids, each output column
 -- with the columns its value comes from (`basis` 'value', `made_by`: direct, expression, aggregation, …) and, with
 -- no column name, the columns that decide which rows the view has (`basis` 'rows', `made_by`: join, filter, group, …).
 -- `gone`: columns tables no longer have, to read a view as if they were still there (gloss.broken_views).
 -- The server's function `gloss_lineage` reads the view's text as DuckLake keeps it, given the columns of what the
--- view names. A view it cannot read has one row, `basis` 'not read', with the reason in `made_by`; so has a column
+-- view names. The server keeps the result per view in its model (gloss._lib.column_edge) and reads it again when
+-- the view or something below it is defined anew; the reads follow the model. A view it cannot read has one row, `basis` 'not read', with the reason in `made_by`; so has a column
 -- it could follow only to a name inside the query.
 CREATE MACRO gloss._lib.step(ids, gone := CAST([] AS STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR, column_type VARCHAR)[])) AS TABLE
 WITH v AS (SELECT o.object_id, o.schema_name, o.part, o.object_name, w.sql
@@ -108,6 +109,11 @@ UNION ALL
 SELECT DISTINCT schema_name, part, object_name, '', 'not read', 'the lineage stops at ' || (r->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'stops_at' IS NOT NULL;
 
+-- The model's column edges by the view's place: one step, as gloss._lib.step gave it when the view was last read.
+CREATE VIEW gloss._lib.column_edge AS
+SELECT o.object_id, o.schema_name, o.part, o.object_name, e.column_name, e.basis, e.made_by, e.in_schema, e.in_part, e.in_object, e.in_column
+FROM gloss_model.column_edge e JOIN gloss.objects o ON o.object_id = e.view_id;
+
 -- Where a view's columns come from: for each output column the columns of tables its value is made from, through
 -- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
 -- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
@@ -115,9 +121,9 @@ FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'stops_at' IS
 -- `basis` 'not read': the view in `in_schema`, `in_part`, `in_object`, the reason in `in_column`.
 -- For a view in a part: gloss.column_lineage('<schema>', '<view>', of_part := '_checks').
 CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE
-WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.step((
-  SELECT list(object_id) FROM (SELECT object_id FROM gloss.upstream(of, of_view, of_part := of_part) WHERE kind = 'view'
-                               UNION ALL SELECT object_id FROM gloss.objects WHERE (schema_name, part, object_name) = (of, of_part, of_view))))),
+WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (
+  SELECT object_id FROM gloss.upstream(of, of_view, of_part := of_part) WHERE kind = 'view'
+  UNION ALL SELECT object_id FROM gloss.objects WHERE (schema_name, part, object_name) = (of, of_part, of_view))),
 w AS (
   SELECT column_name, basis, in_schema, in_part, in_object, in_column, 1 AS hops FROM h
   WHERE (schema_name, part, object_name) = (of, of_part, of_view) AND basis <> 'not read'
@@ -138,8 +144,8 @@ SELECT column_name, 'not read', schema_name, part, object_name, made_by, NULL FR
 -- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
 -- A view on the way that could not be read is listed, `basis` 'not read'.
 CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABLE
-WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.step((
-  SELECT list(object_id) FROM gloss.downstream(of, of_table, of_part := of_part)))),
+WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (
+  SELECT object_id FROM gloss.downstream(of, of_table, of_part := of_part))),
 w AS (
   SELECT h.schema_name, h.part, h.object_name, h.column_name AS dependent_column, h.basis, 1 AS hops FROM h
   WHERE (h.in_schema, h.in_part, h.in_object, h.in_column) = (of, of_part, of_table, of_column)
