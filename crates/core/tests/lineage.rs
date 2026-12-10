@@ -234,9 +234,24 @@ async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_li
     .await
     .unwrap();
     let checked = l
-        .rows("SELECT count(*) AS n FROM gloss.column_lineage('s', 't', of_part := '_rows') WHERE (column_name, basis, in_object, in_column) = ('breaks', 'value', 't', 'v')")
+        .rows("SELECT column_name, basis, in_object, coalesce(in_column, '') AS in_column FROM gloss.column_lineage('s', 't', of_part := '_rows')")
         .await;
-    assert_eq!(checked[0]["n"], 1);
+    let has = |column: &str, from: &str| {
+        checked.iter().any(|r| {
+            r["column_name"] == column
+                && r["basis"] == "value"
+                && r["in_object"] == "t"
+                && r["in_column"] == from
+        })
+    };
+    // each column of the table, and the filter's own from the column it is stated on; nothing is left unread
+    for (column, from) in [("k", "k"), ("n", "n"), ("v", "v"), ("breaks", "v")] {
+        assert!(has(column, from), "{column} from {from} in {checked:?}");
+    }
+    assert!(
+        checked.iter().all(|r| r["basis"] != "not read"),
+        "{checked:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

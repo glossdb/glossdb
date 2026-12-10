@@ -53,8 +53,9 @@ duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bun
 # Other passes do not (tobilg/polyglot#602), so the door runs it on threads with a large stack: see rayon.
 # FIXME: for a few days from our fork: polyglot's main branch (0.14.6, not released on 9 December 2026) with
 # tobilg/polyglot#603 on top (stars over joins in brackets, DuckDB value lists, USING inside brackets), which
-# DuckLake's stored text of a view needs. Back to the crates.io release once it has them.
-polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "82c597c815c5b9106d6c954b30ab094b3045a9cd", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
+# DuckLake's stored text of a view needs, and a function called by a qualified name read as a function (a row
+# view calls `gloss._lib.breaks_*`). Back to the crates.io release once it has them.
+polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "7a1185081a7bcf4609a9e60c277919d8e95e21c6", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
 # The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
 rayon = "1.12"
 axum = "0.8"
