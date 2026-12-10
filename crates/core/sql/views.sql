@@ -151,7 +151,7 @@ UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.t
 
 -- What rests on a column of a table: the columns of views whose value is made from it, through every view between
 -- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
--- A view of constants is asked the same way, by the view and its column. `basis` 'not read', once per view: a view
+-- A column of a view is asked the same way, by the view and its column. `basis` 'not read', once per view: a view
 -- above with a place that is not followed to a table; whether it depends is in its query.
 CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABLE
 WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (

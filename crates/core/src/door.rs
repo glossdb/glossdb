@@ -155,10 +155,15 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
             // a table or view of the lake, by the name as written
             let named = table.and_then(|written| names.iter().position(|n| n.written == written));
             if let Some(at) = named.filter(|at| names[*at].place.is_some()) {
-                // a name the table has no column for is the table's row itself (`hash(t)`): every column of it
-                return match columns[at].is_empty() || has(at, column) {
-                    true => at_place(at, column).into_iter().collect(),
-                    false => row(at),
+                // the table's own name in place of a column, its alias or without one its bare name, is the
+                // table's row (`hash(t)`): every column of it. Any other name stands as it is written
+                let own = match source["sourceAlias"].as_str() {
+                    Some(alias) => alias,
+                    None => names[at].table.as_str(),
+                };
+                return match own.eq_ignore_ascii_case(column) && !has(at, column) {
+                    true => row(at),
+                    false => at_place(at, column).into_iter().collect(),
                 };
             }
             // a name of the query's own. Inside a branch of a set operation polyglot names a column's source as

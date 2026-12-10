@@ -281,7 +281,7 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
         "CREATE SCHEMA c; \
          CREATE VIEW c.rate AS SELECT * FROM (VALUES (1, 2.5), (2, 4.0)) AS r(k, factor); \
          CREATE VIEW c.o AS SELECT t.k, t.n || r.factor AS scaled FROM s.t JOIN c.rate r ON r.k = t.k; \
-         CREATE VIEW c.h AS SELECT k, hash(t) AS row_hash FROM s.t",
+         CREATE VIEW c.h AS SELECT k, hash(t) AS row_hash, t.snapshot_id AS written_in FROM s.t",
     )
     .await
     .unwrap();
@@ -323,6 +323,12 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
         );
         assert!(o.contains(&end), "{end} in {o:?}");
     }
+    // a row's own value that is no column stays what it is, and is not every column
+    assert!(
+        o.contains(&"written_in<value:t.snapshot_id".to_string())
+            || !o.iter().any(|e| e.starts_with("written_in<")),
+        "{o:?}"
+    );
     // what rests on a constant is asked as of any column
     let rests = l.rows("SELECT object_name, column_name, basis FROM gloss.column_impact('c', 'rate', 'factor') ORDER BY ALL").await;
     assert!(
