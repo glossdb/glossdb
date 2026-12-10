@@ -108,7 +108,9 @@ Experimental; it may become a function or an extension of its own.
 in brackets and a named value list inside a query of its own, and that text is what
 lineage on request reads. polyglot's release 0.14.5 lost columns on both forms without an
 error. The product depends on `phas02/polyglot` at a fixed commit: polyglot's main branch
-with tobilg/polyglot#603 on top. On the two retail test lakes every view above the tables
+with tobilg/polyglot#603 on top, and one change of ours: a function called by a qualified
+name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
+read as a column of a table `gloss` and the star beside it stayed unexpanded. On the two retail test lakes every view above the tables
 then gives the engine's columns. It goes back to the crates.io release when that has the
 fixes.
 
@@ -267,4 +269,4 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    no measurement is stored. Filters are per row of one table.
 7. ODCS is for people too. The served context tells an agent to run a check's query
    before adding it. OpenTelemetry for logs and traces.
-8. Access control later; no partial steps now. Who acts and what a person's word counts for is not part of that.
+8. Access control later; no partial steps now. The roles are the actor model and are not part of that; how they work is ordinary work.

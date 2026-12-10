@@ -149,8 +149,9 @@ or for several processes: no queue, no lock, no retry of ours. The
 engine keeps connections apart and its error is the answer. Access
 control (grants, authentication, who is allowed to do what) comes later,
 as a design of its own; no partial step and no caution of that kind now.
-Who acts, a person, an agent or the server, and what a person's word
-counts for is not postponed: it is designed like anything else.
+The actor model is there: the roles. How they work in the product,
+who acts for whom and what a person's word counts for, is work to do
+like any other.
 
 Where a case is not designed, the engine's error or a red result stands:
 rather an error than a more complicated core.
