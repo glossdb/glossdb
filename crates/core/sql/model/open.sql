@@ -11,6 +11,7 @@ CREATE TABLE gloss_model.column (view_id BIGINT, column_order BIGINT, column_nam
 -- per view, each of its columns with the columns of what it names that its value is made from (`basis` 'value',
 -- `made_by`: direct, expression, aggregation, …) and, with no column name, the columns that decide which rows it has
 -- (`basis` 'rows', `made_by`: join, filter, group, …), as polyglot-sql reads its text (gloss._lib.step). One step:
--- the names are of what the view's text names. A view or a column that could not be read has a row `basis` 'not read'.
+-- the names are of what the view's text names. What is made from constants written into the view names the view
+-- itself and no column; a place polyglot follows to no table has a row `basis` 'not read'.
 CREATE TABLE gloss_model.column_edge (view_id BIGINT, column_name VARCHAR, basis VARCHAR, made_by VARCHAR,
                                       in_schema VARCHAR, in_part VARCHAR, in_object VARCHAR, in_column VARCHAR);

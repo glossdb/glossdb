@@ -130,31 +130,65 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
             .map(|named| named.place.as_ref().map(given).unwrap_or_default())
             .collect();
         let read = reading(query, &names, &columns)?;
-        // a source as polyglot names it, by its place: the name as written is the join
-        let placed = |source: &Value| {
-            let written = source["table"].as_str().unwrap_or_default();
-            let place = names
-                .iter()
-                .find(|named| named.written == written)
-                .and_then(|named| named.place.as_ref());
-            match place {
-                Some(place) => {
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        // a source as polyglot names it, by its place
+        let placed = |source: &Value| -> Vec<Value> {
+            let column = source["column"].as_str().unwrap_or_default();
+            let table = source["table"].as_str();
+            let at_place = |at: usize, column: &str| {
+                names[at].place.as_ref().map(|place| {
                     json!({"schema_name": place.schema, "part": place.part, "object_name": place.name,
-                                      "column_name": source["column"]})
+                           "column_name": column})
+                })
+            };
+            let has = |at: usize, column: &str| {
+                columns[at]
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(column))
+            };
+            let row = |at: usize| -> Vec<Value> {
+                columns[at]
+                    .iter()
+                    .filter_map(|(name, _)| at_place(at, name))
+                    .collect()
+            };
+            // a table or view of the lake, by the name as written
+            let named = table.and_then(|written| names.iter().position(|n| n.written == written));
+            if let Some(at) = named.filter(|at| names[*at].place.is_some()) {
+                // a name the table has no column for is the table's row itself (`hash(t)`): every column of it
+                return match columns[at].is_empty() || has(at, column) {
+                    true => at_place(at, column).into_iter().collect(),
+                    false => row(at),
+                };
+            }
+            // a name of the query's own. Inside a branch of a set operation polyglot names a column's source as
+            // the branch does: where that is a table's bare name, the tables of the query with that name that
+            // have the column (in several branches, each of them)
+            let found: Vec<Value> = (0..names.len())
+                .filter(|at| {
+                    table.is_some_and(|bare| names[*at].table.eq_ignore_ascii_case(bare))
+                        && has(*at, column)
+                })
+                .filter_map(|at| at_place(at, column))
+                .collect();
+            match table {
+                _ if !found.is_empty() => found,
+                // the name the engine prints for a list of values written into the query: constants
+                Some(written) if written.eq_ignore_ascii_case("valueslist") => {
+                    vec![json!({"constants": true})]
                 }
-                // polyglot followed the column to a name inside the query and no further: it says so itself
-                None if source["sourceKind"] != "table" => {
-                    json!({"stops_at": written, "column_name": source["column"]})
+                Some(written) if source["sourceKind"] == "table" => {
+                    vec![json!({"written": written, "column_name": column})]
                 }
-                None => json!({"written": written, "column_name": source["column"]}),
+                // followed to a name inside the query and not to a table, or to no name at all: not read further
+                _ => vec![json!({"inside": table.unwrap_or_default(), "column_name": column})],
             }
         };
-        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
         let columns: Vec<Value> = list(&read["projections"])
             .iter()
             .map(|p| {
                 json!({"name": p["name"], "position": p["index"], "made_by": p["transformKind"],
-                       "from": list(&p["upstream"]).iter().map(placed).collect::<Vec<_>>()})
+                       "from": list(&p["upstream"]).iter().flat_map(placed).collect::<Vec<_>>()})
             })
             .collect();
         let rows: Vec<Value> = list(&read["columnUses"])
@@ -162,8 +196,8 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
             .flat_map(|used| {
                 list(&used["references"])
                     .iter()
-                    .map(|source| {
-                        let mut by = placed(source);
+                    .flat_map(placed)
+                    .map(|mut by| {
                         by["used_in"] = used["context"].clone();
                         by
                     })

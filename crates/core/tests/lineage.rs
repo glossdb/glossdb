@@ -272,6 +272,68 @@ async fn a_lineage_that_is_not_whole_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_is_every_column() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "constants, a view on them, a whole row",
+        "CREATE SCHEMA c; \
+         CREATE VIEW c.rate AS SELECT * FROM (VALUES (1, 2.5), (2, 4.0)) AS r(k, factor); \
+         CREATE VIEW c.o AS SELECT t.k, t.n || r.factor AS scaled FROM s.t JOIN c.rate r ON r.k = t.k; \
+         CREATE VIEW c.h AS SELECT k, hash(t) AS row_hash FROM s.t",
+    )
+    .await
+    .unwrap();
+    let ends = |view: &'static str| {
+        let l = &l;
+        async move {
+            let rows = l
+                .rows(&format!(
+                    "SELECT column_name || '<' || basis || ':' || in_object || '.' || coalesce(in_column, '') AS e \
+                     FROM gloss.column_lineage('c', '{view}') ORDER BY 1"
+                ))
+                .await;
+            rows.iter()
+                .map(|r| r["e"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
+    // constants: the column ends at the view that holds them, and nothing says "not read"
+    assert_eq!(ends("rate").await, ["factor<value:rate.", "k<value:rate."]);
+    let o = ends("o").await;
+    // through the view of constants to its end, beside the table's column
+    for end in [
+        "scaled<value:t.n",
+        "scaled<value:rate.",
+        "<rows:t.k",
+        "<rows:rate.",
+    ] {
+        assert!(o.contains(&end.to_string()), "{end} in {o:?}");
+    }
+    // the table's row: each of its columns
+    let o = ends("h").await;
+    let columns = l
+        .rows("SELECT column_name FROM gloss.columns WHERE (schema_name, object_name) = ('s', 't')")
+        .await;
+    for column in &columns {
+        let end = format!(
+            "row_hash<value:t.{}",
+            column["column_name"].as_str().unwrap()
+        );
+        assert!(o.contains(&end), "{end} in {o:?}");
+    }
+    // what rests on a constant is asked as of any column
+    let rests = l.rows("SELECT object_name, column_name, basis FROM gloss.column_impact('c', 'rate', 'factor') ORDER BY ALL").await;
+    assert!(
+        rests.iter().any(|r| r["object_name"] == "o"
+            && r["column_name"] == "scaled"
+            && r["basis"] == "value"),
+        "{rests:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_view_in_a_part_of_a_schema_has_its_columns_under_its_schema_and_part() {
     let l = lake();
     l.source().await;

@@ -6,8 +6,10 @@
 //! `{columns: [{name, position, made_by, from: [{schema_name, part, object_name, column_name}]}],
 //!   rows: [{schema_name, part, object_name, column_name, used_in}]}`: per output column the columns its value comes
 //! from, and the columns that decide which rows there are (joins, filters, groups). A source that is no table or
-//! view of the lake has `written` in place of its place; where polyglot could follow a column only to a name inside
-//! the query, the source has `stops_at` with that name: the lineage is not whole there. A query that cannot be read answers `{error}`; a NULL
+//! view of the lake has `written` in place of its place; constants written into the query are
+//! a source `{constants}`; where polyglot follows a column to a name inside the query and not to a table (an alias
+//! in a branch of a set operation), the source has `inside` with that name: not read further. A table's row
+//! (`hash(t)`) is each of its columns. A query that cannot be read answers `{error}`; a NULL
 //! answers NULL. The same reading as at the door, on the same threads; the rows of a call side by side.
 
 use glossdb_engine::{FunctionRow, TextFunction};

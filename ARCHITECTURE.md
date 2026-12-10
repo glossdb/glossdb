@@ -128,8 +128,10 @@ attached to the engine, `gloss_model`, seen by every connection, with three tabl
 a view's id: `edge` (each name the view's text reads, from the engine's parser), `column`
 (the view's columns with types, as the engine binds it) and `column_edge` (each column
 with the columns of what the view names that its value is made from, and the columns that
-decide its rows, as polyglot-sql reads the text). The graph is over columns; over tables
-and views it is `edge`. Nothing DuckLake records
+decide its rows, as polyglot-sql reads the text). A column ends at a table, or at the view
+itself where the view makes it from constants; a place polyglot-sql follows to no table is
+a row that says so. The
+graph is over columns; over tables and views it is `edge`. Nothing DuckLake records
 is copied: objects, a table's columns, comments, who and why are joined in from DuckLake.
 It is of now only and made again at every start; nothing of it is written to the lake.
 DuckLake says when definitions moved (`schema_version` of a snapshot moves with every

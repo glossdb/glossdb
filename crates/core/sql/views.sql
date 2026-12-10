@@ -77,8 +77,9 @@ CREATE MACRO gloss._lib.referenced(stated) AS {
 -- `gone`: columns tables no longer have, to read a view as if they were still there (gloss.broken_views).
 -- The server's function `gloss_lineage` reads the view's text as DuckLake keeps it, given the columns of what the
 -- view names. The server keeps the result per view in its model (gloss._lib.column_edge) and reads it again when
--- the view or something below it is defined anew; the reads follow the model. A view it cannot read has one row, `basis` 'not read', with the reason in `made_by`; so has a column
--- it could follow only to a name inside the query.
+-- the view or something below it is defined anew; the reads follow the model. A value or a row condition made from constants written into the view names the view
+-- itself with no column: the column ends there. Where polyglot follows a column to a name inside the query and not
+-- to a table, the row has `basis` 'not read' and in `made_by` the place: `<join, filter, …> on <the name>`.
 CREATE MACRO gloss._lib.step(ids, gone := CAST([] AS STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR, column_type VARCHAR)[])) AS TABLE
 WITH v AS (SELECT o.object_id, o.schema_name, o.part, o.object_name, w.sql
            FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL
@@ -103,11 +104,17 @@ FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'schema_name'
 UNION ALL
 SELECT object_id, schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL
 UNION ALL
-SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'not read', 'the lineage stops at ' || (f->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
-FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'stops_at' IS NOT NULL
+SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'value', c->>'made_by', schema_name, part, object_name, NULL
+FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'constants' IS NOT NULL
 UNION ALL
-SELECT DISTINCT object_id, schema_name, part, object_name, '', 'not read', 'the lineage stops at ' || (r->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
-FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'stops_at' IS NOT NULL;
+SELECT DISTINCT object_id, schema_name, part, object_name, '', 'rows', r->>'used_in', schema_name, part, object_name, NULL
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'constants' IS NOT NULL
+UNION ALL
+SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'not read', 'value from ' || coalesce(nullif(f->>'inside', ''), f->>'column_name'), NULL, NULL, NULL, NULL
+FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'inside' IS NOT NULL
+UNION ALL
+SELECT DISTINCT object_id, schema_name, part, object_name, '', 'not read', (r->>'used_in') || ' on ' || coalesce(nullif(r->>'inside', ''), r->>'column_name'), NULL, NULL, NULL, NULL
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'inside' IS NOT NULL;
 
 -- The model's column edges by the view's place: one step, as gloss._lib.step gave it when the view was last read.
 CREATE VIEW gloss._lib.column_edge AS
@@ -117,8 +124,9 @@ FROM gloss_model.column_edge e JOIN gloss.objects o ON o.object_id = e.view_id;
 -- Where a view's columns come from: for each output column the columns of tables its value is made from, through
 -- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
 -- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
--- `distance`: the views on the shortest way, 1 for what the view names itself. A view on the way that could not be read, or a column of one, is listed with
--- `basis` 'not read': the view in `in_schema`, `in_part`, `in_object`, the reason in `in_column`.
+-- `distance`: the views on the shortest way, 1 for what the view names itself. A column ends at a table, or at a view
+-- that makes it from constants (`in_column` NULL). `basis` 'not read': a view on the way (`in_schema`, `in_part`,
+-- `in_object`) with a place that is not followed to a table, the place in `in_column`.
 -- For a view in a part: gloss.column_lineage('<schema>', '<view>', of_part := '_checks').
 CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE
 WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (
@@ -133,17 +141,18 @@ w AS (
          h.in_schema, h.in_part, h.in_object, h.in_column, w.distance + 1
   FROM w JOIN h ON (h.schema_name, h.part, h.object_name) = (w.in_schema, w.in_part, w.in_object)
                AND (h.basis = 'rows' OR (h.basis = 'value' AND h.column_name = w.in_column))
-  WHERE w.distance < 100)
+  WHERE w.distance < 100 AND w.in_column IS NOT NULL)
 SELECT w.column_name, w.basis, w.in_schema, w.in_part, w.in_object, w.in_column, min(w.distance) AS distance
-FROM w JOIN gloss.objects o ON o.kind = 'table' AND (o.schema_name, o.part, o.object_name) = (w.in_schema, w.in_part, w.in_object)
+FROM w JOIN gloss.objects o ON (o.kind = 'table' OR w.in_column IS NULL) AND (o.schema_name, o.part, o.object_name) = (w.in_schema, w.in_part, w.in_object)
 GROUP BY ALL
 UNION ALL
-SELECT column_name, 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read'
+SELECT DISTINCT column_name, 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read'
 UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_view);
 
 -- What rests on a column of a table: the columns of views whose value is made from it, through every view between
 -- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
--- A view on the way that could not be read is listed, `basis` 'not read'.
+-- A view of constants is asked the same way, by the view and its column. `basis` 'not read', once per view: a view
+-- above with a place that is not followed to a table; whether it depends is in its query.
 CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABLE
 WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (
   SELECT object_id FROM gloss.downstream(of, of_table, of_part := of_part))),
@@ -155,11 +164,11 @@ w AS (
   SELECT h.schema_name, h.part, h.object_name, CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN '' ELSE h.column_name END,
          CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN 'rows' ELSE 'value' END, w.distance + 1
   FROM w JOIN h ON (h.in_schema, h.in_part, h.in_object) = (w.schema_name, w.part, w.object_name)
-               AND (w.basis = 'rows' OR h.in_column = w.dependent_column) AND h.basis <> 'not read'
+               AND (w.basis = 'rows' OR h.in_column = w.dependent_column) AND h.basis <> 'not read' AND h.in_column IS NOT NULL
   WHERE w.distance < 100)
 SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(distance) AS distance FROM w GROUP BY ALL
 UNION ALL
-SELECT DISTINCT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read'
+SELECT DISTINCT schema_name, part, object_name, '', 'not read', NULL FROM h WHERE basis = 'not read'
 UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_table, of_column := of_column);
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is

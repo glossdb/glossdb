@@ -35,7 +35,7 @@ SELECT column_name, basis, in_schema, in_object, in_column, distance
 FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, distance;
 ```
 
-One row is one source column of a table, for one output column:
+One row is one place an output column ends at: a column of a table, or a view that makes the value itself:
 
 - `basis` `value`: the column is in the expression that makes the output column,
   through every view between. That is wider than "is copied": a column a `CASE`
@@ -46,18 +46,23 @@ One row is one source column of a table, for one output column:
 - `basis` `rows`, with `column_name` empty: the column is in no output value, and
   decides which rows the output has: a join, a filter or a group, of the output or of
   a view it reads. A wrong value there loses or doubles rows, and no figure looks wrong.
+- `in_object` a view and `in_column` empty: constants written into that view (rates,
+  a code mapping). A source like any other, without a table: read it in the view's
+  query, and ask who keeps it current.
 - `distance`: 1 for a table the output names itself, one more for each view between; the same count as in `gloss.upstream`.
 
 For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
 the load says the file.
 
-**Is the lineage whole?** Read the rows with `basis` `not read` by themselves. Each
-names a view on the way (`in_object`) and, in `in_column`, why its reading stops
-there. No such row: every source is listed. A row that names a view your column
-passes through: the list may miss a source, say so and read that view's query.
+**Is the lineage whole?** Rows with `basis` `not read` name a view on the way
+(`in_object`) and a place in its query that is not followed to a table, in
+`in_column`: `filter on f`, `join on d`, the name being the one the query uses there.
+It is mostly a join or filter inside one branch of a `UNION` that names its table by
+an alias. No such row: every source is listed. Otherwise read that place in the
+view's query and add what it names by hand.
 
 ```sql read
-SELECT DISTINCT in_schema, in_part, in_object, in_column AS reason
+SELECT DISTINCT in_schema, in_part, in_object, in_column AS place
 FROM gloss.column_lineage('<contract>', '<output>') WHERE basis = 'not read';
 ```
 
@@ -76,10 +81,11 @@ One row is one view above the table: with `basis` `value` the column of it that 
 made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
 and with it everything that view feeds. `part` `_checks` are checks and row views:
 those rows say what watches the column. No row for an output means it does not
-depend on the column, as far as the lineage is whole. Here a row with `basis`
-`not read` names a view above the table whose reading stopped somewhere: whether it
-depends on your column is not known from the lineage, read its query. It says nothing
-about your column in particular: the same views are listed for every column of the table.
+depend on the column, as far as the lineage is whole: a row with `basis` `not read`
+names, once, a view above the table that has a place not followed to a table. Whether
+that view depends on your column is in its query; the row is about the view, and is
+the same for every column of the table. The same read answers for a column of a view
+of constants: what is made from this rate.
 
 The checks that watch it, and the facts stated on what is made from it:
 
