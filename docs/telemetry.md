@@ -51,23 +51,23 @@ each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of 
 "Before" is the code before the server kept a model (the graph worked out per question,
 a view's columns asked from the engine by every read, passes after a call).
 
-The first call of a process fills the model: about 330 ms here, of which 320 ms is the
-engine binding all 363 views once. After that a call pays 1 ms to ask whether
-definitions moved, and a change pays for the views above it (about 1 ms each).
+Opening the lake fills the model: about 330 ms here, of which 320 ms is the engine
+binding all 363 views once. No call pays for it. After a commit that moved a definition,
+the views above the change are bound again (about 1 ms each).
 
 | Read | Before | Now, first call of a process | Now, later |
-|---|---|---|---|
-| `gloss.columns` of a contract (1,028 columns) | 310 ms | 338 ms | 4 ms |
-| `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 342 ms | 6 ms |
-| `gloss.facts` of a contract (864 facts) | 337 ms | 392 ms | 55 ms |
-| `gloss.checks` of a contract | 10 ms | 393 ms | 54 ms |
-| `gloss.unspecified` of a contract | 332 ms | 407 ms | 63 ms |
-| `gloss.contract` | 392 ms | 429 ms | 78 ms |
-| `gloss.odcs` (a document of 140,000 characters) | 364 ms | 428 ms | 94 ms |
-| `gloss.broken_views` of a contract | 36 ms | 350 ms | 13 ms |
-| `gloss.column_lineage` of an output over six sources | 66 ms | 374 ms | 40 ms |
-| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 514 ms | 174 ms |
-| `gloss.column_impact` of a source table's column | 357 ms | 617 ms | 284 ms |
+|---|---|---|
+| `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
+| `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
+| `gloss.facts` of a contract (864 facts) | 337 ms | 55 ms |
+| `gloss.checks` of a contract | 10 ms | 54 ms |
+| `gloss.unspecified` of a contract | 332 ms | 63 ms |
+| `gloss.contract` | 392 ms | 78 ms |
+| `gloss.odcs` (a document of 140,000 characters) | 364 ms | 94 ms |
+| `gloss.broken_views` of a contract | 36 ms | 13 ms |
+| `gloss.column_lineage` of an output over six sources | 66 ms | 40 ms |
+| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 174 ms |
+| `gloss.column_impact` of a source table's column | 357 ms | 284 ms |
 
 The answers are the same rows as before (lineage and impact compared by a checksum of
 every row). `gloss.checks` is slower than before: it is read from the facts of its
@@ -91,7 +91,7 @@ before only the checks that name the table ran (2). One of the 20 takes 0.7 s.
 On a generated lake of 10,000 views in ten layers (a spike, 10 December): filling the
 edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
 binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
-first fill of such a lake is of the order of a minute, and a changed column under 2,661
+start of the server on such a lake is of the order of a minute, and a changed column under 2,661
 views about 2.7 s, once. Accepted as rare (the lead, 10 December).
 
 ## The stack

@@ -20,7 +20,7 @@ macro_rules! sql {
 pub const OWN: &str = "gloss";
 
 /// Open the lake. A new lake gets the server's own vocabulary, views and macros.
-pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error> {
+pub fn open(catalog: &str, data_path: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
@@ -36,6 +36,7 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Db, Error>
             fill: &fill,
             functions: &functions::ALL,
             memory: sql!("model/open"),
+            ready: &|s| sync(s, mark),
         },
     )
 }
@@ -222,8 +223,8 @@ struct Moved {
 }
 /// Brings the server's model (`gloss_model`: who reads whom, the columns of views) up to the lake, where the lake's
 /// definitions moved since it was last done. In a transaction of its own: the engine lets one transaction write one
-/// database. Before a call's transaction, so that the call reads the lake as it is, also after a change from
-/// outside; and after a commit, before the server works on what the call left.
+/// database. When the lake is opened, which fills it, and after each commit of a writing call, before the server
+/// reads on. A lake changed from outside this process is not looked for.
 fn sync(s: &Session, mark: &Mark) -> Result<(), Error> {
     let _one_at_a_time = mark.model.lock().unwrap_or_else(|e| e.into_inner());
     let Some(moved) = s.read::<Moved>(sql!("model/moved"), &[])?.pop() else {
@@ -296,8 +297,7 @@ pub struct Read {
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
 /// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
-fn reading(s: &Session, statements: &[Statement], most: Most, mark: &Mark) -> Result<Read, Error> {
-    sync(s, mark)?;
+fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let (most, mut room) = most.unwrap_or((usize::MAX, usize::MAX));
     let mut read = Read {
@@ -455,7 +455,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
 
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
-    sync(s, mark)?;
     let before = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
     let rows = or_rolled_back(s, transact(s, c))?;
     // a call that changed nothing commits no snapshot
@@ -622,9 +621,9 @@ pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[Statement], most: Most, mark: &Mark) -> Result<Read, Error> {
+pub fn read(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
     let start = std::time::Instant::now();
-    let done = reading(s, statements, most, mark);
+    let done = reading(s, statements, most);
     log(
         "read",
         "",
@@ -672,9 +671,10 @@ pub struct Lake {
 impl Lake {
     /// `catalog`: a `.ducklake` file or `postgres:…`; `data_path`: where the lake's files are.
     pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Lake, Error> {
+        let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {
-            db: open(catalog, data_path, limits)?,
-            mark: std::sync::Arc::new(Mark::new(1000)),
+            db: open(catalog, data_path, limits, &mark)?,
+            mark,
             calls: 0.into(),
         })
     }
@@ -705,10 +705,7 @@ impl Lake {
         statements: &str,
     ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let mark = std::sync::Arc::clone(&self.mark);
-        let all = self
-            .db
-            .read(caller, move |s| read(s, &statements, None, &mark));
+        let all = self.db.read(caller, move |s| read(s, &statements, None));
         Ok(all.await?.results)
     }
 
@@ -720,9 +717,8 @@ impl Lake {
     ) -> Result<Read, Error> {
         let statements = statements_of(&self.db, statements)?;
         let most = Some((self.db.limits.answer_rows, self.db.limits.answer_chars));
-        let mark = std::sync::Arc::clone(&self.mark);
         self.db
-            .read(caller, move |s| read(s, &statements, most, &mark))
+            .read(caller, move |s| read(s, &statements, most))
             .await
     }
 

@@ -226,6 +226,8 @@ pub struct Own<'a> {
     pub functions: &'a [TextFunction],
     /// Run each time the lake is opened: what the server keeps in memory beside the lake.
     pub memory: &'a str,
+    /// Run last each time the lake is opened, the own schema being there: fills what is kept in memory.
+    pub ready: &'a dyn Fn(&Session) -> Result<(), Error>,
 }
 
 /// The instance drops before the environment: field order.
@@ -308,6 +310,7 @@ impl Db {
             )?;
             session.run("COMMIT", &[])?;
         }
+        (own.ready)(&session)?;
         drop(session);
         Ok(Db {
             base: Arc::new(Base {

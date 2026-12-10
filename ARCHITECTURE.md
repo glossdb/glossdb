@@ -128,8 +128,8 @@ is copied: objects, a table's columns, comments, who and why are joined in from 
 It is of now only and made again at every start; nothing of it is written to the lake.
 DuckLake says when definitions moved (`schema_version` of a snapshot moves with every
 table, view, schema or comment and with no row) and what moved (`begin_snapshot`,
-`end_snapshot`). The server brings the model up to the lake at the start of every call, reading or writing,
-and after each commit of a writing call (the caller's, the tables', the row views') before it reads on: the views that came are parsed,
+`end_snapshot`). The server fills the model when it opens the lake, and brings it up to the lake
+after each commit of a writing call (the caller's, the tables', the row views') before it reads on: the views that came are parsed,
 and the views that came or sit above a changed definition are asked from the engine
 again, by their names as values in one generated statement, so that it binds them and
 no other. In a transaction of its own: the engine lets one transaction write one

@@ -228,6 +228,7 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         fill: &|s| s.script("SELECT * FROM not_there"),
         functions: &[],
         memory: "",
+        ready: &|_| Ok(()),
     };
     assert!(glossdb_engine::Db::open(&catalog, &data, limits(), &own).is_err());
     let lake = glossdb_core::Lake::open(&catalog, &data, limits()).unwrap();
