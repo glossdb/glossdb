@@ -142,8 +142,10 @@ its reader of a fault that is none.
 
 ## What you leave
 
-A contract in the lake that its owner has looked at, or that says their look is
-outstanding. Each term says what it rests on. An agreed contract is not the output:
+A contract in the lake that its owner accepted, or that says their word is
+outstanding. Accepting is the owner's act and theirs alone: the `ask` card shows the
+contract below its questions with how it stands, and they accept it there. Until then
+`gloss.contract` reads `draft`, whatever you state. Each term says what it rests on. An agreed contract is not the output:
 where an output was asked for, go on to the build in the same piece of work.
 
 Close with the contract in five lines and what a person still has to decide. The

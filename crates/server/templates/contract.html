@@ -1,0 +1,28 @@
+{#- A contract as its owner sees it below the questions: how it stands, and the one act that is theirs alone, to
+    accept it. Accepting says the terms are theirs; what the data does against them is what the checks show. -#}
+<article id="contract-{{ c.token }}"{% if c.status == "active" %} class="done"{% endif %}{% if now %} data-accepted{% endif %}>
+  <p class="about">Contract <code>{{ c.schema }}</code></p>
+  {% if c.status == "active" %}
+  <h2>Active</h2>
+  <p class="said"><b>Accepted</b> by {{ c.accepted_by }}</p>
+  {% if c.changed_since %}<p class="evidence">Changed since then: {{ c.changed_since }} of its tables, views and columns.</p>{% endif %}
+  {% else %}
+  <h2>A draft: it is yours to accept</h2>
+  {% endif %}
+  <dl class="given">
+    <dt>Terms you decided</dt><dd>{{ c.terms_decided }}</dd>
+    <dt>Terms a rule watches</dt><dd>{{ c.terms_measured }}</dd>
+    <dt>Terms the agent assumed</dt><dd>{{ c.terms_assumed }}</dd>
+    <dt>Checks</dt><dd>{{ c.checks }}</dd>
+    <dt>Questions open</dt><dd>{{ c.questions_open }}</dd>
+  </dl>
+  {% if problem %}<p class="problem">{{ problem }}</p>{% endif %}
+  {% if c.status != "active" or c.changed_since %}
+  <form fx-action="card:{{ c.schema }}/ask" fx-method="POST" fx-target="#contract-{{ c.token }}" fx-swap="outerHTML">
+    <input type="hidden" name="token" value="{{ c.token }}">
+    <div class="choices">
+      <button class="go" type="submit" name="do" value="accept">{% if c.status == "active" %}Accept as it stands now{% else %}Accept this contract{% endif %}</button>
+    </div>
+  </form>
+  {% endif %}
+</article>

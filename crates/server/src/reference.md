@@ -432,7 +432,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: it is a stated filter and the row view marks what breaks it. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
 | `gloss.checks('<schema>')`: every check of a source or contract and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or contract that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
-| `gloss.contract('<contract>')`: how a contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
+| `gloss.contract('<contract>')`: how a contract stands. `status` is `active` once its owner accepted it in the card, else `draft`; a delivery never changes it. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
 | `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
 | `gloss.open_questions('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
 | `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
@@ -505,7 +505,8 @@ SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.sna
 
 Do not guess what only a person knows. Write a question, state what you assume
 meanwhile, and go on. The `ask` tool puts the open questions of one source or contract
-before the person: it takes the `schema`.
+before the person: it takes the `schema`. For a contract the card also shows how it
+stands, and its owner accepts it there; that is the one way a contract becomes `active`.
 
 ```sql
 INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)

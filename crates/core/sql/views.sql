@@ -294,20 +294,39 @@ JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = g.s
 WHERE v.snapshot_id < g.snapshot_id;
 
 -- 4. The contract.
--- A contract as it stands, its facts side by side. Nothing is rolled into one figure: that is the owner's to say.
-CREATE MACRO gloss.contract(of) AS TABLE
-SELECT of AS schema_name,
-       count(*) FILTER (part = '' AND decided) AS terms_decided, count(*) FILTER (part = '' AND measured) AS terms_measured,
-       count(*) FILTER (part = '' AND NOT decided AND NOT measured) AS terms_assumed,
-       count(*) FILTER (property = 'check' AND column_name = '' AND object_name <> '') AS checks,
-       (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
-FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason') AND (part = '' OR property = 'check');
+-- Whether its owner accepted a contract: `active` where a person stated `status` `active` on the schema and it still
+-- stands there, else `draft`, with who and in which snapshot. What is accepted is the contract's terms. A delivery
+-- changes rows, never the status: how the data holds against the terms is what the checks and filters say.
+CREATE MACRO gloss._lib.accepted(of) AS TABLE
+SELECT CASE WHEN a.at IS NOT NULL AND a.stands = 'active' THEN 'active' ELSE 'draft' END AS status,
+       CASE WHEN a.stands = 'active' THEN a.at END AS accepted_snapshot,
+       CASE WHEN a.stands = 'active' THEN (SELECT author FROM __ducklake_metadata_lake.ducklake_snapshot_changes n WHERE n.snapshot_id = a.at) END AS accepted_by
+FROM (SELECT max(r.snapshot_id) FILTER (n.author LIKE 'person:%' AND r.comment->>'status' = 'active') AS at,
+             arg_max_null(r.comment->>'status', (r.snapshot_id, r.rowid)) AS stands
+      FROM gloss._lib.rows(of, 'schema_comment') r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)) a;
 
--- A contract as a document of the Open Data Contract Standard 3.2. Draft while a term is not decided.
+-- A contract as it stands, its facts side by side. Nothing is rolled into one figure: that is the owner's to say.
+-- `changed_since`: the tables, views and columns of it on which something was stated, and the views that were
+-- written, after its owner accepted it. The status stays; the owner sees what is new.
+CREATE MACRO gloss.contract(of) AS TABLE
+WITH f AS MATERIALIZED (FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason', 'status') AND (part = '' OR property = 'check')),
+a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
+terms AS (
+  SELECT count(*) FILTER (part = '' AND decided) AS terms_decided, count(*) FILTER (part = '' AND measured) AS terms_measured,
+         count(*) FILTER (part = '' AND NOT decided AND NOT measured) AS terms_assumed,
+         count(*) FILTER (property = 'check' AND column_name = '' AND object_name <> '') AS checks
+  FROM f)
+SELECT of AS schema_name, a.status, a.accepted_by, a.accepted_snapshot,
+       (SELECT count(DISTINCT (object_name, column_name)) FROM f WHERE part = '' AND object_name <> '' AND snapshot_id > a.accepted_snapshot)
+         + (SELECT count(*) FROM gloss.objects o WHERE o.schema_name = of AND o.part = '' AND o.snapshot_id > a.accepted_snapshot) AS changed_since,
+       terms.*, (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
+FROM terms, a;
+
+-- A contract as a document of the Open Data Contract Standard 3.2. Its status is its owner's act (gloss._lib.accepted).
 CREATE MACRO gloss.odcs(of) AS TABLE
 WITH said AS (
-  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s, bool_or(NOT decided) AS open
-  FROM gloss.facts(of) WHERE part = '' AND property NOT IN ('decision', 'reason') GROUP BY ALL),
+  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s
+  FROM gloss.facts(of) WHERE part = '' AND property NOT IN ('decision', 'reason', 'status') GROUP BY ALL),
 typed AS (
   SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
                  WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'
@@ -334,7 +353,7 @@ col AS (
                WHEN c.logical IN ('date', 'timestamp', 'time') THEN json_object('minimum', CASE WHEN json_type(s.s->'minimum') <> 'OBJECT' THEN s.s->>'minimum' END,
                                                                     'maximum', CASE WHEN json_type(s.s->'maximum') <> 'OBJECT' THEN s.s->>'maximum' END)
                ELSE '{}' END)::VARCHAR, '{}')::JSON))
-         ORDER BY c.column_order) AS properties, coalesce(bool_or(s.open), false) AS open,
+         ORDER BY c.column_order) AS properties,
          any_value(c.kind) AS kind
   FROM typed c LEFT JOIN said s USING (schema_name, object_name, column_name)
   LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
@@ -344,12 +363,11 @@ tbl AS (
            'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
            'quality', (SELECT json_group_array(json_merge_patch('{}', json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'dimension', k.dimension, 'query', k.sql, 'mustBe', 0)))
                        FROM gloss.checks(of) k WHERE EXISTS (FROM gloss.upstream(k.schema_name, k.object_name, of_part := k.part) r
-                         WHERE (r.schema_name, r.part, r.object_name) = (col.schema_name, '', col.object_name))))) ORDER BY col.object_name) AS schema,
-         bool_or(col.open OR coalesce(t.open, true)) AS open
+                         WHERE (r.schema_name, r.part, r.object_name) = (col.schema_name, '', col.object_name))))) ORDER BY col.object_name) AS schema
   FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
 SELECT c.schema_name, json_merge_patch('{}', json_object(
          'apiVersion', 'v3.2.0', 'kind', 'DataContract', 'id', c.schema_name, 'name', c.schema_name, 'version', '1.0.0',
-         'status', CASE WHEN c.open OR tbl.open THEN 'draft' ELSE 'active' END,
+         'status', (SELECT status FROM gloss._lib.accepted(of)),
          'description', json_object('purpose', c.s->>'purpose', 'usage', c.s->>'usage', 'limitations', c.s->>'limitations'),
          'team', json_object('members', json_array(json_object('username', c.s->>'owner', 'role', 'owner'))),
          'slaProperties', c.s->'sla', 'schema', tbl.schema)) AS document

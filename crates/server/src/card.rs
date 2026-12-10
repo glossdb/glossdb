@@ -41,6 +41,8 @@ fn templates() -> &'static minijinja::Environment<'static> {
         let mut all = minijinja::Environment::new();
         all.add_template("ask.html", include_str!("../templates/ask.html"))
             .expect("the server's own template parses");
+        all.add_template("contract.html", include_str!("../templates/contract.html"))
+            .expect("the server's own template parses");
         all
     })
 }
@@ -301,10 +303,67 @@ async fn articles(
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
-/// The open questions of a source or contract, each with its form.
+/// The open questions of a source or contract, each with its form, and below them a contract as it stands.
+/// A contract with no question open shows as the contract alone.
 pub async fn questions(lake: &Lake, person: &str, schema: &str) -> Result<String, String> {
     let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
-    articles(lake, person, schema, &open, false, None).await
+    let contract = match contract(lake, person, schema).await? {
+        Some(contract) => render("contract.html", &json!({ "c": contract }))?,
+        None => String::new(),
+    };
+    if open.is_empty() && !contract.is_empty() {
+        return Ok(contract);
+    }
+    Ok(articles(lake, person, schema, &open, false, None).await? + &contract)
+}
+
+/// What a card's form to accept a contract is signed for.
+fn accepting(schema: &str) -> String {
+    format!("accept\u{1f}{schema}")
+}
+
+/// A contract as it stands, for its owner. A source has no status: `None`.
+pub async fn contract(lake: &Lake, person: &str, schema: &str) -> Result<Option<Value>, String> {
+    let read = format!(
+        "SELECT c.*, (SELECT count(*) FROM gloss.facts({0}) WHERE property = 'source' AND object_name = '') AS source \
+         FROM gloss.contract({0}) c",
+        quoted(schema)
+    );
+    let Some(mut row) = rows(lake, person, &read).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    if row["source"] != 0 {
+        return Ok(None);
+    }
+    row["schema"] = schema.into();
+    row["token"] = token(&accepting(schema)).into();
+    Ok(Some(row))
+}
+
+/// The owner accepts a contract: `status` `active` on the schema, beside what is stated there, under their name.
+/// What is accepted is the contract's terms as they stand; the lake keeps who and when.
+async fn accept(
+    lake: &Lake,
+    person: &str,
+    schema: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<String, String> {
+    let sent = arguments.get("token").and_then(Value::as_str);
+    if sent != Some(token(&accepting(schema)).as_str()) {
+        return Err("this did not come from a card of this server".to_string());
+    }
+    // what is stated on the schema as it stands, and the status beside it
+    let stated = format!(
+        "INSERT INTO \"{}\"._gloss.schema_comment SELECT json_merge_patch(coalesce(json_group_object(property, value), '{{}}'), \
+         '{{\"status\": \"active\"}}') FROM gloss.facts({}) WHERE object_name = ''",
+        schema.replace('"', "\"\""),
+        quoted(schema)
+    );
+    lake.write(person, "accepted in the card", &stated)
+        .await
+        .map_err(|e| e.message)?;
+    let contract = contract(lake, person, schema).await?;
+    render("contract.html", &json!({ "c": contract, "now": true }))
 }
 
 /// How many questions of a source or contract no person has answered.
@@ -446,6 +505,9 @@ pub async fn fragment(
         argument("method").unwrap_or("GET"),
     ) {
         (Some(schema), "GET") => questions(lake, person, schema).await,
+        (Some(schema), "POST") if argument("do") == Some("accept") => {
+            accept(lake, person, schema, arguments).await
+        }
         (Some(schema), "POST") => answer(lake, person, schema, arguments).await,
         _ => Err("the card asked for something this server does not show".to_string()),
     }

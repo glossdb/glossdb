@@ -899,3 +899,59 @@ async fn a_decision_reaches_only_what_its_question_asked() {
     let stands = l.rows("FROM gloss.contract('c')").await;
     assert_eq!(stands[0]["terms_decided"], 1, "{stands:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_that() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract, and its agent calls it active",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let stands = "SELECT status, accepted_by, changed_since FROM gloss.contract('c')";
+    let document = "SELECT document->>'status' AS status FROM gloss.odcs('c')";
+    // an agent's word accepts nothing
+    assert_eq!(l.rows(stands).await[0]["status"], "draft");
+    assert_eq!(l.rows(document).await[0]["status"], "draft");
+    l.write(
+        "person:o",
+        "accepted",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["accepted_by"], "person:o");
+    assert_eq!(now[0]["changed_since"], 0);
+    assert_eq!(l.rows(document).await[0]["status"], "active");
+    // a delivery changes rows, not the contract
+    l.load("k,n,v\n1,a,0.2\n7,x,0.7\n").await;
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["changed_since"], 0);
+    // a term stated after: still active, and the owner sees that something is new
+    l.write(
+        "agent:a",
+        "a term",
+        "COMMENT ON COLUMN c.o.v IS '{\"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["changed_since"], 1);
+    // the status withdrawn on the schema: a draft again
+    l.write(
+        "agent:a",
+        "reworked",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\"}')",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(stands).await[0]["status"], "draft");
+}

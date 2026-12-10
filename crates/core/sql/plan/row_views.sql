@@ -43,7 +43,6 @@ g AS (
   FROM gloss.objects o LEFT JOIN c ON (c.schema_name, c.object_name) = (o.schema_name, o.object_name)
        LEFT JOIN k ON (k.schema_name, k.object_name) = (o.schema_name, o.object_name)
   WHERE o.part = '' AND o.schema_name <> 'gloss'
-    AND EXISTS (FROM gloss.schemas p WHERE p.schema_name = o.schema_name AND p.part = '_rows')
     AND o.schema_name IN (SELECT schema_name FROM _gloss_schema)
   GROUP BY o.schema_name, o.object_name, o.snapshot_id
   -- written when a first rule is stated; from then on it stays with its table, whatever is stated or withdrawn

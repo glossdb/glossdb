@@ -175,9 +175,19 @@ impl LakeMcp {
                     )]));
                 };
                 match card::open_count(&self.lake, &person, schema).await {
-                    Ok(0) => CallToolResult::success(vec![ContentBlock::text(format!(
-                        "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
-                    ))]),
+                    // nothing to answer: a contract its owner has not accepted as it stands is shown to accept
+                    Ok(0) => match card::contract(&self.lake, &person, schema).await {
+                        Ok(Some(c)) if c["status"] != "active" || c["changed_since"] != 0 => {
+                            CallToolResult::success(vec![ContentBlock::text(format!(
+                                "No question is open in {schema}. The contract is before its owner in a card, to \
+                                 accept as it stands. End your turn and wait for their message; `gloss.contract` \
+                                 then says whether it is active."
+                            ))])
+                        }
+                        _ => CallToolResult::success(vec![ContentBlock::text(format!(
+                            "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
+                        ))]),
+                    },
                     Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
                         Ok(unreadable) if !unreadable.is_empty() => {
                             CallToolResult::error(vec![ContentBlock::text(format!(

@@ -15,6 +15,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('empty_means', 'VARCHAR', 'what an empty value says: unknown, not applicable, zero or not yet'),
   ('derivation', 'VARCHAR', 'how a value is made from what was delivered: a conversion, a mapping, a formula'),
   ('classification', 'VARCHAR', 'how sensitive a column is: public, internal, confidential or personal'), ('owner', 'VARCHAR', 'who decides'), ('purpose', 'VARCHAR', 'what a contract is for'),
+  ('status', 'VARCHAR', 'on a contract: active once its owner accepted it. It counts where a person wrote it; without it a contract is a draft'),
   ('usage', 'VARCHAR', 'how a contract is meant to be used'), ('limitations', 'VARCHAR', 'what a contract does not cover'),
   ('sla', 'OBJECT', 'how fresh a contract is kept'), ('source', 'OBJECT', 'where a source''s files are and what a delivery is: full, patch or append'),
   ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view: its rows break this rule; rule, severity and the dimension of quality it measures'),

@@ -123,8 +123,9 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     const open = main.querySelectorAll("article[data-open]").length;
     const done = main.querySelectorAll("article.done[data-now]").length;
     count.textContent = open ? `${open} open` : (main.children.length ? "All answered" : "");
-    tell.hidden = done === 0 || told;
-    if (open === 0 && done > 0 && !told) say();
+    const accepted = main.querySelectorAll("article[data-accepted]").length;
+    tell.hidden = (done === 0 && accepted === 0) || told;
+    if (open === 0 && (done > 0 || accepted > 0) && !told) say();
   }
 
   // the person's turn is over: one line into the conversation
@@ -135,11 +136,15 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     const corrected = done.filter((a) => "differs" in a.dataset).length;
     const unknown = done.filter((a) => "unknown" in a.dataset).length;
     const open = main.querySelectorAll("article[data-open]").length;
-    const text = `I answered ${done.length - unknown} of your questions in the card` +
+    const accepted = main.querySelectorAll("article[data-accepted]").length;
+    const answered = done.length === 0 ? "" :
+      `I answered ${done.length - unknown} of your questions in the card` +
       (corrected ? `, ${corrected} not as you assumed` : "") +
       (unknown ? `; ${unknown} I don't know` : "") +
       (open ? `; ${open} stay open` : "") +
       ". Read my decisions in gloss.decision and go on.";
+    const text = [answered, accepted ? "I accepted the contract in the card: gloss.contract shows it as active." : ""]
+      .filter(Boolean).join(" ");
     app.sendMessage({ role: "user", content: [{ type: "text", text }] });
   }
   tell.addEventListener("click", say);

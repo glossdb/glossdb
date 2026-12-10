@@ -172,7 +172,8 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     // the card of a schema shows that schema's questions
     let (_, shown) = s.send(card("s", json!({"method": "GET"}))).await;
     let html = shown["structuredContent"]["html"].as_str().unwrap();
-    assert_eq!(html.matches("<article").count(), 1, "{html}");
+    // its one question, and below it the contract as it stands
+    assert_eq!(html.matches("<article").count(), 2, "{html}");
     // only a card the server rendered holds the token an answer needs
     let token = html
         .split("name=\"token\" value=\"")
@@ -210,6 +211,65 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .post("/read", "SELECT count(*) AS n FROM s._gloss.decision")
         .await;
     assert_eq!(read["results"][0][0]["n"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_accepts_a_contract_in_the_card_and_it_is_active_under_their_name() {
+    let s = served();
+    let made = "CREATE SCHEMA c; INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\"}'); \
+                CREATE SCHEMA s; INSERT INTO s._gloss.schema_comment VALUES ('{\"source\": {\"location\": \"here\"}}')";
+    assert_eq!(s.post("/write?reason=made", made).await.0, StatusCode::OK);
+    let card = |schema: &str, arguments: Value| {
+        Request::post(format!("/{schema}/ask"))
+            .header("content-type", "application/json")
+            .header("x-glossdb-actor", "o")
+            .body(Body::from(
+                json!({"name": "card", "arguments": arguments}).to_string(),
+            ))
+            .unwrap()
+    };
+    let token_of = |html: &str| {
+        let after = html.split("name=\"token\" value=\"").nth(1);
+        after.and_then(|t| t.split('"').next()).map(str::to_string)
+    };
+    // a source has nothing to accept
+    let (_, shown) = s.send(card("s", json!({"method": "GET"}))).await;
+    assert!(token_of(shown["structuredContent"]["html"].as_str().unwrap()).is_none());
+    // with no question open the agent's call still puts the contract before its owner
+    let (failed, answer) = s.tool("ask", json!({"schema": "c"})).await;
+    assert!(!failed);
+    assert!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("contract")
+    );
+    let (_, shown) = s.send(card("c", json!({"method": "GET"}))).await;
+    let token = token_of(shown["structuredContent"]["html"].as_str().unwrap()).unwrap();
+    let stands = "SELECT status, accepted_by FROM gloss.contract('c'); SELECT comment->>'purpose' AS purpose FROM c._gloss.schema_comment ORDER BY snapshot_id DESC LIMIT 1";
+    // without the card's token nothing is accepted
+    s.send(card(
+        "c",
+        json!({"method": "POST", "do": "accept", "token": "0"}),
+    ))
+    .await;
+    let (_, read) = s.post("/read", stands).await;
+    assert_eq!(read["results"][0][0]["status"], "draft");
+    let (_, after) = s
+        .send(card(
+            "c",
+            json!({"method": "POST", "do": "accept", "token": token}),
+        ))
+        .await;
+    let (_, read) = s.post("/read", stands).await;
+    assert_eq!(
+        read["results"][0][0],
+        json!({"status": "active", "accepted_by": "person:o"})
+    );
+    // what was stated on the contract stands beside the status
+    assert_eq!(read["results"][1][0]["purpose"], "p");
+    // accepted as it stands: nothing is left to click
+    assert!(token_of(after["structuredContent"]["html"].as_str().unwrap()).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
