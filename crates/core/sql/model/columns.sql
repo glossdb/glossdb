@@ -30,6 +30,6 @@ SELECT unnest([
        || ' AND o.object_id IN (' || string_agg(a.object_id::VARCHAR, ', ') || ')' END,
   'DELETE FROM gloss_model.column_edge WHERE view_id IN (' || string_agg(a.object_id::VARCHAR, ', ') || ')',
   'INSERT INTO gloss_model.column_edge
-   SELECT o.object_id, s.column_name, s.basis, s.made_by, s.in_schema, s.in_part, s.in_object, s.in_column
-   FROM gloss._lib.step([' || string_agg(a.object_id::VARCHAR, ', ') || ']) s JOIN gloss.objects o USING (schema_name, part, object_name)']) AS run
+   SELECT object_id, column_name, basis, made_by, in_schema, in_part, in_object, in_column
+   FROM gloss._lib.step([' || string_agg(a.object_id::VARCHAR, ', ') || '])']) AS run
 FROM again a JOIN gloss.objects o USING (object_id) HAVING count(*) > 0;

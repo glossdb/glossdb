@@ -28,7 +28,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter or a key | rewrites the row view (its text holds the values, so it reads as of a snapshot), and answers with the rows that break it |
-| Rows of a table change (a load, an insert, a rebuild) | answers with the table's rows, the rows that break each stated filter, and the checks that read the table through any views between |
+| Rows of a table change (a load, an insert, a rebuild) | answers with the table's rows, the rows that break each stated filter, the checks that read the table through any views between, and each output above it, read to the end: its rows or the engine's error |
 | A check is created or replaced, or a fact is stated on it | runs that check for the answer |
 | A view is replaced | as rows changed: the rows that break its stated filters, and the checks that read it |
 | Another view is created, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |

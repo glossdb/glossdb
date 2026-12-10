@@ -783,3 +783,41 @@ async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_r
         "{state:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_answers_with_each_output_above_its_tables_and_with_the_error_of_one_it_can_no_longer_read()
+ {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n").await;
+    // made on rows it can compute: making it reads no row
+    let made = l
+        .write(
+            "agent:a",
+            "an output that reads a text as a number",
+            "
+        CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, CAST(replace(n, 'a', '1') AS INTEGER) AS m FROM s.t",
+        )
+        .await
+        .unwrap();
+    assert!(
+        made.state_after_call.tables.is_empty(),
+        "{:?}",
+        made.state_after_call
+    );
+    let fine = l.load("k,n,v\n1,a,0.2\n2,a,0.1\n").await;
+    assert_eq!(
+        number(&fine.state_after_call.tables, "table", "c.o", "rows"),
+        Some(2),
+        "{:?}",
+        fine.state_after_call
+    );
+    // a delivery with a value the output cannot compute: the engine still accepts the view, the answer says it
+    let broke = l.load("k,n,v\n1,a,0.2\n2,b,0.1\n").await;
+    let state = &broke.state_after_call;
+    let output = state.tables.iter().find(|t| t["table"] == "c.o").unwrap();
+    assert!(
+        output["error"].is_string() && state.views_broken.is_empty(),
+        "{state:?}"
+    );
+}

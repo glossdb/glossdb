@@ -381,10 +381,13 @@ made or a fact stated, so no data is read:
   as written, `'R'` is not `r`), or it has no build view.
 - `tables`: for each table whose rows the call changed, its `rows` and how many
   `filters_stated` it has. A load's tables are here where the delivery changed a row.
+  Each output above such a table is here too, read to the end: its `rows`, or the
+  engine's `error` where a value of the new rows cannot be computed (a text that is
+  no date). The engine still accepts such a view, so it is not in `views_broken`.
 - `checks`: for each check the call made or replaced, and each check that reads a
   table whose rows it changed or a view it replaced, through any views between: the rows it finds, or the
-  engine's error. A view is not read when you make it: an output that cannot be read
-  to the end shows in the first check or filter that reads it.
+  engine's error. A view is not read when you make it: read it, or wait for the
+  next load, which does.
 - `filters_broken`: per table and filter, the rows that break it: where rows changed,
   where you replaced the output, and where you stated a filter or a key. A table with filters
   stated and no entry here holds them all. A stated `key` is watched like a filter, on

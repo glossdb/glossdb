@@ -91,22 +91,22 @@ t AS (SELECT e.view_id AS object_id,
              to_json(list(json_object('schema_name', k.schema_name, 'part', k.part, 'object_name', k.object_name, 'columns', k.columns)))::VARCHAR AS tables
       FROM gloss._lib.edge e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
       WHERE list_contains(ids, e.view_id) GROUP BY ALL),
-a AS MATERIALIZED (SELECT v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a
+a AS MATERIALIZED (SELECT v.object_id, v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a
                    FROM v LEFT JOIN t USING (object_id))
-SELECT schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
+SELECT object_id, schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
        f->>'schema_name' AS in_schema, f->>'part' AS in_part, f->>'object_name' AS in_object, f->>'column_name' AS in_column
 FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f)
 WHERE f->>'schema_name' IS NOT NULL
 UNION ALL
-SELECT schema_name, part, object_name, '', 'rows', r->>'used_in', r->>'schema_name', r->>'part', r->>'object_name', r->>'column_name'
+SELECT object_id, schema_name, part, object_name, '', 'rows', r->>'used_in', r->>'schema_name', r->>'part', r->>'object_name', r->>'column_name'
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'schema_name' IS NOT NULL
 UNION ALL
-SELECT schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL
+SELECT object_id, schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL
 UNION ALL
-SELECT DISTINCT schema_name, part, object_name, c->>'name', 'not read', 'the lineage stops at ' || (f->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
+SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'not read', 'the lineage stops at ' || (f->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
 FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'stops_at' IS NOT NULL
 UNION ALL
-SELECT DISTINCT schema_name, part, object_name, '', 'not read', 'the lineage stops at ' || (r->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
+SELECT DISTINCT object_id, schema_name, part, object_name, '', 'not read', 'the lineage stops at ' || (r->>'stops_at') || ' inside the query', NULL, NULL, NULL, NULL
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'stops_at' IS NOT NULL;
 
 -- The model's column edges by the view's place: one step, as gloss._lib.step gave it when the view was last read.

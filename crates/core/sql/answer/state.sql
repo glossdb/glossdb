@@ -1,6 +1,7 @@
 -- Generates the reads that give a call its answer. What runs follows from what the call changed (_gloss_touched,
 -- read again after the server's work, so the tables a load filled and the row views written are among it):
--- rows of a table changed: its rows, the rows that break each stated filter, the checks that read it;
+-- rows of a table changed: its rows, the rows that break each stated filter, the checks that read it, and each
+-- output above it read to the end; a view was replaced: its filters and the checks that read it;
 -- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
 -- anything else stated, a question asked or decided: nothing.
@@ -19,13 +20,17 @@ FROM checked c
 WHERE EXISTS (FROM o WHERE o.defined AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
    OR EXISTS (FROM _gloss_down d WHERE d.by_rows AND (d.schema_name, d.part, d.object_name) = (c.schema_name, c.part, c.object_name))
 UNION ALL
--- each table whose rows changed: its rows, and the filters stated on it
+-- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
+-- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.
 SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
-       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' UNION ALL SELECT ''filters_stated'', '
+       'SELECT ''rows'' AS measure, count(*)' || CASE WHEN o.kind = 'view' THEN ' FILTER (WHERE hash(_gloss_t) IS NOT NULL)' ELSE '' END || ' AS value FROM '
+       || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t UNION ALL SELECT ''filters_stated'', '
        || (SELECT count(*) FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
              AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
        || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name))
-FROM o WHERE o.part = '' AND o.kind = 'table' AND o.rows_changed
+FROM (SELECT schema_name, object_name, kind FROM o WHERE part = '' AND kind = 'table' AND rows_changed
+      UNION SELECT schema_name, object_name, kind FROM _gloss_down
+            WHERE by_rows AND part = '' AND kind = 'view' AND EXISTS (FROM o WHERE part = '' AND kind = 'table' AND rows_changed)) o
 UNION ALL
 -- the rows that break each stated filter: of a table whose rows changed, of a table with a relationship to one,
 -- and where the server wrote the row view after this call

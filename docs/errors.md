@@ -36,7 +36,7 @@ is a field beside the code.
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
 | `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
 | `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), and `read` where rows came: the statement that sets them against the rows that stood |
-| `.tables` | each table whose rows the call changed, a load's tables among them: `table`, `rows`, `filters_stated` |
+| `.tables` | each table whose rows the call changed, a load's tables among them, and each output above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
 | `.facts_not_understood` | a stated fact whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
