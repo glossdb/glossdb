@@ -145,15 +145,15 @@ async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_o
     .unwrap();
     // nothing of it is stored: the reads work it out
     let from = l
-        .rows("SELECT column_name, basis, in_schema || '.' || in_object || '.' || in_column AS source, hops FROM gloss.column_lineage('c', 'o') ORDER BY ALL")
+        .rows("SELECT column_name, basis, in_schema || '.' || in_object || '.' || in_column AS source, distance FROM gloss.column_lineage('c', 'o') ORDER BY ALL")
         .await;
-    let has = |column: &str, basis: &str, source: &str, hops: i64| {
+    let has = |column: &str, basis: &str, source: &str, distance: i64| {
         assert!(
             from.iter().any(|r| r["column_name"] == column
                 && r["basis"] == basis
                 && r["source"] == source
-                && r["hops"] == hops),
-            "{column} {basis} {source} {hops} in {from:?}"
+                && r["distance"] == distance),
+            "{column} {basis} {source} {distance} in {from:?}"
         );
     };
     has("total", "value", "s.t.v", 2);

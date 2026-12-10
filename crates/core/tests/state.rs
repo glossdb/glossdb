@@ -657,8 +657,18 @@ async fn the_columns_of_a_view_what_they_are_made_from_and_who_reads_whom_follow
         l.rows(from).await[0]["f"],
         "k from s.t.k, n from s.t.n, v from s.t.v, w from s.t.w"
     );
-    let rests = "SELECT coalesce(string_agg(object_name || '.' || column_name, ', ' ORDER BY hops), '') AS r FROM gloss.column_impact('s', 't', 'w') WHERE schema_name = 'c'";
+    let rests = "SELECT coalesce(string_agg(object_name || '.' || column_name, ', ' ORDER BY distance), '') AS r FROM gloss.column_impact('s', 't', 'w') WHERE schema_name = 'c'";
     assert_eq!(l.rows(rests).await[0]["r"], "step.w, o.w");
+    // a name the lake does not have is an error, never "nothing depends on it"
+    for read in [
+        "FROM gloss.column_impact('s', 't', 'no_such')",
+        "FROM gloss.column_lineage('c', 'no_such')",
+        "FROM gloss.downstream('s', 'no_such')",
+        "FROM gloss.upstream('c', 'no_such')",
+    ] {
+        assert!(l.read(read).await.is_err(), "{read}");
+    }
+    assert!(l.rows("FROM gloss.downstream('c', 'o')").await.is_empty());
     // a replaced step reads something else: the table is no longer read, the output has the step's columns
     l.write("agent:a", "another step", "
         CREATE TABLE c.other AS SELECT 1 AS k; CREATE OR REPLACE VIEW c._build.step AS SELECT k FROM c.other").await.unwrap();

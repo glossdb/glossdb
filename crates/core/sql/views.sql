@@ -117,7 +117,7 @@ FROM gloss_model.column_edge e JOIN gloss.objects o ON o.object_id = e.view_id;
 -- Where a view's columns come from: for each output column the columns of tables its value is made from, through
 -- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
 -- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
--- `hops`: the views on the shortest way. A view on the way that could not be read, or a column of one, is listed with
+-- `distance`: the views on the shortest way, 1 for what the view names itself. A view on the way that could not be read, or a column of one, is listed with
 -- `basis` 'not read': the view in `in_schema`, `in_part`, `in_object`, the reason in `in_column`.
 -- For a view in a part: gloss.column_lineage('<schema>', '<view>', of_part := '_checks').
 CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE
@@ -125,20 +125,21 @@ WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN
   SELECT object_id FROM gloss.upstream(of, of_view, of_part := of_part) WHERE kind = 'view'
   UNION ALL SELECT object_id FROM gloss.objects WHERE (schema_name, part, object_name) = (of, of_part, of_view))),
 w AS (
-  SELECT column_name, basis, in_schema, in_part, in_object, in_column, 1 AS hops FROM h
+  SELECT column_name, basis, in_schema, in_part, in_object, in_column, 1 AS distance FROM h
   WHERE (schema_name, part, object_name) = (of, of_part, of_view) AND basis <> 'not read'
   UNION
   -- through a view: its column's value sources carry on; what decides its rows decides the rows above
   SELECT CASE WHEN h.basis = 'rows' THEN '' ELSE w.column_name END, CASE WHEN h.basis = 'rows' THEN 'rows' ELSE w.basis END,
-         h.in_schema, h.in_part, h.in_object, h.in_column, w.hops + 1
+         h.in_schema, h.in_part, h.in_object, h.in_column, w.distance + 1
   FROM w JOIN h ON (h.schema_name, h.part, h.object_name) = (w.in_schema, w.in_part, w.in_object)
                AND (h.basis = 'rows' OR (h.basis = 'value' AND h.column_name = w.in_column))
-  WHERE w.hops < 100)
-SELECT w.column_name, w.basis, w.in_schema, w.in_part, w.in_object, w.in_column, min(w.hops) AS hops
+  WHERE w.distance < 100)
+SELECT w.column_name, w.basis, w.in_schema, w.in_part, w.in_object, w.in_column, min(w.distance) AS distance
 FROM w JOIN gloss.objects o ON o.kind = 'table' AND (o.schema_name, o.part, o.object_name) = (w.in_schema, w.in_part, w.in_object)
 GROUP BY ALL
 UNION ALL
-SELECT column_name, 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read';
+SELECT column_name, 'not read', schema_name, part, object_name, made_by, NULL FROM h WHERE basis = 'not read'
+UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_view);
 
 -- What rests on a column of a table: the columns of views whose value is made from it, through every view between
 -- and across schemas (`basis` 'value'); and, with no column name, the views whose rows it decides (`basis` 'rows').
@@ -147,18 +148,19 @@ CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABL
 WITH RECURSIVE h AS MATERIALIZED (FROM gloss._lib.column_edge WHERE object_id IN (
   SELECT object_id FROM gloss.downstream(of, of_table, of_part := of_part))),
 w AS (
-  SELECT h.schema_name, h.part, h.object_name, h.column_name AS dependent_column, h.basis, 1 AS hops FROM h
+  SELECT h.schema_name, h.part, h.object_name, h.column_name AS dependent_column, h.basis, 1 AS distance FROM h
   WHERE (h.in_schema, h.in_part, h.in_object, h.in_column) = (of, of_part, of_table, of_column)
   UNION
   -- a view reading a dependent column depends by value or by rows; a view reading a view whose rows depend, by rows
   SELECT h.schema_name, h.part, h.object_name, CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN '' ELSE h.column_name END,
-         CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN 'rows' ELSE 'value' END, w.hops + 1
+         CASE WHEN w.basis = 'rows' OR h.basis = 'rows' THEN 'rows' ELSE 'value' END, w.distance + 1
   FROM w JOIN h ON (h.in_schema, h.in_part, h.in_object) = (w.schema_name, w.part, w.object_name)
                AND (w.basis = 'rows' OR h.in_column = w.dependent_column) AND h.basis <> 'not read'
-  WHERE w.hops < 100)
-SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(hops) AS hops FROM w GROUP BY ALL
+  WHERE w.distance < 100)
+SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(distance) AS distance FROM w GROUP BY ALL
 UNION ALL
-SELECT DISTINCT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read';
+SELECT DISTINCT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read'
+UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_table, of_column := of_column);
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table has the key of the view that fills it.

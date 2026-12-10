@@ -31,8 +31,8 @@ The question: which columns of which source tables is this output column made fr
 and which columns decide whether a row is in the output at all?
 
 ```sql read
-SELECT column_name, basis, in_schema, in_object, in_column, hops
-FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, hops;
+SELECT column_name, basis, in_schema, in_object, in_column, distance
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, distance;
 ```
 
 One row is one source column of a table, for one output column:
@@ -46,7 +46,7 @@ One row is one source column of a table, for one output column:
 - `basis` `rows`, with `column_name` empty: the column is in no output value, and
   decides which rows the output has: a join, a filter or a group, of the output or of
   a view it reads. A wrong value there loses or doubles rows, and no figure looks wrong.
-- `hops`: how many views lie between, 1 for a table the output names itself.
+- `distance`: 1 for a table the output names itself, one more for each view between; the same count as in `gloss.upstream`.
 
 For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
 the load says the file.
@@ -68,8 +68,8 @@ wrong, changes its meaning or goes, which output columns carry it, which views g
 other rows, and which checks watch it?
 
 ```sql read
-SELECT schema_name, part, object_name, column_name, basis, hops
-FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY hops;
+SELECT schema_name, part, object_name, column_name, basis, distance
+FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY distance;
 ```
 
 One row is one view above the table: with `basis` `value` the column of it that is
@@ -100,8 +100,8 @@ check tests is its view's query; `sql` of `gloss.checks` only counts the rows it
 SELECT view_name, sql FROM duckdb_views() WHERE schema_name = '_checks' AND view_name = '<check>';
 ```
 
-A name the lake does not have gives no row, not an error: check the spelling against
-`gloss.columns` before you conclude that nothing depends on a column.
+A table, view or column the lake does not have is an error that names it. No row
+therefore means what it says: nothing above the table carries the column.
 
 What a view does with a column is in its query: read it. A number or a
 condition written there and stated nowhere is a rule nobody stated; say

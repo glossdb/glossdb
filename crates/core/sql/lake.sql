@@ -52,6 +52,15 @@ SELECT e.view_id, CASE WHEN e.c NOT IN ('', 'lake') THEN e.c WHEN e.s <> '' THEN
        CASE WHEN e.c NOT IN ('', 'lake') THEN e.s WHEN e.s <> '' THEN '' ELSE o.part END AS in_part, e.n AS in_object
 FROM gloss_model.edge e JOIN gloss.objects o ON o.object_id = e.view_id;
 
+-- Whether the lake has the table or view a graph read was asked for, and the column where one is named: a name it
+-- does not have is the engine's error with the name, so that no row is never read as "nothing depends on it".
+CREATE MACRO gloss._lib.there(of, of_part, of_object, of_column := NULL) AS
+  CASE WHEN NOT EXISTS (FROM gloss.objects WHERE (schema_name, part, object_name) = (of, of_part, of_object))
+       THEN error('the lake has no table or view ' || concat_ws('.', of, nullif(of_part, ''), of_object))
+       WHEN of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column))
+       THEN error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
+       ELSE true END;
+
 -- Everything a table or view is read by, through every view between, with the shortest distance (1: it is named
 -- in the view's text). For something in a part: gloss.downstream('<schema>', '<name>', of_part := '_build').
 CREATE MACRO gloss.downstream(of, of_object, of_part := '') AS TABLE
@@ -61,7 +70,8 @@ WITH RECURSIVE d AS (
   SELECT e.view_id, d.distance + 1 FROM d JOIN gloss.objects o USING (object_id)
   JOIN gloss._lib.edge e ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name))
 SELECT o.schema_name, o.part, o.object_name, o.kind, min(d.distance) AS distance, o.object_id
-FROM d JOIN gloss.objects o USING (object_id) GROUP BY ALL;
+FROM d JOIN gloss.objects o USING (object_id) GROUP BY ALL
+UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_object);
 
 -- Everything a view reads, through every view between, down to the tables, with the shortest distance.
 CREATE MACRO gloss.upstream(of, of_object, of_part := '') AS TABLE
@@ -73,7 +83,8 @@ WITH RECURSIVE u AS (
   SELECT t.object_id, u.distance + 1 FROM u JOIN gloss._lib.edge e ON e.view_id = u.object_id
   JOIN gloss.objects t ON (t.schema_name, t.part, t.object_name) = (e.in_schema, e.in_part, e.in_object))
 SELECT o.schema_name, o.part, o.object_name, o.kind, min(u.distance) AS distance, o.object_id
-FROM u JOIN gloss.objects o USING (object_id) GROUP BY ALL;
+FROM u JOIN gloss.objects o USING (object_id) GROUP BY ALL
+UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_object);
 
 -- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
 -- that wrote it and its place among the rows written: the same rows as `SELECT snapshot_id, rowid, * FROM
