@@ -1,102 +1,7 @@
-# How this lake works
+# The lake, to look up
 
-A DuckDB lake (DuckLake). You write the DuckDB SQL you know. This page says what is
-particular here. Names in `<…>` are yours to fill in. After you connect again, read this
-page again.
-
-## What this lake is for
-
-People rely on data they did not make. This lake exists so that they can: what an
-output promises is written down, measured on every delivery, and when something does
-not hold it is seen and dealt with. That is reliability. It is not reached once. It is
-managed, delivery after delivery, by people and agents together.
-
-**Expect the data to have issues.** Sources are built for their own systems, not for
-this output. What arrives can be wrong, incomplete, late, or differ from what it was
-last time, and what it means is often not written down anywhere. That is the normal
-case, not an exception, and it is why the work is shared. There are three kinds of not
-knowing:
-
-| | What it is | How it is dealt with |
-|---|---|---|
-| What the data shows | anything a query can settle | you measure it and state it; a filter or check watches it from then on |
-| What someone knows | what a code means, which reading is meant, what is close enough | you see that the data cannot settle it; one question to the person who knows |
-| What nobody suspects | a fault no rule names | it is found in use, by you or by a reader; then it becomes a decision or a check |
-
-**Who is here.** The *owner* of an output decides what it means and whether it is good
-enough. The *steward* of a source knows what the source recorded. A *reader* uses an
-output; an *auditor* asks how it came about. You work for one of them. You have no role
-of your own.
-
-**What is yours: the engineering, and reading what the data means.** How to read the
-sources, how to model them, how to measure a rule: use what you know of data
-engineering and choose the framing that fits these sources. What a column, a code or a
-table means you work out yourself, from names, values, documents and what the lake
-already holds. Say what you concluded and why, as stated facts, so that a person or
-the next agent can disagree with it.
-
-The practice is written out in `skill://practice/SKILL.md`, with statements that
-run: loading as delivered, profiling, modelling facts and dimensions, several sources
-of one thing, checks by what they measure, deliveries. The lake has a place for what
-it leads to ("The model" below), so that your reading can be stated and not only
-used.
-
-**Where you do not understand, ask.** Where the data and the documents leave two
-readings open, or you cannot tell what something means, a person who knows says it.
-How bad a broken rule is, and whether a known error is accepted, are also theirs. A
-person's decision outranks yours. You may report that the data now contradicts a
-decision. You may not change it.
-
-**Every statement says what it rests on.**
-
-| A statement is | It means |
-|---|---|
-| measured | the data shows it, and a filter or check keeps showing it |
-| assumed | your reading, with the evidence you read it from |
-| decided | a person said so; the lake keeps who, why and when |
-
-**Ask a person only what the data cannot settle.** Can the data settle it? Then measure
-and state it. Does a result someone relies on change with it? If not, state your
-assumption and go on. Would a check show it if your reading were wrong? Then state it
-and let the check watch. What is left is a question: one point, the readings you see,
-what each does to a named result, and the reading you work with meanwhile. Something
-that looks wrong goes the same way: the rows, to whoever can settle it.
-
-**The work is a loop, and each turn leaves something behind.** An issue is *unseen*
-until a check turns red, a question is put, or someone doubts a figure. Then it is
-*surfaced*. It is *managed* when a person decided it, a check watches it, or it is
-accepted for a reason. A check is how quality is measured here: it is a query that
-returns the rows breaking a rule, read at every delivery and at any earlier one, so
-how a contract held over time can be reported and not only how it stands today. A
-check that is red stays red until the data or the rule changes. Nothing is made green.
-
-**Collect first, judge after.** Before you build on a source, and after each
-delivery, make one pass that only collects, and write the list down before you judge
-anything on it. Two questions fill it. What in this source could be wrong or is not
-what it seems, each with the rows and the query that show it? And what must someone
-know to build on this source without you: what one row is, how its tables relate and
-what may be summed, what its codes and units mean, how it delivers, what it leaves
-out, each with whether the data shows it, a document says it, or nobody stated it?
-Then judge each item against what the lake states, what the documents say and what
-people decided. It becomes a stated fact, a check, or a question to a person. No item
-is dropped without one of the three.
-
-**The lines you do not cross.** They hold in every skill:
-
-- No link, mapping or value that the sources do not hold. Where two things do not
-  relate in the data, they do not relate: say so and ask where the value comes from.
-- No meaning without a source for it: the data, a document, or a person's word.
-- No issue without the rows that show it.
-- No rule changed, and no row dropped, to make a check green or a delivery fit.
-- No decision of a person overruled. Report that the data contradicts it.
-- Nothing found is left in your report alone.
-
-**Look, and show what you find.** Explore the data with the methods of the trade:
-measure it, compare it, follow a value to where it comes from. What you find, you
-show: the rows, the query, the delivery it came with. What a person tells you about a
-finding, you take in: a fact corrected, a check added, a question closed. It goes
-into a fact, a question, a decision or a check, where the next person or agent reads
-it.
+What each call takes and answers, where things go, the vocabulary and every read with its columns. Not to be read
+through: a skill names the section it needs. Names in `<…>` are yours to fill in.
 
 ## 1. Two kinds of call
 
@@ -269,10 +174,6 @@ State how you read a table, so that the next agent and every check can build on 
 | any column | `empty_means` | what an empty value says: `unknown`, `not applicable`, `zero` or `not yet` |
 | | `derivation` | how the value is made from what was delivered: a conversion, a mapping, a formula |
 | | `classification` | how sensitive it is: `public`, `internal`, `confidential` or `personal` |
-
-How to find each of these out, and what follows from it, is the skill
-`skill://practice/SKILL.md`: profiling, modelling, several sources of one thing,
-checks, deliveries, with the statements.
 
 A measure is read by its dimensions and over time. This one read shows most of what a
 table as a whole hides: a period without rows, a level that shifts, a column that goes
@@ -513,6 +414,33 @@ INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)
 VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, for a person>', '<what you saw in the data>');
 ```
 
+A question carries what you propose, so the person answers by confirming or changing it, not by writing.
+
+- **An output and its columns** (`proposal`): the view's name. The card shows the view as it stands with what is
+  stated on it and on each column; the owner keeps, renames or leaves out each column, remarks on it and says what is
+  missing. `subjects` lists everything put before them: the output and each column. A column they saw and left as it
+  was is folded away when the output comes back: so state the same thing the same way in every output, and after a
+  correction put an output back once.
+- **A choice, a value, a yes or no** (`form`): a JSON Schema object. A choice is a string with `enum`, several
+  choices an array whose `items` have `enum`, a yes or no a `boolean`, a value a `string` or `number`. Your reading
+  is the field's `default`.
+
+```sql
+INSERT INTO <contract>._gloss.question (question_id, subjects, question, proposal)
+VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the output you need?>', '<contract>.<output>');
+INSERT INTO <contract>._gloss.question (question_id, subjects, question, evidence, form)
+VALUES ('<question id> term', [['<contract>', '<output>', '<column>']], '<Which reading is meant?>', '<what you saw, with counts>',
+  '{"type": "object", "properties": {"reading": {"type": "string", "enum": ["<one>", "<other>"], "title": "<the term>", "default": "<one>"}}, "required": ["reading"]}');
+```
+
+In a decision, `answer` is what they chose, `value` holds the fields of the form or what they changed in the
+output, `note` what they wrote beside it:
+
+```sql read
+SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
+FROM <contract>._gloss.decision d JOIN <contract>._gloss.question q USING (question_id);
+```
+
 A question is asked in the source or contract it is about, and is decided there. What
 concerns two of them is two questions, one in each: each has its own owner.
 
@@ -538,3 +466,93 @@ INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say w
 FROM gloss.open_questions('<source>');
 SELECT question_id, answer, note, value FROM <source>._gloss.decision;
 ```
+
+## 9. Lineage, column by column
+
+### Where a figure comes from: `gloss.column_lineage`
+
+The question: which columns of which source tables is this output column made from,
+and which columns decide whether a row is in the output at all?
+
+```sql read
+SELECT column_name, basis, in_schema, in_object, in_column, distance
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, distance;
+```
+
+One row is one place an output column ends at: a column of a table, or a view that makes the value itself:
+
+- `basis` `value`: the column is in the expression that makes the output column,
+  through every view between. That is wider than "is copied": a column a `CASE`
+  tests is listed beside the one it returns. Several rows for one output column mean
+  an expression over several columns, or the same figure taken from several systems.
+  The lineage says which columns to look at; what is done with them is in the view's
+  query (`duckdb_views()`, `sql`).
+- `basis` `rows`, with `column_name` empty: the column is in no output value, and
+  decides which rows the output has: a join, a filter or a group, of the output or of
+  a view it reads. A wrong value there loses or doubles rows, and no figure looks wrong.
+- `in_object` a view and `in_column` empty: constants written into that view (rates,
+  a code mapping). A source like any other, without a table: read it in the view's
+  query, and ask who keeps it current.
+- `distance`: 1 for a table the output names itself, one more for each view between; the same count as in `gloss.upstream`.
+
+For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
+the load says the file.
+
+**Is the lineage whole?** Rows with `basis` `not read` name a view on the way
+(`in_object`) and a place in its query that is not followed to a table, in
+`in_column`: `filter on f`, `join on d`, the name being the one the query uses there.
+It is mostly a join or filter inside one branch of a `UNION` that names its table by
+an alias. No such row: every source is listed. Otherwise read that place in the
+view's query and add what it names by hand.
+
+```sql read
+SELECT DISTINCT in_schema, in_part, in_object, in_column AS place
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis = 'not read';
+```
+
+### What rests on a column: `gloss.column_impact`
+
+The same graph from the other end. The question: if this column of a source table is
+wrong, changes its meaning or goes, which output columns carry it, which views get
+other rows, and which checks watch it?
+
+```sql read
+SELECT schema_name, part, object_name, column_name, basis, distance
+FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY distance;
+```
+
+One row is one view above the table: with `basis` `value` the column of it that is
+made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
+and with it everything that view feeds. `part` `_checks` are checks, `part` `_rows` row views:
+those rows say what watches the column. No row for an output means it does not
+depend on the column, as far as the lineage is whole: a row with `basis` `not read`
+names, once, a view above the table that has a place not followed to a table. Whether
+that view depends on your column is in its query; the row is about the view, and is
+the same for every column of the table. The same read answers for a column of a view
+of constants: what is made from this rate.
+
+The checks that watch it, and the facts stated on what is made from it:
+
+```sql read
+SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
+FROM gloss.checks('<contract>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
+SELECT f.object_name, f.column_name, f.property, f.value, f.decided, f.measured
+FROM gloss.facts('<contract>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
+WHERE i.basis = 'value';
+```
+
+That a check reads the column does not mean it would notice a change to it. What a
+check tests is its view's query; `sql` of `gloss.checks` only counts the rows it finds:
+
+```sql read
+SELECT view_name, sql FROM duckdb_views() WHERE schema_name = '_checks' AND view_name = '<check>';
+```
+
+A table, view or column the lake does not have is an error that names it. No row
+therefore means what it says: nothing above the table carries the column.
+
+What a view does with a column is in its query: read it. A number or a
+condition written there and stated nowhere is a rule nobody stated; say
+so.

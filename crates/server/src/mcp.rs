@@ -19,18 +19,8 @@ use glossdb_core::Lake;
 
 use crate::{Caller, card, wire};
 
-/// The page an agent reads first.
-pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
-pub const REFERENCE: &str = include_str!("reference.md");
-
-const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind two tools: `read` and `write`. Write DuckDB \
-SQL as you know it. A `write` is one transaction and says why; who and why go into the lake's history. \
-Nothing is refused but what the engine itself refuses, and a view the server cannot read the lineage \
-of: what is wrong shows in the answer, as the state \
-of what the call touched. A comment is a JSON object of stated facts. A top-level schema is a source \
-or a data contract; a source's files are read on a load. Read `doc://glossdb/reference.md` before the \
-first write: it is short. The server's skills say how to do one job here; where your client does not \
-list them as skills, read `skill://<name>/SKILL.md` as a resource.";
+/// What every client loads in every session. Claude Code cuts it at 4,096 characters.
+const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 pub struct LakeMcp {
     lake: Arc<Lake>,
@@ -272,16 +262,10 @@ impl ServerHandler for LakeMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
         let mut resources = vec![
-            Resource::new(REFERENCE_URI, "reference")
-                .with_description("How this lake works: the rules, and the statement for each.")
-                .with_mime_type("text/markdown")
-                .with_size(REFERENCE.len() as u64),
-        ];
-        resources.push(
             Resource::new(card::ASK_URI, "questions")
                 .with_description("The card a person answers the open questions in.")
                 .with_mime_type(card::APP_MIME),
-        );
+        ];
         resources.extend(self.skills.resources());
         Ok(ListResourcesResult {
             resources,
@@ -325,19 +309,12 @@ impl ServerHandler for LakeMcp {
             ])
             .into());
         }
-        if request.uri != REFERENCE_URI {
-            return self
-                .skills
-                .read_resource(&request.uri)
-                .map(Into::into)
-                .ok_or_else(|| {
-                    McpError::resource_not_found(format!("no resource at `{}`", request.uri), None)
-                });
-        }
-        Ok(ReadResourceResult::new(vec![
-            ResourceContents::text(REFERENCE, request.uri).with_mime_type("text/markdown"),
-        ])
-        .into())
+        self.skills
+            .read_resource(&request.uri)
+            .map(Into::into)
+            .ok_or_else(|| {
+                McpError::resource_not_found(format!("no resource at `{}`", request.uri), None)
+            })
     }
 
     async fn call_tool(

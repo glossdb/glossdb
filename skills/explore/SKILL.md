@@ -1,112 +1,82 @@
 ---
 name: explore
-description: Understand the sources and what the lake already holds, before anything is agreed or built - what each source is, how you read it, what is already stated, checked and asked, and what is unclear. Use first in a lake you do not know.
+description: Get to know a source and what the lake already holds about it, before anything is agreed or built.
+  Use first in a lake or on files you do not know.
 ---
-
 # Explore
 
-Before a contract is agreed or an output built, someone has to understand the sources.
-That is you. Exploring changes nothing that others rely on: it runs in `read` calls.
+Exploring here is source profiling whose result stays: your reading of each table ends as stated facts and
+questions in the lake, where the owner can disagree with it and the next agent starts from it. A reading that
+stays in your report is lost to both.
 
-The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 1 to 4. Read it
-before you look at data, join it, sum it or check it.
+You work for whoever asked for an output, and you lean on the steward of each source. Where no steward is there,
+the documents delivered with the source stand in, and what they leave open becomes a question.
 
-## Who you work with
+## The form
 
-- **The steward of each source** knows what it records and how it is delivered. They
-  may not be there. Then the documents that came with the source stand in, and you say
-  what a steward would have to confirm.
-- **Whoever asked for the work**, so that you look at what their output needs.
+In this order. Each move names the part of the trade, where it goes here, and what you read back.
 
-## What is yours
+| # | In the trade | Here | You read back |
+|---|---|---|---|
+| 1 | Find prior work | `gloss.objects`; per source `gloss.facts('<source>')`, `gloss.checks('<source>')`, `gloss.open_questions('<source>')`, `<source>._gloss.decision` | what is loaded, what is stated and by whom (`decided`, `measured`, else assumed), what a person already answered |
+| 2 | Read the documentation before the data | `glob('<folder>/**')`, `read_text('<file>')` in a `read` call | code lists, units, what a file is; each becomes a fact with the document as its ground |
+| 3 | Profile the raw file | `DESCRIBE` and `SUMMARIZE` over `read_csv` / `read_parquet` in a `read` call: nothing is stored | types, empties, distinct counts, ranges |
+| 4 | Land it as delivered | a source with one build view per file, then a load (`skill://explore/reference.md`, "Sources and contracts") | the answer's `load_changed`: the table with the rows that came. No table listed: no file was read |
+| 5 | Grain and identity | `gloss.key_candidate('<source>.<table>')`, `gloss.key_repeats(...)`; then `grain` and `key` on the table | stating `key` makes the lake watch it: `filters_broken` shows `key: repeats` when it does not hold |
+| 6 | The dimensional model: fact or dimension; measure, dimension, key, time; unit and additivity | `role` on the table and on the columns an output will need, `fact_type` on a fact table, `unit` and `additivity` on each measure | `gloss.unspecified('<source>')` lists what a table or column of that role still lacks |
+| 7 | Relationships and fan-out | `gloss.value_overlap(...)`, `gloss.orphans(...)`; then `references` on the pointing column | a filter: the rows that point nowhere are counted in `filters_broken` and marked in `<source>._rows.<table>` |
+| 8 | Domains | `gloss.text_shape('<source>.<table>')`, the distinct values against the document's list; then `codes` and `empty_means` (stated), `allowed_values` and `pattern` (filters) | for the filters, what breaks them is counted and marked, not removed |
+| 9 | Distributions and behaviour over time | each measure by its dimensions and by period, your own SQL; between deliveries `gloss.load_change`; `validity` where a table keeps history | a gap or a shift is a fact about the source or a fault in it: a document or the steward says which |
 
-How you read the sources: what one row of a table is, how the tables relate, which of
-them hold measures and which describe them, how the source delivers, which way of
-modelling fits. Use the practice of data engineering you
-know and call things by their usual names. Then say how you read each source and what
-you read it from. That reading is the ground the contract, the build and every later
-delivery stand on, and a person must be able to disagree with it.
+Moves 5 to 8 are `COMMENT ON` statements in a `write`; several in one call are one snapshot with one reason.
 
-## What the lake already holds
+## What the answer tells you
 
-Read before you load. Another session may have done the work.
+After each `write`, before the next call:
 
-```sql read
-SELECT schema_name, part, object_name, kind FROM gloss.objects WHERE schema_name <> 'gloss' AND part <> '_gloss';
-SELECT object_name, column_name, column_type FROM gloss.columns WHERE schema_name = '<source>' AND part = '' ORDER BY object_name, column_order;
-SELECT part, object_name, column_name, property, value, author, reason, decided, measured FROM gloss.facts('<source>');
-FROM gloss.checks('<source>');
-FROM gloss.open_questions('<source>');
-```
+- `filters_broken` has an entry: the data breaks what you stated. Look at the rows
+  (`FROM <source>._rows.<table> WHERE len(breaks) > 0`) beside rows that hold. Either your reading is wrong, then
+  change the fact; or the data is, then the fact stays and the entry is your finding.
+- `facts_not_understood` has an entry: the property or its value is not in `gloss.vocabulary`. Nothing watches it
+  until it is.
+- `failed_after_call` has an entry: the load did not happen and the table stands as before. The engine's message
+  says why: a key twice in the file, a value that does not convert.
 
-The first read names the sources and contracts there are, the second the columns of one
-with their types, tables and views alike. What is stated about one,
-its open questions and its decisions are asked for by its name, one source at a time:
-the facts with `object_name` `''` are those on the source itself.
+## Yours, and a person's
 
-`gloss.checks('<schema>')` gives each check with the query that returns its
-state (`sql`): run it to see the rows the check finds now.
+Yours, stated without asking: what the data and its documents show. Grain, key, role, unit, the code list a
+document gives. It reads as assumed, and that is correct: it is your reading until a rule measures it or a person
+decides it.
 
-What others stated and decided before you is where you start. Read which of your kind
-of assumption a person corrected (`<source>._gloss.decision`, `answer`): it says what to ask
-sooner in this lake.
+A person's: what neither the data nor a document settles and a figure changes with. Which of two columns is the
+amount that counts, whether a level shift is a real change, what an empty value means. Write it as a question in
+the source it is about, with the columns as its subjects and the counts as its evidence; state the reading you work
+with meanwhile; go on.
 
-## What a source holds
+Do not settle the first kind by asking, nor the second by measuring.
 
-A `read` call may look at a file directly. Nothing is stored.
+## A second agent, where your client can start one
 
-```sql read
-DESCRIBE FROM read_csv('<file>');
-SELECT column_name, column_type, null_percentage, approx_unique, min, max FROM (SUMMARIZE FROM read_csv('<file>'));
-```
+Looking widely at a table produces a lot that leads nowhere. Give that look to a second agent, so the noise stays
+with it and you get the list. It speaks for the data: what is there, from the data's side, with no view on what it
+means. You hold what the output is for, so the interpretation is yours.
 
-List the files first (`SELECT file FROM glob('<folder>/**')`) and read the texts that
-describe the data (`read_text`) before the data. How you measure is yours. The lake
-has reads for a loaded table that save you writing them: `gloss.key_candidate`,
-`gloss.key_repeats`, `gloss.value_overlap`, `gloss.orphans`, `gloss.text_shape` (the
-page lists them).
+> Describe `<source>.<table>` through the lake's `read` tool only, as the data shows itself: what one row looks
+> like, how each column is filled and distributed, how the columns move with each other and over time, and
+> everything that is not uniform: a break, a gap, a group that behaves unlike the rest. Per item the query that
+> shows it and how many rows it concerns. Do not say what it means, whether it is an error or whether it matters,
+> and leave nothing out because it is probably fine. Return the list, nothing else.
 
-## Read each source as a model
-
-Go through the tables the output needs in this order. Each answer is a stated fact
-when the table is loaded (the property in brackets; the page, "The model"). How to
-measure each, and what follows from it, is in `practice`, sections 2 and 3.
-
-1. **What one row is** (`grain`) and which columns identify it (`key`), measured.
-2. **Fact or dimension** (`role` on the table), and for a fact its kind (`fact_type`).
-3. **The columns the output needs**, by role: the measures, the dimensions, the keys,
-   the time column. A text nobody groups by needs no role.
-4. **Each measure**: its `unit` and its `additivity`, and that the numbers of one row
-   that depend on each other agree.
-5. **Each key that points to another table**: the link measured both ways, and
-   whether joining over it multiplies rows.
-6. **Each dimension**: its values against the code list a document gives, and whether
-   the table keeps a history (`validity`).
-7. **Each measure by its dimensions and over time** (the page's read): a period
-   without rows, a level that shifts, a column that goes empty, a member far off the
-   others. Each is a fact about the source or a fault in it. A document or the steward
-   says which.
-8. **Several sources of the same thing**: the same unit and the same codes, or a
-   stated conversion and mapping, read side by side.
-
-## Measure before you ask
-
-A person decides meaning, definitions and what a broken rule costs. The data settles
-the rest, so measure it and state what you measured.
-
-| The question | Settle it with |
-|---|---|
-| what identifies a row | `gloss.key_candidate`, `gloss.key_repeats` |
-| do two tables join, and does the join multiply rows | `gloss.value_overlap`, `gloss.orphans` |
-| which unit, which of two similar columns is which | the numbers of one row against each other; the typical value against another source's |
-| is a column a code, a number or a date | `gloss.text_shape`, its distinct values |
-| did something change in the source over time | the measure by dimension and period |
-| does a figure add up | the sum of the parts against the whole, in one query |
+Then you interpret: each item becomes a stated fact, a question to a person, or a line saying why it is neither.
 
 ## What you leave
 
-Your reading of each source and what it rests on, what the sources can give for the
-output that was asked for, and what is unclear. What neither the data nor a document
-settles, and a result someone relies on changes with, goes into the lake as a question
-(`<source>._gloss.question`), with the columns it concerns and what the data shows. The rest of
-your reading becomes stated facts when the source is loaded (the skill `build`).
+```sql read
+FROM gloss.unspecified('<source>');
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<source>') WHERE part = '';
+FROM gloss.open_questions('<source>');
+```
+
+The first is empty for the tables an output will need. The second is your reading, to be disagreed with. The third
+is what a person has to answer. Your report is written from these three reads: what the sources can give for what
+was asked, what you assumed, what is open.

@@ -1,117 +1,66 @@
 ---
 name: reload
-description: A new delivery of a source has arrived in a lake where a contract already stands. Load it, say how the contract stands on it, and bring what no longer holds to the person who can settle it. Use when new files arrive for a source that is already loaded.
+description: A new delivery of a source has arrived where a contract already stands. Load it, say how the
+  contract stands on it, and bring what no longer holds to the person who settles it. Use when new files arrive
+  for a source that is already loaded.
 ---
-
 # Reload
 
-Data does not wait. The next delivery arrives whether or not the last one passed, so
-there is no gate to hold it at. What can be said is how the contract stands on this
-delivery, and that is what the people who rely on it need from you.
+Reloading here is the scheduled run with its tests, except that no rule of ours holds a delivery back: it is loaded
+whether or not it passes, and the lake says how the contract stands on it. Only the engine stops a load (a key
+twice in a file, a value that does not convert). There is no gate to defend. Your work
+is to read that state, find what no rule names yet, and put each thing where it cannot get lost.
 
-The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 5 and 6. Read it
-before you look at data, join it, sum it or check it.
+You work for the owner of the output, and you lean on the steward of the source. What they stated and decided
+before you is the measure for this delivery, not your first impression of the data.
 
-## Who you work with
+## The form
 
-- **The steward of the source**: what arrived, and what the source meant to record.
-- **The owner of the output**: what the delivery does to the output, how bad a broken
-  rule is, and whether to go on relying on it.
+| # | In the trade | Here | You read back |
+|---|---|---|---|
+| 1 | Know the expectations before the run | `gloss.contract('<contract>')`, `gloss.checks('<contract>')`, `gloss.facts(...)` for contract and source, `gloss.open_questions(...)` for both | what is promised, what each rule rests on (`decided`, `measured`, else assumed), what is already open |
+| 2 | Run the load | `INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>')` | `load_changed`: per table the rows that came, went and changed. `failed_after_call`: the engine stopped it and the table stands as before |
+| 3 | Read the test results | the same answer: `checks`, `filters_broken`, `views_broken`, and each output above a changed table read to the end | what was promised and does not hold on this delivery |
+| 4 | Schema drift | a new column in a file is added to the table by the load; `gloss.column_impact('<source>', '<table>', '<column>')` for one that changed | which outputs carry it and whose rows it decides |
+| 5 | Data drift: compare the delivery with what stood | the `read` statement in `load_changed` (`gloss.load_change` with its snapshots filled in); each stated measure by its dimensions and period, now and as it stood: `FROM <source>.<table> AT (VERSION => <snapshot_id>)`, with the `snapshot_id` of an earlier call | nothing in it is marked wrong. It sees one table as a whole: not rows that should have come, not one member, not two tables |
+| 6 | Turn an incident into a test | a check in `<source>._checks` for what the data can show; a question to the steward or the owner for what a person settles; a stated fact for what you assume meanwhile | from now on measured at every delivery, and readable at any earlier one: how often, since when |
 
-They stated, agreed and decided things before you came. Those are the measure for
-this delivery, not your own first impression of the data. Read them first:
+## What the answer tells you
 
-```sql read
-FROM gloss.contract('<contract>'); FROM gloss.checks('<contract>'); FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
-SELECT object_name, column_name, property, value, decision, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
-```
+- `failed_after_call`: a finding about the delivery (a key twice, a value that does not convert). Do not loosen the
+  build view to get the file in.
+- A rule broken that a person **decided**: the data breaks their decision. The rule stands; report it with the rows.
+- A rule broken that is **assumed**: it may be the data or the assumption. Say so with the rows. Correcting the
+  assumption is a person's move where a figure they rely on changes with it.
+- A rule that held before and not now: something changed in the source. Its steward can say what.
+- A table that did not change in a delivery that should have brought rows is a finding too.
 
-## What is yours
+## Yours, and a person's
 
-Loading the delivery, reading what the lake shows about it, and judging as an engineer
-whether the delivery is what a delivery of this source should be. Where it is not, you
-make that visible and measurable, say what you take it to mean, and ask where you do
-not understand it.
+Yours: loading, reading the state, and the engineer's judgement whether this delivery is what a delivery of this
+source should be.
 
-## Load, and read the answer
+A person's: the steward says what the source recorded; the owner says what it means for the output, how bad it is,
+and whether to go on relying on it. Never yours: changing a rule so that it turns green, overruling a decision,
+dropping rows so that a delivery fits. A contract stays accepted while its checks are red; that is its use.
 
-```sql
-INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
-```
+## A second agent, where your client can start one
 
-The answer is the state of the contract on this delivery, computed now:
+For the comparison nobody wrote a rule for. It speaks for the data:
 
-- `failed_after_call`: the engine stopped a load. The table is as it was. That is a
-  finding about the delivery; do not loosen the build view to get the file in.
-- `load_changed`: per table, the rows that came, went and changed.
-- `checks`, `filters_broken`: what was promised and does not hold in this delivery.
-- `views_broken`: an output the engine no longer accepts.
+> Describe, through the lake's `read` tool only, how `<source>.<table>` differs between
+> `AT (VERSION => <before>)` and now: rows by each dimension and period, how each column is filled and
+> distributed, how the measures moved. Per difference the query and the number of rows. Do not say what it means or
+> whether it is expected. Return the list.
 
-A column that changed in the delivery: `gloss.column_impact('<source>', '<table>',
-'<column>')` says which outputs carry it and whose rows it decides, before you report.
-
-## What was promised and does not hold
-
-A red check or a broken filter measures a rule someone stated. What it rests on says
-what to do with it:
-
-- on a **decided** rule: the data breaks what a person decided. Report it to them
-  with the rows. The rule stands.
-- on an **assumed** rule or limit: it may be the data, it may be the assumption. Say
-  so, with the rows; the first move may be to correct the assumption, and that is a
-  person's to make where a result they rely on changes with it.
-- **measured** before and not now: something changed in the source. Its steward can
-  say what.
-
-## What changed that no rule names
-
-`load_changed` says what the delivery did to each table. For a table that got rows,
-its `read` sets the rows that came against the rows that stood, column by column: how
-often a column is empty, the share of each value, the typical value, the range.
-
-Nothing in it is marked as wrong. Whether a difference is what this source does from
-one delivery to the next, or a change in it, is your judgement as an engineer, from
-how the sources were framed when they were loaded (the stated facts on them say). The
-read sees one table as a whole: not rows that should have come and did not, not one
-part of a table, not what needs two columns or two tables. So read each stated
-measure by its dimensions and over time, now and at the snapshot before (the page,
-"The model", has the read and lists what is stated as measure, dimension and time).
-Read down each member for the periods this delivery brought: rows that are missing,
-a level that steps, a column that went empty, a code whose share moved to another. A
-table that did not change at all in a delivery that should have brought rows is a
-finding too.
-
-What a table was before this delivery: `FROM <source>.<table> AT (VERSION => <snapshot_id>)`,
-with the `snapshot_id` of your call.
-
-## Make it managed
-
-For each thing that does not hold, leave it where it cannot get lost:
-
-1. **A check**, where the data can show it: a view that returns the rows. From now on
-   it is measured at every delivery and can be read at any earlier one, so the owner
-   sees how often and since when. Its severity is your assumption until the owner
-   grades it.
-2. **A question**, where a person has to decide: to the steward for what the source
-   recorded, to the owner for what it means for the output. One point, the rows, the
-   readings you see, what each does to a named result.
-3. **A stated fact**, where you go on with an assumption meanwhile.
-
-```sql
-CREATE OR REPLACE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
-COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<what must hold>", "severity": "major"}}';
-```
-
-What you may not do: change a rule so that a check turns green, overrule a decision,
-or drop rows to make a delivery fit.
+You know how the source delivers, so you interpret: expected, a fact to state, a check to add, or a question.
 
 ## What you leave
 
-A report for the owner, short, in this order: what does not hold on this delivery and
-since when, each with who has to settle it; what you assumed meanwhile; what holds.
-Everything in it is also in the lake. A reader who asks tomorrow whether to rely on
-the output finds the answer there, not in your report:
-
 ```sql read
-FROM gloss.contract('<contract>'); FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
+FROM gloss.contract('<contract>'); FROM gloss.checks('<contract>'); FROM gloss.checks('<source>');
+FROM gloss.open_questions('<source>'); FROM gloss.open_questions('<contract>');
 ```
+
+A short report for the owner, in this order: what does not hold on this delivery and since when, each with who
+settles it; what you assumed meanwhile; what holds.

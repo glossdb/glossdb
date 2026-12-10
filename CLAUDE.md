@@ -21,7 +21,7 @@ never fewer uses.
   the interfaces), the dependencies and the ecosystem. Pushing and deploys.
 - **Claude**: the implementation inside the architecture: the SQL, the Rust, how the
   server's work is cut into steps, what it costs. And the data engineering the product
-  carries: the skills, the served page and the vocabulary (`gloss.vocabulary`), written
+  carries: the skills, the instructions and the vocabulary (`gloss.vocabulary`), written
   from the practice of the trade, concretely, with statements that run. Both are
   decided, built, measured, tested and committed locally without asking.
 - The lead is involved at two points: a design note that changes the architecture,
@@ -89,7 +89,7 @@ treated as any other: the cause, not the line.
 
 The product and nothing else.
 
-- **No business meaning in the core.** The served page and the core skills use
+- **No business meaning in the core.** The instructions and the core skills use
   placeholders (`<schema>.<table>.<column>`). Tests use names without meaning.
   What a line of business knows is a kit under `kits/`: text and statements on the
   core's vocabulary, no code.
@@ -114,8 +114,8 @@ The product and nothing else.
 | `crates/core` | a call, writing or reading; a statement read at the door; the server's work after a writing call; the answer |
 | `crates/core/sql` | every statement of ours, in `.sql` files: the vocabulary, the metadata's tables per schema, the views and macros, one file per step |
 | `crates/core/tests` | the walk: one test per scenario of the design |
-| `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the page served to agents (`src/reference.md`) |
-| `skills/` | the product skills served to agents; `skills/practice` is the craft itself |
+| `crates/server` | the interfaces: MCP with the skills, HTTP, the cards, the instructions every client loads (`src/instructions.md`) |
+| `skills/` | the product skills served to agents, one per job; `skills/explore/reference.md` is what they look up |
 | `kits/` | skills for a line of business, served only where a server is started with `--skills kits` |
 | `target/spike`, `target/design` | spikes and drafts; free, not committed |
 
@@ -165,11 +165,12 @@ graph, is worked out once per call and shared.
 
 ## What agents are taught, and how it is confirmed
 
-The skills, the served page and the vocabulary are the product as much as the code.
+The skills, the server's instructions and the vocabulary are the product as much as the code.
 
-- They teach the established practice of data engineering under the names agents
-  already know, concretely, with statements that run; `skills/practice` is the
-  reference. Nothing in them comes from a test case or a fault planted in one: a miss
+- An agent brings the trade. A skill does not teach it: it names each part of the
+  practice of data engineering by the name agents already know and says where it goes
+  here: the statement, what the lake answers, the next move. A line stays if it names
+  a place, a statement or an answer of ours. Nothing in them comes from a test case or a fault planted in one: a miss
   in a run shows a general frame that is missing, and that frame is what gets written.
 - A function ships only with a measured case for it; otherwise a skill teaches it.
 - `../glossval` is ours to use and extend (runners for this product:

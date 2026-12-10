@@ -69,18 +69,19 @@ claude mcp add --transport http glossdb http://127.0.0.1:8080/mcp
 ```
 
 The server has two tools for SQL, `read` and `write`, the tool `ask`
-that puts open questions before a person, and one page,
-`doc://glossdb/reference.md`
-([the same text](crates/server/src/reference.md)).
+that puts open questions before a person. Its instructions say how the
+lake works and who works in it.
 
-The page says how the lake works. How to do one job in it is a skill,
-served over MCP (the skills extension) and readable as a resource at
-`skill://<name>/SKILL.md`:
+How to do one job in it is a skill, served over MCP (the skills
+extension) and readable as a resource at `skill://<name>/SKILL.md`. A
+skill does not teach data engineering: it says where each part of the
+trade goes here and what the lake answers. What to look up (statements,
+reads, the answer's fields) is
+[`skill://explore/reference.md`](skills/explore/reference.md):
 
 | Skill | The job |
 |---|---|
 | [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
-| [`practice`](skills/practice/SKILL.md) | the data engineering itself, with statements that run: profiling, modelling, several sources, checks, deliveries |
 | [`agree`](skills/agree/SKILL.md) | a data contract with the owner of an output, before the build |
 | [`build`](skills/build/SKILL.md) | an output a person can sign and other agents answer from |
 | [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |
@@ -126,7 +127,7 @@ questions of a source or contract, as a page.
   with five codes.
 - `crates/core`: a call, writing or reading; the server's work after a
   writing call; the answer. Its SQL is in `crates/core/sql`.
-- `crates/server`: MCP, HTTP, the cards, the page served to agents.
+- `crates/server`: MCP, HTTP, the cards, the instructions served to agents.
 - `skills/`: the skills served to agents. `kits/`: skills for a line
   of business, served with `--skills kits`.
 - `ARCHITECTURE.md`: the design and what was measured. `docs/`: what a

@@ -5,17 +5,34 @@ use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
-/// The core's skills, each by its name.
-const CORE: [(&str, &str); 6] = [
-    ("explore", include_str!("../../../skills/explore/SKILL.md")),
+/// The core's skills, each by its name with its files. The reference to look things up in is a file of `explore`.
+const CORE: [(&str, &[(&str, &str)]); 5] = [
     (
-        "practice",
-        include_str!("../../../skills/practice/SKILL.md"),
+        "explore",
+        &[
+            ("SKILL.md", include_str!("../../../skills/explore/SKILL.md")),
+            (
+                "reference.md",
+                include_str!("../../../skills/explore/reference.md"),
+            ),
+        ],
     ),
-    ("agree", include_str!("../../../skills/agree/SKILL.md")),
-    ("build", include_str!("../../../skills/build/SKILL.md")),
-    ("reload", include_str!("../../../skills/reload/SKILL.md")),
-    ("audit", include_str!("../../../skills/audit/SKILL.md")),
+    (
+        "agree",
+        &[("SKILL.md", include_str!("../../../skills/agree/SKILL.md"))],
+    ),
+    (
+        "build",
+        &[("SKILL.md", include_str!("../../../skills/build/SKILL.md"))],
+    ),
+    (
+        "reload",
+        &[("SKILL.md", include_str!("../../../skills/reload/SKILL.md"))],
+    ),
+    (
+        "audit",
+        &[("SKILL.md", include_str!("../../../skills/audit/SKILL.md"))],
+    ),
 ];
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -43,10 +60,12 @@ pub fn catalog(
     if root.exists() {
         std::fs::remove_dir_all(root)?;
     }
-    for (name, text) in CORE {
+    for (name, files) in CORE {
         let folder = root.join(name);
         std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join("SKILL.md"), text)?;
+        for (file, text) in files {
+            std::fs::write(folder.join(file), text)?;
+        }
     }
     for folder in added {
         copy(folder, root).map_err(|e| {
@@ -86,15 +105,14 @@ mod tests {
         let core = catalog(&dir.path().join("a"), &[]).expect("the core's skills");
         assert_eq!(
             names(&core),
-            ["agree", "audit", "build", "explore", "practice", "reload"]
+            ["agree", "audit", "build", "explore", "reload"]
         );
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
         assert_eq!(
             names(&with),
-            [
-                "agree", "audit", "build", "explore", "extra", "practice", "reload"
-            ]
+            ["agree", "audit", "build", "explore", "extra", "reload"]
         );
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
+        assert!(core.read_resource("skill://explore/reference.md").is_some());
     }
 }
