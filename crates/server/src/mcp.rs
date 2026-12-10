@@ -186,19 +186,15 @@ impl LakeMcp {
                             ))])
                         }
                         _ => {
-                            let mut shown = CallToolResult::success(vec![ContentBlock::text(
-                                format!(
-                                    "{open} open questions of {schema} are before the person in a card. End your \
+                            // no structured part: a client hands its model that in place of the
+                            // text, and the card takes the schema from the call's arguments
+                            CallToolResult::success(vec![ContentBlock::text(format!(
+                                "{open} open questions of {schema} are before the person in a card. End your \
                                  turn and wait for their message; then read {schema}._gloss.decision. Where \
                                  nobody is there to answer now, go on with what you stated as your assumption: \
                                  the questions wait in the lake for whoever decides them, and your report \
                                  names them."
-                                ),
-                            )]);
-                            // the card reads from this whose questions it shows
-                            shown.structured_content =
-                                Some(serde_json::json!({ "schema": schema }));
-                            shown
+                            ))])
                         }
                     },
                     Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),

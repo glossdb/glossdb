@@ -217,10 +217,11 @@ async fn an_agent_puts_the_questions_of_one_schema_before_a_person() {
     let s = served();
     let asked = "CREATE SCHEMA s; CREATE SCHEMA c; INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('q1', [['c', 'o']], 'right?')";
     assert_eq!(s.post("/write?reason=asked", asked).await.0, StatusCode::OK);
-    // the card is told whose questions it shows
+    // the agent is told in the answer's text; nothing structured stands in its place
     let (failed, answer) = s.tool("ask", json!({"schema": "c"})).await;
     assert!(!failed);
-    assert_eq!(answer["result"]["structuredContent"]["schema"], "c");
+    assert!(answer["result"]["content"][0]["text"].is_string());
+    assert!(answer["result"]["structuredContent"].is_null());
     // a schema without an open question shows no card
     let (failed, answer) = s.tool("ask", json!({"schema": "s"})).await;
     assert!(!failed);

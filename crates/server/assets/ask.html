@@ -156,7 +156,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   }
   app.onhostcontextchanged = host;
   app.ontoolinput = (input) => { schema = input?.arguments?.schema ?? schema; };
-  app.ontoolresult = (result) => { schema = result?.structuredContent?.schema ?? schema; told = false; load(); };
+  app.ontoolresult = () => { told = false; load(); };
   await app.connect();
   host(app.getHostContext?.());
   await load();
