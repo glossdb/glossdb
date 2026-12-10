@@ -389,11 +389,18 @@ A source delivers `full`, `patch` or `append` (the page, "A source"). After each
 - **The shape**: a new column is added by the server; a column that is gone shows in
   `gloss.broken_views('<contract>')`; a type that no longer fits stops the load. Each is a finding
   for the steward.
-- **Impact, before you change something others read**: `gloss.downstream('<source>',
-  '<table>')` lists every view above a table, and `gloss.column_impact('<source>',
-  '<table>', '<column>')` the output columns made from one column and the views whose
-  rows it decides. A change to a column, to its meaning or to a fact assumed about it
-  concerns each of them and their owners.
+- **Impact, before you change something others read.** Changing a column, what it
+  means or a fact assumed about it concerns everything built on it. Three questions,
+  in this order:
+  1. What reads the table at all? `gloss.downstream('<source>', '<table>')`: every view
+     above it with its `distance`, outputs, checks and row views alike.
+  2. What carries this column? `gloss.column_impact('<source>', '<table>', '<column>')`:
+     the output columns made from it (`basis` `value`) and the views whose rows it
+     decides (`basis` `rows`). An output that is in the first list and not in the
+     second reads the table and not this column.
+  3. Who has to know? The owner of each contract in the second list, with the output
+     columns by name. The skill `audit` has the statements, and how to tell whether
+     the lineage is whole.
 - **What changed, by period.** New rows belong to the new period. Rows that changed
   in a period long closed mean the source restated its past: say which periods.
 

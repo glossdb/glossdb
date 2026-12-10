@@ -158,7 +158,7 @@ w AS (
   WHERE w.hops < 100)
 SELECT schema_name, part, object_name, dependent_column AS column_name, basis, min(hops) AS hops FROM w GROUP BY ALL
 UNION ALL
-SELECT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read';
+SELECT DISTINCT schema_name, part, object_name, column_name, 'not read', NULL FROM h WHERE basis = 'not read';
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table has the key of the view that fills it.

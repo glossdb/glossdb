@@ -25,19 +25,83 @@ SELECT schema_name, part, object_name, kind, distance FROM gloss.upstream('<cont
 SELECT sql FROM duckdb_views() WHERE schema_name = '<contract>' AND view_name = '<output>';
 ```
 
-Column by column, `gloss.column_lineage` follows the output back to the tables:
-the table columns each output column's value is made from, and apart from
-those the table columns that decide which rows the output has (joins,
-filters, groups, of the output and of every view it reads). From the
-table on, the load says the file. `gloss.column_impact` is the same from the
-other end: what rests on one column of a table. A row with `basis`
-`not read` names a view on the way the server could not read; the
-lineage is not whole there, say so.
+### Where a figure comes from: `gloss.column_lineage`
+
+The question: which columns of which source tables is this output column made from,
+and which columns decide whether a row is in the output at all?
 
 ```sql read
-SELECT column_name, basis, in_schema, in_object, in_column, hops FROM gloss.column_lineage('<contract>', '<output>');
-SELECT schema_name, part, object_name, column_name, basis FROM gloss.column_impact('<source>', '<table>', '<column>');
+SELECT column_name, basis, in_schema, in_object, in_column, hops
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, hops;
 ```
+
+One row is one source column of a table, for one output column:
+
+- `basis` `value`: the column is in the expression that makes the output column,
+  through every view between. That is wider than "is copied": a column a `CASE`
+  tests is listed beside the one it returns. Several rows for one output column mean
+  an expression over several columns, or the same figure taken from several systems.
+  The lineage says which columns to look at; what is done with them is in the view's
+  query (`duckdb_views()`, `sql`).
+- `basis` `rows`, with `column_name` empty: the column is in no output value, and
+  decides which rows the output has: a join, a filter or a group, of the output or of
+  a view it reads. A wrong value there loses or doubles rows, and no figure looks wrong.
+- `hops`: how many views lie between, 1 for a table the output names itself.
+
+For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
+the load says the file.
+
+**Is the lineage whole?** Read the rows with `basis` `not read` by themselves. Each
+names a view on the way (`in_object`) and, in `in_column`, why its reading stops
+there. No such row: every source is listed. A row that names a view your column
+passes through: the list may miss a source, say so and read that view's query.
+
+```sql read
+SELECT DISTINCT in_schema, in_part, in_object, in_column AS reason
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis = 'not read';
+```
+
+### What rests on a column: `gloss.column_impact`
+
+The same graph from the other end. The question: if this column of a source table is
+wrong, changes its meaning or goes, which output columns carry it, which views get
+other rows, and which checks watch it?
+
+```sql read
+SELECT schema_name, part, object_name, column_name, basis, hops
+FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY hops;
+```
+
+One row is one view above the table: with `basis` `value` the column of it that is
+made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
+and with it everything that view feeds. `part` `_checks` are checks and row views:
+those rows say what watches the column. No row for an output means it does not
+depend on the column, as far as the lineage is whole. Here a row with `basis`
+`not read` names a view above the table whose reading stopped somewhere: whether it
+depends on your column is not known from the lineage, read its query. It says nothing
+about your column in particular: the same views are listed for every column of the table.
+
+The checks that watch it, and the facts stated on what is made from it:
+
+```sql read
+SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
+FROM gloss.checks('<contract>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
+SELECT f.object_name, f.column_name, f.property, f.value, f.basis
+FROM gloss.facts('<contract>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
+WHERE i.basis = 'value';
+```
+
+That a check reads the column does not mean it would notice a change to it. What a
+check tests is its view's query; `sql` of `gloss.checks` only counts the rows it finds:
+
+```sql read
+SELECT view_name, sql FROM duckdb_views() WHERE schema_name = '_checks' AND view_name = '<check>';
+```
+
+A name the lake does not have gives no row, not an error: check the spelling against
+`gloss.columns` before you conclude that nothing depends on a column.
 
 What a view does with a column is in its query: read it. A number or a
 condition written there and stated nowhere is a rule nobody stated; say
