@@ -92,7 +92,8 @@ t AS (SELECT e.view_id AS object_id,
              to_json(list(json_object('schema_name', k.schema_name, 'part', k.part, 'object_name', k.object_name, 'columns', k.columns)))::VARCHAR AS tables
       FROM gloss._lib.edge e JOIN k ON (k.schema_name, k.part, k.object_name) = (e.in_schema, e.in_part, e.in_object)
       WHERE list_contains(ids, e.view_id) GROUP BY ALL),
-a AS MATERIALIZED (SELECT v.object_id, v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a
+a AS MATERIALIZED (SELECT v.object_id, v.schema_name, v.part, v.object_name, gloss_lineage(v.sql, coalesce(t.tables, '[]'))::JSON AS a,
+                          t.tables IS NOT NULL AS reads_tables
                    FROM v LEFT JOIN t USING (object_id))
 SELECT object_id, schema_name, part, object_name, c->>'name' AS column_name, 'value' AS basis, c->>'made_by' AS made_by,
        f->>'schema_name' AS in_schema, f->>'part' AS in_part, f->>'object_name' AS in_object, f->>'column_name' AS in_column
@@ -103,6 +104,13 @@ SELECT object_id, schema_name, part, object_name, '', 'rows', r->>'used_in', r->
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'schema_name' IS NOT NULL
 UNION ALL
 SELECT object_id, schema_name, part, object_name, '', 'not read', a->>'error', NULL, NULL, NULL, NULL FROM a WHERE a->>'error' IS NOT NULL
+UNION ALL
+-- a column the engine gives a view of lake tables and the reading of its query does not list (PIVOT, COLUMNS(), a
+-- struct's star): its sources are not known, and it says so
+SELECT a.object_id, a.schema_name, a.part, a.object_name, c.column_name, 'not read', 'value of a column the reading of the query does not list', NULL, NULL, NULL, NULL
+FROM a JOIN gloss_model.column c ON c.view_id = a.object_id
+WHERE a.reads_tables AND a.a->>'error' IS NULL
+  AND NOT list_contains(list_transform(from_json(a.a->'columns', '["JSON"]'), lambda x: lower(x->>'name')), lower(c.column_name))
 UNION ALL
 SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'value', c->>'made_by', schema_name, part, object_name, NULL
 FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'constants' IS NOT NULL

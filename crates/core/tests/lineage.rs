@@ -329,6 +329,23 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
             || !o.iter().any(|e| e.starts_with("written_in<")),
         "{o:?}"
     );
+    // a column whose sources the reading does not list says so, and is never silently without a source
+    l.write(
+        "agent:a",
+        "a struct's star",
+        "CREATE VIEW c.p AS SELECT k, s.* FROM (SELECT k, {'a': n, 'b': v} AS s FROM s.t)",
+    )
+    .await
+    .unwrap();
+    let p = l
+        .rows("SELECT column_name, basis FROM gloss.column_lineage('c', 'p') ORDER BY ALL")
+        .await;
+    for column in ["a", "b"] {
+        assert!(
+            p.iter().any(|r| r["column_name"] == column),
+            "{column} in {p:?}"
+        );
+    }
     // what rests on a constant is asked as of any column
     let rests = l.rows("SELECT object_name, column_name, basis FROM gloss.column_impact('c', 'rate', 'factor') ORDER BY ALL").await;
     assert!(
