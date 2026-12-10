@@ -324,11 +324,8 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
         assert!(o.contains(&end), "{end} in {o:?}");
     }
     // a row's own value that is no column stays what it is, and is not every column
-    assert!(
-        o.contains(&"written_in<value:t.snapshot_id".to_string())
-            || !o.iter().any(|e| e.starts_with("written_in<")),
-        "{o:?}"
-    );
+    let written: Vec<_> = o.iter().filter(|e| e.starts_with("written_in<")).collect();
+    assert_eq!(written, ["written_in<value:t.snapshot_id"], "{o:?}");
     // a column whose sources the reading does not list says so, and is never silently without a source
     l.write(
         "agent:a",
@@ -342,7 +339,8 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
         .await;
     for column in ["a", "b"] {
         assert!(
-            p.iter().any(|r| r["column_name"] == column),
+            p.iter()
+                .any(|r| r["column_name"] == column && r["basis"] == "not read"),
             "{column} in {p:?}"
         );
     }
