@@ -325,9 +325,13 @@ pub fn names(query: &str) -> Result<Vec<Named>, String> {
                 text(row, "schema"),
                 text(row, "table")?,
             );
-            let lake = catalog
-                .as_deref()
-                .is_some_and(|c| c.eq_ignore_ascii_case("lake"));
+            // the catalog `lake` is where every name is: polyglot gives it alone for a name of three parts and
+            // as `lake.<schema>` for one of four
+            let catalog = catalog.and_then(|c| match c.get(..5) {
+                Some(lake) if lake.eq_ignore_ascii_case("lake.") => Some(c[5..].to_string()),
+                _ if c.eq_ignore_ascii_case("lake") => None,
+                _ => Some(c),
+            });
             Some(Named {
                 written: text(row, "name")?,
                 place: Place::of(catalog.as_deref(), schema.as_deref(), &table),
@@ -335,7 +339,7 @@ pub fn names(query: &str) -> Result<Vec<Named>, String> {
                     .into_iter()
                     .flatten()
                     .collect(),
-                schema: match (catalog.filter(|_| !lake), schema) {
+                schema: match (catalog, schema) {
                     (Some(catalog), Some(schema)) => Some(format!("{catalog}.{schema}")),
                     (_, schema) => schema,
                 },

@@ -458,4 +458,90 @@ async fn something_stated_on_a_build_view_reads_no_file() {
     .await
     .unwrap();
     assert_eq!(l.rows("FROM s.t").await.len(), 2);
+    // a contract's table the same: what is stated on its view builds nothing anew
+    l.write(
+        "agent:a",
+        "a table of a contract",
+        "CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE VIEW c._build.b AS SELECT k, n FROM s.t;
+         COMMENT ON VIEW c._build.b IS '{\"table\": [\"c\", \"x\"], \"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows("FROM c.x").await.len(), 2);
+    let by_server = "SELECT count(*) AS n FROM lake.snapshots() WHERE author = 'server'";
+    let before = l.rows(by_server).await[0]["n"].clone();
+    l.write(
+        "agent:a",
+        "words",
+        "COMMENT ON VIEW c._build.b IS '{\"table\": [\"c\", \"x\"], \"key\": [\"k\"], \"description\": \"d\"}'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(by_server).await[0]["n"], before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_servers_work_follows_what_was_committed_and_only_in_a_source_or_contract() {
+    let l = lake();
+    l.source().await;
+    // a table outside every source and contract is the caller's alone: nothing to do, nothing failed
+    let made = l
+        .write(
+            "agent:a",
+            "a table of my own",
+            "CREATE TABLE mine AS SELECT 1 AS a",
+        )
+        .await
+        .unwrap();
+    assert!(
+        made.failed_after_call.is_empty(),
+        "{:?}",
+        made.failed_after_call
+    );
+    // a call that committed a build view itself and then stopped: the view is there, so its table is too
+    let stopped = l
+        .write(
+            "agent:a",
+            "commits, then stops",
+            "CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE VIEW c._build.b AS SELECT k, n FROM s.t;
+             COMMENT ON VIEW c._build.b IS '{\"table\": [\"c\", \"x\"], \"key\": [\"k\"]}'; COMMIT; SELECT * FROM nothing_here",
+        )
+        .await;
+    assert!(stopped.is_err());
+    assert_eq!(l.rows("FROM c.x").await.len(), 3);
+    // a view that names what it reads with the catalog enters, with its columns and what it reads
+    l.write(
+        "agent:a",
+        "named in full",
+        "CREATE VIEW c.o AS SELECT * FROM lake.s._build.t",
+    )
+    .await
+    .unwrap();
+    let columns = l
+        .rows("SELECT column_name FROM gloss.columns WHERE schema_name = 'c' AND part = '' AND object_name = 'o'")
+        .await;
+    assert_eq!(columns.len(), 3);
+    let reads = l
+        .rows("SELECT part, object_name FROM gloss.upstream('c', 'o')")
+        .await;
+    assert!(
+        reads
+            .iter()
+            .any(|r| r["part"] == "_build" && r["object_name"] == "t"),
+        "{reads:?}"
+    );
+    // a table's key is the one stated on the view that fills it: leaving its repeats out names a stated rule
+    let said = l
+        .write(
+            "agent:a",
+            "repeats leave",
+            "COMMENT ON TABLE s.t IS '{\"leave_out\": [\"key\"]}'",
+        )
+        .await
+        .unwrap();
+    assert!(
+        said.state_after_call.facts_not_understood.is_empty(),
+        "{:?}",
+        said.state_after_call.facts_not_understood
+    );
 }

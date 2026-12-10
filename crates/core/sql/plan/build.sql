@@ -16,9 +16,10 @@ SELECT v.*, coalesce(t.came OR (t.defined AND x.object_id IS NULL), false) AS as
 FROM v LEFT JOIN _gloss_touched t USING (schema_name, part, object_name)
        LEFT JOIN gloss.objects x ON [x.schema_name, x.part, x.object_name] = v.target;
 -- 2. What the call reaches: what it touched, the tables a load fills, the views that read either, the tables those fill.
+-- A view on which something was stated gives the rows it gave before: it reaches nothing.
 CREATE OR REPLACE TEMP TABLE _gloss_reach AS
 WITH RECURSIVE reach(schema_name, part, object_name) AS (
-  SELECT schema_name, part, object_name FROM _gloss_touched WHERE part <> '_gloss'
+  SELECT schema_name, part, object_name FROM _gloss_touched WHERE part <> '_gloss' AND (kind <> 'view' OR came)
   UNION SELECT target[1], target[2], target[3] FROM _gloss_target WHERE source AND schema_name IN (FROM _gloss_loaded)
   UNION
   SELECT x.schema_name, x.part, x.object_name FROM reach r, LATERAL (

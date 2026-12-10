@@ -113,7 +113,9 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
                     "SELECT column_name, column_type FROM (DESCRIBE FROM {})",
                     named.sql()
                 );
-                let known = s.read::<Column>(&asked, &[]).unwrap_or_default();
+                // the engine made the view from these names: an error here is ours and stops the call, since
+                // a failed statement ends the caller's transaction
+                let known = s.read::<Column>(&asked, &[])?;
                 columns.push(
                     known
                         .into_iter()
@@ -459,9 +461,23 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let before = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
-    let rows = or_rolled_back(s, transact(s, c))?;
+    let done = or_rolled_back(s, transact(s, c));
     // a call that changed nothing commits no snapshot
     let now = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
+    let rows = match done {
+        Ok(rows) => rows,
+        Err(stopped) => {
+            // a call that ended a transaction of its own before it stopped has committed that part: the server's
+            // work for it is done now, there is no later call that would find it
+            if now != before
+                && let Err(e) = after(s, before, mark)
+            {
+                let _ = s.run("ROLLBACK", &[]);
+                tracing::warn!(code = ?e.code, error = %e.message, "the work after a partly committed call did not finish");
+            }
+            return Err(stopped);
+        }
+    };
     let ms_call = start.elapsed().as_secs_f64() * 1000.0;
     // from here the call is committed, whatever becomes of the server's work after it: that is answered as
     // what could not be done

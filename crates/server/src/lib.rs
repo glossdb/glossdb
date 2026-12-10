@@ -138,7 +138,10 @@ async fn card_page(
     }
     let host = format!(
         "globalThis.CARD_SCHEMA = {};\n{PAGE_HOST}",
+        // inside a script element: no `<` of the name may end the element
         serde_json::Value::String(schema)
+            .to_string()
+            .replace('<', "\\u003c")
     );
     axum::response::Html(card::page(Some(&host))).into_response()
 }

@@ -142,8 +142,8 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
       (corrected ? `, ${corrected} not as you assumed` : "") +
       (unknown ? `; ${unknown} I don't know` : "") +
       (open ? `; ${open} stay open` : "") +
-      ". Read my decisions in gloss.decision and go on.";
-    const text = [answered, accepted ? "I accepted the contract in the card: gloss.contract shows it as active." : ""]
+      `. Read my decisions in ${schema}._gloss.decision and go on.`;
+    const text = [answered, accepted ? `I accepted the contract: gloss.contract('${schema}') shows it as active.` : ""]
       .filter(Boolean).join(" ");
     app.sendMessage({ role: "user", content: [{ type: "text", text }] });
   }

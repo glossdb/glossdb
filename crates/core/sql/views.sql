@@ -56,7 +56,12 @@ FROM f
 LEFT JOIN f d ON d.property = 'decision' AND (d.part, d.object_name, d.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN given g ON g.question_id = d.value->>'$'
                  AND list_contains(g.subjects, list_filter([of, f.part, f.object_name, f.column_name], lambda x: x <> ''))
-LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated FROM f GROUP BY ALL) b
+-- the rules stated on a name; a table's key is also the one stated on the view that fills it
+LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
+           FROM (SELECT part, object_name, column_name, property FROM f
+                 UNION SELECT '', t.value->>-1, '', 'key' FROM f t JOIN f k USING (part, object_name, column_name)
+                 WHERE t.column_name = '' AND t.property = 'table' AND k.property = 'key' AND json_type(t.value) = 'ARRAY'
+                   AND t.value->>0 = of AND (json_array_length(t.value) = 2 OR t.value->>1 = '')) GROUP BY ALL) b
        ON f.property = 'leave_out' AND (b.part, b.object_name, b.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property;
 
@@ -298,12 +303,14 @@ WHERE v.snapshot_id < g.snapshot_id;
 -- stands there, else `draft`, with who and in which snapshot. What is accepted is the contract's terms. A delivery
 -- changes rows, never the status: how the data holds against the terms is what the checks and filters say.
 CREATE MACRO gloss._lib.accepted(of) AS TABLE
-SELECT CASE WHEN a.at IS NOT NULL AND a.stands = 'active' THEN 'active' ELSE 'draft' END AS status,
-       CASE WHEN a.stands = 'active' THEN a.at END AS accepted_snapshot,
-       CASE WHEN a.stands = 'active' THEN (SELECT author FROM __ducklake_metadata_lake.ducklake_snapshot_changes n WHERE n.snapshot_id = a.at) END AS accepted_by
-FROM (SELECT max(r.snapshot_id) FILTER (n.author LIKE 'person:%' AND r.comment->>'status' = 'active') AS at,
-             arg_max_null(r.comment->>'status', (r.snapshot_id, r.rowid)) AS stands
-      FROM gloss._lib.rows(of, 'schema_comment') r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id)) a;
+SELECT CASE WHEN a.stands THEN 'active' ELSE 'draft' END AS status,
+       CASE WHEN a.stands THEN a.said.snapshot_id END AS accepted_snapshot,
+       CASE WHEN a.stands THEN (SELECT author FROM __ducklake_metadata_lake.ducklake_snapshot_changes n WHERE n.snapshot_id = a.said.snapshot_id) END AS accepted_by
+-- `said`: the last time a person said active. It stands while no row after it says anything else.
+FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stands
+      FROM (SELECT max({'snapshot_id': r.snapshot_id, 'rowid': r.rowid}) FILTER (n.author LIKE 'person:%' AND r.comment->>'status' = 'active') AS said,
+                   max({'snapshot_id': r.snapshot_id, 'rowid': r.rowid}) FILTER (r.comment->>'status' IS DISTINCT FROM 'active') AS other
+            FROM gloss._lib.rows(of, 'schema_comment') r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id))) a;
 
 -- A contract as it stands, its facts side by side. Nothing is rolled into one figure: that is the owner's to say.
 -- `changed_since`: the tables, views and columns of it on which something was stated, and the views that were

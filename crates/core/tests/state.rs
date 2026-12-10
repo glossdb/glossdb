@@ -954,4 +954,15 @@ async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_
     .await
     .unwrap();
     assert_eq!(l.rows(stands).await[0]["status"], "draft");
+    // and an agent that says active after that does not bring the owner's word back
+    l.write(
+        "agent:a",
+        "called active again",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "draft");
+    assert!(now[0]["accepted_by"].is_null());
 }
