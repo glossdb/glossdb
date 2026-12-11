@@ -35,7 +35,7 @@ is a field beside the code.
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
 | `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
-| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), and `read` where rows came: the statement that sets them against the rows that stood |
+| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
 | `.tables` | each table whose rows the call changed, a load's tables among them, and each output above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |

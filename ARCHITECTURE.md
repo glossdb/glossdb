@@ -19,7 +19,8 @@ catalog. The catalog for several processes is PostgreSQL 18.
    it is read, now or as of a load (`FROM <view> AT (VERSION => n)` gives the definition
    and the data of snapshot n, run). The answer to a call carries the fresh state of
    what the call changed. Stored is only what the lake does not show by itself: the
-   outcome of a load (rows delivered, or the engine's error).
+   outcome of a load (rows delivered, the lines of a file its reader left out, or the
+   engine's error).
 
 ## What happens when
 
@@ -67,7 +68,7 @@ could have changed; it now reads no data (measured below).
 | `<schema>._rows` | the server's: the row view of each table and output a rule is stated on, under the table's name | none |
 | `<contract>` (top level, e.g. `planning`) | the output views; later an output table | none; later `planning/<table>/…` |
 | `<contract>._build`, `<contract>._checks` | steps towards the output; its checks | none |
-| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results). 6 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
+| `<source>._gloss`, `<contract>._gloss` | our metadata about this one source or contract: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results, and the lines of a file a load left out). 7 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
 | `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), the reads an agent or a person calls. No stored object reads the metadata of every schema: a read takes the schema (`gloss.facts('<schema>')`), and the server generates its statements for the schemas a call concerns. `gloss._lib` holds what our own statements and the generated row views call (names, the rules of the filters), apart from what agents call | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
@@ -163,7 +164,7 @@ come from its text like any view's.
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss.facts('<schema>')`, one definition |
-| Schema comment, question, remark, decision, load request, result, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 6 tables per schema and the empty part `_rows` and 1 in `gloss`, written by inserts |
+| Schema comment, question, remark, decision, load request, result, rejected line, per source and contract; the vocabulary, one for the lake | polyglot-sql at the door, to see a schema being made | 7 tables per schema and the empty part `_rows` and 1 in `gloss`, written by inserts |
 | **A view read at the door**: whether polyglot-sql can read its query, so that its column edges can enter the model | polyglot-sql (`analyze_query`), given the columns the engine has for each table the query names (`DESCRIBE`, inside the caller's transaction) | nothing. The row views the server writes are not read there; like every view they are read for the model after the commit |
 | The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.unspecified('<schema>')`: what of it nobody stated for an output and what it reads |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros. `leave_out` beside them names the filters, on the table the key, whose rows an output leaves out: without it a rule marks its rows and passes them on | 1 generated view per table: each row with the filters it breaks (`breaks`) and those of them that leave it out (`left_out`) |

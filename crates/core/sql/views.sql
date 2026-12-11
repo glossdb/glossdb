@@ -269,6 +269,15 @@ WHERE NOT (r.kind = 'filters' AND (
   EXISTS (FROM gloss.objects v WHERE v.snapshot_id > r.built_snapshot_id AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name))
   OR NOT EXISTS (FROM gloss.objects w WHERE (w.schema_name, w.part, w.object_name) = (r.schema_name, '', r.object_name))));
 
+-- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
+-- the line as it stood in the file. Only of a build view that reads with `store_rejects = true`; without it a
+-- line that does not fit stops the load. A load the engine stopped later left no line out: nothing was loaded.
+CREATE MACRO gloss.rejected(of) AS TABLE
+SELECT j.schema_name, j.part, j.object_name, j.file, j.line, j.column_name, j.error_type, j.csv_line, j.error_message, j.built_snapshot_id
+FROM gloss._lib.rows(of, 'rejected') j
+JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name, r.built_snapshot_id) = (j.part, j.object_name, j.built_snapshot_id)
+ORDER BY j.part, j.object_name, j.file, j.line, j.column_name;
+
 -- The views of a source or contract that read a column a table no longer has (dropped, or renamed), and that were
 -- not changed since. From DuckLake's record of columns, the graph and the server's reading of the view: each view
 -- over such a table is read with the table's columns as they were, so the column is matched by its table and not

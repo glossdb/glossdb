@@ -42,4 +42,8 @@ CREATE MACRO gloss._lib.metadata() AS TABLE FROM (VALUES
   ('remark', MAP {'question_id': 'VARCHAR', 'remark': 'VARCHAR'}),
   -- written by the server: what it did that the lake does not show by itself, and the snapshot it read then
   ('result', MAP {'kind': 'VARCHAR', 'part': 'VARCHAR', 'object_name': 'VARCHAR', 'column_name': 'VARCHAR', 'measure': 'VARCHAR',
-                  'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'})) m(table_name, columns);
+                  'value': 'DOUBLE', 'error': 'VARCHAR', 'built_snapshot_id': 'BIGINT'}),
+  -- written by the server: the lines of a file a load left out, as the engine's reader gave them, where the build
+  -- view reads with `store_rejects = true`. `part` and `object_name` are the build view's.
+  ('rejected', MAP {'part': 'VARCHAR', 'object_name': 'VARCHAR', 'file': 'VARCHAR', 'line': 'BIGINT', 'column_name': 'VARCHAR',
+                    'error_type': 'VARCHAR', 'csv_line': 'VARCHAR', 'error_message': 'VARCHAR', 'built_snapshot_id': 'BIGINT'})) m(table_name, columns);

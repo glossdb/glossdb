@@ -73,7 +73,8 @@ A top-level schema is a source or a data contract. Say which in its
 - `<schema>._gloss` holds what the lake keeps about this one source or contract and
   the engine has no place for: what is stated on the schema itself (`schema_comment`),
   its loads (`load`), the questions about it and their answers (`question`, `decision`,
-  `remark`), and what the server did for it (`result`). What a view reads,
+  `remark`), and what the server did for it (`result`, and `rejected`: the lines of a
+  file a load left out). What a view reads,
   column by column, is not kept there: the server keeps it in memory, and `gloss.column_lineage` reads it. The server adds it in
   the call that creates the schema: the statements after `CREATE SCHEMA` can write
   there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
@@ -140,6 +141,19 @@ was and the engine's message is in `failed_after_call`. The same holds for drift
 between a delivery and its table: a value that does not fit the type the column has
 since its first delivery (1.5 into a whole number), or a stated key the table no
 longer has. Cast in the build view to the type the table has, or change the table.
+
+With `store_rejects = true` the reader leaves a line out that does not fit (a value
+that does not convert, too few or too many columns) and loads the others:
+
+```sql
+CREATE OR REPLACE VIEW <source>._build.<table> AS FROM read_csv('<file>', store_rejects = true);
+```
+
+The answer to the load counts them per table (`rows_rejected` in `load_changed`), and
+`gloss.rejected('<source>')` lists them: the file, the line's number and text, the
+column and the engine's message. The reader rejects against the types it reads with, so
+give them (`columns`, `types`); a cast written in the view still stops the load. A line left
+out is not in the table, so no filter and no check sees it.
 
 
 ## 4. What you know is a comment
@@ -302,6 +316,8 @@ made or a fact stated, so no data is read:
 - `load_changed`: for each table of a source you asked a load for, the rows that came,
   went and changed, the columns in which the changed rows differ, and `read`: the
   statement that sets the rows that came against the rows that stood (below).
+  `rows_rejected`: the lines the reader left out, where the build view reads with
+  `store_rejects = true`; `gloss.rejected('<source>')` lists them.
   A table whose delivery changed nothing is listed with zeros. A load that lists no
   table at all read no file: the schema you named is no source (names are compared
   as written, `'R'` is not `r`), or it has no build view.
@@ -337,6 +353,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
 | `gloss.open_questions('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
 | `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
+| `gloss.rejected('<source>')`: the lines of its files the newest load of each build view left out, as they stood in the file, with the engine's reason. Every load's lines are in `<source>._gloss.rejected`, by `built_snapshot_id` | `schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id` |
 | `gloss.upstream('<schema>', '<view>')`: everything a view reads, through every view between, down to the tables; `distance` 1 is what its text names. For a view in a part add `of_part := '_checks'` | `schema_name, part, object_name, kind, distance, object_id` |
 | `gloss.downstream('<schema>', '<table or view>')`: everything that reads it, through every view between | `schema_name, part, object_name, kind, distance, object_id` |
 | `gloss.unspecified('<schema>')`: what of the model nobody stated yet | `schema_name, object_name, column_name, property` |

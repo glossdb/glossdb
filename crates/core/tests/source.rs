@@ -545,3 +545,52 @@ async fn the_servers_work_follows_what_was_committed_and_only_in_a_source_or_con
         said.state_after_call.facts_not_understood
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lines_a_load_leaves_out_are_counted_in_the_answer_and_read_afterwards_as_they_stood_in_the_file()
+ {
+    let l = lake();
+    let file = l.file("t.csv", "k,n,v\n1,a,0.2\nx,b,0.1\n3,c,zz\n4,d,0.4\n");
+    let answer = l.write("agent:a", "a source whose reader keeps what it rejects", &format!(
+        "CREATE SCHEMA s; CREATE SCHEMA s._build;
+         INSERT INTO s._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
+         CREATE VIEW s._build.t AS FROM read_csv('{file}', columns = {{'k': 'INTEGER', 'n': 'VARCHAR', 'v': 'DOUBLE'}}, store_rejects = true);
+         COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\"]}}';
+         INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
+    assert!(answer.failed_after_call.is_empty(), "{answer:?}");
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_came"], 2, "{changed:?}");
+    assert_eq!(changed[0]["rows_rejected"], 2);
+    let read = "SELECT object_name, line, column_name, csv_line FROM gloss.rejected('s')";
+    let lines = l.rows(read).await;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["object_name"], "t");
+    assert_eq!(lines[0]["line"], 3);
+    assert_eq!(lines[0]["column_name"], "k");
+    assert_eq!(lines[1]["csv_line"], "3,c,zz");
+    // the next delivery has one such line: the read gives the newest load's, the table keeps both loads'
+    let next = l.load("k,n,v\n1,a,0.2\n3,c,0.3\n4,d,0.4\n5,e,-\n").await;
+    assert_eq!(next.state_after_call.load_changed[0]["rows_rejected"], 1);
+    let lines = l.rows(read).await;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["csv_line"], "5,e,-");
+    assert_eq!(
+        l.rows("SELECT count(*) AS n FROM s._gloss.rejected").await[0]["n"],
+        3
+    );
+    // a delivery that fits leaves none, and the answer does not name them
+    let clean = l.load("k,n,v\n1,a,0.2\n3,c,0.3\n4,d,0.4\n").await;
+    assert!(
+        clean.state_after_call.load_changed[0]
+            .get("rows_rejected")
+            .is_none()
+    );
+    assert!(l.rows(read).await.is_empty());
+    // another source, read without the option, on the same connections: its load stores no line of this one
+    l.source_of("r", "u", "full", &["k"], "k,v\n7,1\n").await;
+    assert!(
+        l.rows("SELECT 1 AS x FROM r._gloss.rejected")
+            .await
+            .is_empty()
+    );
+}

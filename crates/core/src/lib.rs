@@ -411,6 +411,10 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 if !columns.is_empty() {
                     entry.push(("columns_changed", columns.into()));
                 }
+                // the lines the reader left out, where it kept them
+                if count("rows_rejected") != 0 {
+                    entry.push(("rows_rejected", count("rows_rejected")));
+                }
                 // what came against what stood is a read of its own, where rows came
                 if came != 0
                     && let Some(read) = rows

@@ -54,5 +54,11 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
             || ' WHEN NOT MATCHED THEN INSERT BY NAME' END,
   CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
   'INSERT INTO ' || gloss._lib.sql_name(schema_name, '_gloss', 'result') || ' VALUES (''build'', ' || gloss._lib.lit(part) || ', ' || gloss._lib.lit(object_name)
-     || ', '''', ''rows'', (SELECT count(*) FROM ' || delivered || '), NULL, getvariable(''base''))']), lambda x: x IS NOT NULL)) AS run
+     || ', '''', ''rows'', (SELECT count(*) FROM ' || delivered || '), NULL, getvariable(''base''))',
+  -- the lines the reader left out of this delivery, kept with the outcome of the load: only where a read on this
+  -- connection stored rejects, and then what stands there is this delivery's (emptied before the read)
+  CASE WHEN (SELECT count(*) FROM duckdb_tables() WHERE database_name = 'temp' AND table_name IN ('reject_errors', 'reject_scans')) = 2 THEN
+       'INSERT INTO ' || gloss._lib.sql_name(schema_name, '_gloss', 'rejected') || ' SELECT ' || gloss._lib.lit(part) || ', ' || gloss._lib.lit(object_name)
+       || ', c.file_path, e.line::BIGINT, e.column_name, e.error_type::VARCHAR, e.csv_line, e.error_message, getvariable(''base'')'
+       || ' FROM temp.reject_errors e JOIN temp.reject_scans c USING (scan_id, file_id) ORDER BY c.file_path, e.line' END]), lambda x: x IS NOT NULL)) AS run
 FROM b;
