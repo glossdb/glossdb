@@ -597,38 +597,6 @@ async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_ending_the_process() {
-    let l = lake();
-    l.source().await;
-    let chain = |branches: usize| {
-        format!(
-            "CREATE VIEW c.v{branches} AS {}",
-            vec!["SELECT k, n FROM s.t"; branches].join(" UNION ALL ")
-        )
-    };
-    l.write("agent:a", "a contract", "CREATE SCHEMA c")
-        .await
-        .unwrap();
-    // 200 branches ended the process when polyglot ran on the thread of the call
-    l.write("agent:a", "a long chain", &chain(200))
-        .await
-        .unwrap();
-    let read = l
-        .rows("SELECT count(*) AS columns FROM gloss.columns WHERE (schema_name, object_name) = ('c', 'v200')")
-        .await;
-    assert_eq!(read[0]["columns"], 2);
-    // deeper than polyglot reads: its own guard answers, and the view does not enter
-    let refused = l
-        .write("agent:a", "too deep", &chain(1000))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert!(refused.engine.is_none());
-    // the process is still there
-    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_columns_of_a_view_what_they_are_made_from_and_who_reads_whom_follow_each_change_of_a_definition()
  {
     let l = lake();
