@@ -29,7 +29,7 @@ jobs:
         with:
           shared-key: ci
           cache-on-failure: true
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2
         with:
           tool: cargo-nextest,cargo-deny,cargo-machete
       # libduckdb-sys unpacks DuckDB's sources once under target/duckdb-sources/<hash>,
