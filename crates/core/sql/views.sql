@@ -98,6 +98,8 @@ CREATE MACRO gloss._lib.referenced(stated) AS {
 -- the view or something below it is defined anew; the reads follow the model. A value or a row condition made from constants written into the view names the view
 -- itself with no column: the column ends there. Where polyglot follows a column to a name inside the query and not
 -- to a table, the row has `basis` 'not read' and in `made_by` the place: `<join, filter, …> on <the name>`.
+-- A view that reads no table or view of the lake (a build view over a file) is where its columns end: each names
+-- the view itself with no column.
 CREATE MACRO gloss._lib.step(ids, gone := CAST([] AS STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, column_name VARCHAR, column_type VARCHAR)[])) AS TABLE
 WITH v AS (SELECT o.object_id, o.schema_name, o.part, o.object_name, w.sql
            FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = o.object_id AND w.end_snapshot IS NULL
@@ -138,10 +140,14 @@ SELECT DISTINCT object_id, schema_name, part, object_name, '', 'rows', r->>'used
 FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'constants' IS NOT NULL
 UNION ALL
 SELECT DISTINCT object_id, schema_name, part, object_name, c->>'name', 'not read', 'value from ' || coalesce(nullif(f->>'inside', ''), f->>'column_name'), NULL, NULL, NULL, NULL
-FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'inside' IS NOT NULL
+FROM a, unnest(from_json(a->'columns', '["JSON"]')) AS x(c), unnest(from_json(c->'from', '["JSON"]')) AS y(f) WHERE f->>'inside' IS NOT NULL AND reads_tables
+UNION ALL
+-- a view that reads nothing of the lake (a file, a function, values): each column the engine gives it ends there
+SELECT a.object_id, a.schema_name, a.part, a.object_name, c.column_name, 'value', 'outside the lake', a.schema_name, a.part, a.object_name, NULL
+FROM a JOIN gloss_model.column c ON c.view_id = a.object_id WHERE NOT a.reads_tables AND a.a->>'error' IS NULL
 UNION ALL
 SELECT DISTINCT object_id, schema_name, part, object_name, '', 'not read', (r->>'used_in') || ' on ' || coalesce(nullif(r->>'inside', ''), r->>'column_name'), NULL, NULL, NULL, NULL
-FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'inside' IS NOT NULL)
+FROM a, unnest(from_json(a->'rows', '["JSON"]')) AS x(r) WHERE r->>'inside' IS NOT NULL AND reads_tables)
 -- a column is named as the engine names it in the view, whatever case the query wrote it in
 SELECT e.object_id, e.schema_name, e.part, e.object_name, coalesce(c.column_name, e.column_name) AS column_name,
        e.basis, e.made_by, e.in_schema, e.in_part, e.in_object, e.in_column
@@ -156,7 +162,7 @@ FROM gloss_model.column_edge e JOIN gloss.objects o ON o.object_id = e.view_id;
 -- every view between and across schemas (`basis` 'value'); and, with no column name, the columns of tables that
 -- decide which rows it has, its own joins, filters and groups and those of the views it reads (`basis` 'rows').
 -- `distance`: the views on the shortest way, 1 for what the view names itself. A column ends at a table, or at a view
--- that makes it from constants (`in_column` NULL). `basis` 'not read': a view on the way (`in_schema`, `in_part`,
+-- that makes it from constants or reads it from a file (`in_column` NULL). `basis` 'not read': a view on the way (`in_schema`, `in_part`,
 -- `in_object`) with a place that is not followed to a table, the place in `in_column`.
 -- For a view in a part: gloss.column_lineage('<schema>', '<view>', of_part := '_checks').
 CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE

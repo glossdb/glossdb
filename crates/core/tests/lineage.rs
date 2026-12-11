@@ -431,3 +431,37 @@ async fn a_name_written_in_another_case_is_the_table_the_engine_finds() {
         "{from:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_column_read_from_a_file_ends_at_the_build_view_that_reads_the_file() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output over a build view",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v * 2 AS w FROM s._build.t WHERE n <> ''",
+    )
+    .await
+    .unwrap();
+    let ends = l
+        .rows("SELECT column_name, basis, in_schema, in_part, in_object, in_column, distance FROM gloss.column_lineage('c', 'o') ORDER BY ALL")
+        .await;
+    // the two values, and the filter's column that decides the rows: each ends at the build view
+    assert_eq!(ends.len(), 3, "{ends:?}");
+    for (row, (column, basis)) in ends
+        .iter()
+        .zip([("", "rows"), ("k", "value"), ("w", "value")])
+    {
+        assert_eq!(row["column_name"], column);
+        assert_eq!(row["basis"], basis);
+        assert_eq!(row["in_part"], "_build");
+        assert_eq!(row["in_object"], "t");
+        assert!(row["in_column"].is_null());
+    }
+    // and from the build view's column up: what is made from it, and whose rows it decides
+    let rests = l
+        .rows("SELECT object_name, column_name, basis FROM gloss.column_impact('s', 't', 'n', of_part := '_build') WHERE schema_name = 'c'")
+        .await;
+    assert_eq!(rests.len(), 1, "{rests:?}");
+    assert_eq!(rests[0]["basis"], "rows");
+}
