@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// The core's skills, each by its name.
-const CORE: [(&str, &str); 5] = [
-    ("explore", include_str!("../../../skills/explore/SKILL.md")),
-    ("agree", include_str!("../../../skills/agree/SKILL.md")),
-    ("build", include_str!("../../../skills/build/SKILL.md")),
-    ("reload", include_str!("../../../skills/reload/SKILL.md")),
-    ("audit", include_str!("../../../skills/audit/SKILL.md")),
+const CORE: [(&str, &str); 3] = [
+    ("set-up", include_str!("../../../skills/set-up/SKILL.md")),
+    (
+        "maintain",
+        include_str!("../../../skills/maintain/SKILL.md"),
+    ),
+    ("answer", include_str!("../../../skills/answer/SKILL.md")),
 ];
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -80,15 +81,9 @@ mod tests {
         )
         .expect("a file");
         let core = catalog(&dir.path().join("a"), &[]).expect("the core's skills");
-        assert_eq!(
-            names(&core),
-            ["agree", "audit", "build", "explore", "reload"]
-        );
+        assert_eq!(names(&core), ["answer", "maintain", "set-up"]);
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
-        assert_eq!(
-            names(&with),
-            ["agree", "audit", "build", "explore", "extra", "reload"]
-        );
+        assert_eq!(names(&with), ["answer", "extra", "maintain", "set-up"]);
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
     }
 }

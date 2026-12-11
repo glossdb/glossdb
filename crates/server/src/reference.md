@@ -421,8 +421,10 @@ SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.sna
 
 ## 8. What only a person knows
 
-Do not guess what only a person knows. Write a question, state what you assume
-meanwhile, and go on. The `ask` tool puts the open questions of one source or contract
+Do not guess what only a person knows. Write a question and go on with the rest. Where
+it is which of two readings they mean, state the one you work with meanwhile: it shows
+as assumed. Where it is a thing of theirs you do not have (a name, a definition, a
+list of codes), there is nothing to assume: that part waits for their answer. The `ask` tool puts the open questions of one source or contract
 before the person: it takes the `schema`. For a contract it also shows them how it
 stands, so that they can accept it.
 

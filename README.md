@@ -82,11 +82,9 @@ The skills:
 
 | Skill | The job |
 |---|---|
-| [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
-| [`agree`](skills/agree/SKILL.md) | a data contract with the owner of an output, before the build |
-| [`build`](skills/build/SKILL.md) | an output a person can sign and other agents answer from |
-| [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |
-| [`audit`](skills/audit/SKILL.md) | how an output's values came about, from the lake alone |
+| [`set-up`](skills/set-up/SKILL.md) | data you do not know, to an output with its contract: the picture of the sources, the build, what it rests on |
+| [`maintain`](skills/maintain/SKILL.md) | the next delivery, or a change to what stands: what moved, what no longer holds |
+| [`answer`](skills/answer/SKILL.md) | how a figure came about and what it rests on, from the lake alone |
 
 `--skills <dir>` serves the skills of a folder beside these, one folder
 per skill. `kits/` holds such skills for a line of business: `finance`,

@@ -6,7 +6,7 @@ description: Finance and controlling for a small or mid-sized company - the ledg
 # Finance
 
 For data whose readers are a CFO and their controllers. It adds the business to
-the skills `explore`, `agree` and `build`: what the tables usually are, what must hold, and which
+the skill `set-up`: what the tables usually are, what must hold, and which
 words mean two things. It names what to look for and to ask. It decides nothing: the
 company's own definitions are the owner's.
 

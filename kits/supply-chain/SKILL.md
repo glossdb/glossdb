@@ -6,8 +6,7 @@ description: Supply chain and operations for a small or mid-sized company - item
 # Supply chain
 
 For data whose readers plan and control the flow of goods: purchasing, stock,
-production, delivery. It adds the business to the skills `explore`,
-`agree` and `build`: what the
+production, delivery. It adds the business to the skill `set-up`: what the
 tables usually are, what must hold, and which words mean two things. The company's
 own definitions are the owner's.
 
