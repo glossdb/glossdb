@@ -24,7 +24,7 @@ attributes follow OpenTelemetry's conventions where one exists (`error.type`,
 |---|---|---|
 | `call` | every call | `call_kind` (read, write), `actor`, `interface`, `statement_count`, `snapshot_id`, `code`, `error.type` (the engine's kind), `statement_number` of a failure |
 | `transaction` | every call | `rows_changed` |
-| `after` | a writing call that committed | `passes`, `tables_built`, `row_views_written` |
+| `after` | a writing call that committed | `tables_built`, `row_views_written` |
 | `build` | per table a load or a changed build view fills | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
 | `state_after_call` | a writing call that touched something | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
 
@@ -39,6 +39,62 @@ value. Both stay for now.
   with its code and the statement's number; a load the engine stopped.
 - Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
   where a bottleneck is found (an issue).
+- A view read at the door is a debug event, `view read at the door`, with `ms`,
+  `characters` (the length of the view's query) and `read` (whether polyglot could
+  read it). No metric for it: the two above come first.
+
+## Measured: the six-system lake (10 December 2026)
+
+A release build on a laptop, on a lake made by this code from the recorded calls of a
+test run: six sources and one contract, 187 tables, 363 views (outputs over six sources
+each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of its own.
+"Before" is the code before the server kept a model (the graph worked out per question,
+a view's columns asked from the engine by every read, passes after a call).
+
+Opening the lake fills the model: about 0.6 s here, of which 320 ms is the engine
+binding all 363 views once and about 300 ms polyglot-sql reading them for their column
+edges (6,960 rows). No call pays for it. After a commit that moved a definition,
+the views above the change are bound and read again (about 1 ms each for either).
+
+| Read | Before | Now |
+|---|---|---|
+| `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
+| `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
+| `gloss.facts` of a contract (864 facts) | 337 ms | 55 ms |
+| `gloss.checks` of a contract | 10 ms | 54 ms |
+| `gloss.unspecified` of a contract | 332 ms | 63 ms |
+| `gloss.contract` | 392 ms | 78 ms |
+| `gloss.odcs` (a document of 140,000 characters) | 364 ms | 94 ms |
+| `gloss.broken_views` of a contract | 36 ms | 13 ms |
+| `gloss.column_lineage` of an output over six sources | 66 ms | 9 ms |
+| `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 9 ms |
+| `gloss.column_impact` of a source table's column | 357 ms | 8 ms |
+
+The answers are the same rows as before (lineage and impact compared by a checksum of
+every row). `gloss.checks` is slower than before: it is read from the facts of its
+schema now, one definition, where it had a read of its own.
+The lineage reads no longer run polyglot-sql: they follow the model's column edges.
+
+| Writing call | Before | Now |
+|---|---|---|
+| a row into a table of the metadata (a remark) | 528 ms | 24 ms |
+| a new view over an output | 1,344 ms | 246 ms |
+| a fact on a column of an output | 3,208 ms | 163 ms |
+| a fact on a column of a source table | 1,318 ms | 219 ms |
+| ten rows into a source table | 1,042 ms | 2,980 ms |
+| a load of all six sources (143 tables) | 9.2 s | 11.9 s |
+| the 19 calls that build this lake | 24.2 s | 15.9 s |
+
+The two that got slower run more checks than before, on purpose: every check that reads
+a table whose rows changed, through any views between (20 after the ten rows), where
+before only the checks that name the table ran (2). One of the 20 takes 0.7 s.
+
+On a generated lake of 10,000 views in ten layers (a spike, 10 December): filling the
+edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
+binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
+start of the server on such a lake is of the order of a minute, and a changed column under 2,661
+views about 2.7 s, once, and about as much again for polyglot-sql reading them (estimated
+from 1 ms a view, not run). Accepted as rare (the lead, 10 December).
 
 ## The stack
 
@@ -59,8 +115,6 @@ an agent's trace continues into the server. No file of ours is written per call.
 2. The cost per call is not measured.
 3. `actor` on a span is a name. Where telemetry goes to an outside service, that is the
    operator's decision; the page for it has to say so.
-4. The spike's passes are transactions of the server; whether each becomes a span or
-   only a count on `after` is open. A count is the start.
 
 ## Decided by the lead
 

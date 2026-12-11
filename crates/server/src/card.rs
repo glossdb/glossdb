@@ -22,7 +22,15 @@ pub const APP_MIME: &str = "text/html;profile=mcp-app";
 /// whether the card reads it (`GET`) or sends a form to it (`POST`).
 pub const ASK: &str = "ask";
 pub const CARD: &str = "card";
+/// A card's path: the source or contract its questions are in, then what is shown, as `/<schema>/ask` is the page.
 pub const ASK_PATH: &str = "ask";
+
+/// The schema of a card's path `<schema>/ask`.
+pub fn schema_of(path: &str) -> Option<&str> {
+    path.strip_suffix(ASK_PATH)?
+        .strip_suffix('/')
+        .filter(|schema| !schema.is_empty())
+}
 
 /// The HTML the server renders for a card, by its template. A name that
 /// ends in `.html` has every value escaped unless the template says
@@ -32,6 +40,8 @@ fn templates() -> &'static minijinja::Environment<'static> {
     TEMPLATES.get_or_init(|| {
         let mut all = minijinja::Environment::new();
         all.add_template("ask.html", include_str!("../templates/ask.html"))
+            .expect("the server's own template parses");
+        all.add_template("contract.html", include_str!("../templates/contract.html"))
             .expect("the server's own template parses");
         all
     })
@@ -91,6 +101,11 @@ pub fn page(host: Option<&str>) -> String {
 
 /// What a form of the card must send back for its answer to count: only
 /// a card the server rendered holds it.
+/// A question as the card names it: the schema it was asked in and its id there.
+fn asked(schema: &str, id: &str) -> String {
+    format!("{schema}\n{id}")
+}
+
 fn token(question: &str) -> String {
     static KEY: OnceLock<std::collections::hash_map::RandomState> = OnceLock::new();
     let mut hasher = KEY.get_or_init(Default::default).build_hasher();
@@ -171,13 +186,12 @@ pub(crate) async fn rows(lake: &Lake, person: &str, sql: &str) -> Result<Vec<Val
 /// The ids a person may meet in an agent's text, each with the question it stands for.
 type Refs = Vec<(String, String)>;
 
-async fn refs(lake: &Lake, person: &str) -> Result<Refs, String> {
-    let named = rows(
-        lake,
-        person,
-        "SELECT q.question_id, q.question FROM gloss.question q",
-    )
-    .await?;
+async fn refs(lake: &Lake, person: &str, schema: &str) -> Result<Refs, String> {
+    let asked = format!(
+        "SELECT question_id, question FROM gloss._lib.rows({}, 'question')",
+        quoted(schema)
+    );
+    let named = rows(lake, person, &asked).await?;
     Ok(named
         .iter()
         .filter_map(|row| {
@@ -214,9 +228,18 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-const QUESTIONS: &str = "SELECT q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
-     d.value \
-     FROM gloss.question q LEFT JOIN gloss.decision d ON d.question_id = q.question_id";
+/// The questions of one source or contract, each with its decision, in the order they were asked.
+fn questions_of(schema: &str, which: &str) -> String {
+    format!(
+        "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
+         d.value \
+         FROM gloss._lib.rows({0}, 'question') q LEFT JOIN gloss._lib.rows({0}, 'decision') d ON d.question_id = q.question_id \
+         {which} ORDER BY q.snapshot_id, q.rowid",
+        quoted(schema)
+    )
+}
+
+const OPEN: &str = "WHERE d.question_id IS NULL";
 
 /// One question as its template takes it.
 fn view(
@@ -226,6 +249,7 @@ fn view(
     table: Option<&proposal::Proposal>,
 ) -> Value {
     let id = text(row, "question_id").unwrap_or_default();
+    let schema = text(row, "schema_name").unwrap_or_default();
     let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
     let form = text(row, "form").and_then(|written| form::parse(written).ok());
@@ -243,13 +267,14 @@ fn view(
         "given": given,
         "problem": problem,
         "id": id,
+        "schema": schema,
         "about": subjects.iter().take(4).collect::<Vec<_>>(),
         "more": subjects.len().saturating_sub(4),
         "question_html": prose(text(row, "question").unwrap_or_default(), refs),
         "evidence_html": text(row, "evidence").map(|e| prose(e, refs)),
         "answer": text(row, "answer"),
         "note": text(row, "note"),
-        "token": token(id),
+        "token": token(&asked(schema, id)),
     })
 }
 
@@ -258,11 +283,12 @@ fn view(
 async fn articles(
     lake: &Lake,
     person: &str,
+    schema: &str,
     rows: &[Value],
     now: bool,
     problem: Option<&str>,
 ) -> Result<String, String> {
-    let refs = refs(lake, person).await?;
+    let refs = refs(lake, person, schema).await?;
     let mut questions = Vec::new();
     for row in rows {
         // an open question shows its table as it stands now
@@ -277,26 +303,76 @@ async fn articles(
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
-/// The open questions, each with its form.
-pub async fn questions(lake: &Lake, person: &str) -> Result<String, String> {
-    let open = rows(
-        lake,
-        person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL ORDER BY q.snapshot_id, q.rowid"),
-    )
-    .await?;
-    articles(lake, person, &open, false, None).await
+/// The open questions of a source or contract, each with its form, and below them a contract as it stands.
+/// A contract with no question open shows as the contract alone.
+pub async fn questions(lake: &Lake, person: &str, schema: &str) -> Result<String, String> {
+    let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
+    let contract = match contract(lake, person, schema).await? {
+        Some(contract) => render("contract.html", &json!({ "c": contract }))?,
+        None => String::new(),
+    };
+    if open.is_empty() && !contract.is_empty() {
+        return Ok(contract);
+    }
+    Ok(articles(lake, person, schema, &open, false, None).await? + &contract)
 }
 
-/// How many questions no person has answered.
-pub async fn open_count(lake: &Lake, person: &str) -> Result<usize, String> {
-    Ok(rows(
-        lake,
-        person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL"),
-    )
-    .await?
-    .len())
+/// What a card's form to accept a contract is signed for.
+fn accepting(schema: &str) -> String {
+    format!("accept\u{1f}{schema}")
+}
+
+/// A contract as it stands, for its owner. A source has no status: `None`.
+pub async fn contract(lake: &Lake, person: &str, schema: &str) -> Result<Option<Value>, String> {
+    let read = format!(
+        "SELECT c.*, (SELECT count(*) FROM gloss.facts({0}) WHERE property = 'source' AND object_name = '') AS source \
+         FROM gloss.contract({0}) c",
+        quoted(schema)
+    );
+    let Some(mut row) = rows(lake, person, &read).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    if row["source"] != 0 {
+        return Ok(None);
+    }
+    row["schema"] = schema.into();
+    // the person by their name, as the interface named them
+    row["accepted_name"] = text(&row, "accepted_by")
+        .map(|by| by.strip_prefix("person:").unwrap_or(by).to_string())
+        .into();
+    row["token"] = token(&accepting(schema)).into();
+    Ok(Some(row))
+}
+
+/// The owner accepts a contract: `status` `active` on the schema, beside what is stated there, under their name.
+/// What is accepted is the contract's terms as they stand; the lake keeps who and when.
+async fn accept(
+    lake: &Lake,
+    person: &str,
+    schema: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<String, String> {
+    let sent = arguments.get("token").and_then(Value::as_str);
+    if sent != Some(token(&accepting(schema)).as_str()) {
+        return Err("this did not come from a card of this server".to_string());
+    }
+    // what is stated on the schema as it stands, and the status beside it
+    let stated = format!(
+        "INSERT INTO \"{}\"._gloss.schema_comment SELECT json_merge_patch(coalesce(json_group_object(property, value), '{{}}'), \
+         '{{\"status\": \"active\"}}') FROM gloss.facts({}) WHERE object_name = ''",
+        schema.replace('"', "\"\""),
+        quoted(schema)
+    );
+    lake.write(person, "accepted in the card", &stated)
+        .await
+        .map_err(|e| e.message)?;
+    let contract = contract(lake, person, schema).await?;
+    render("contract.html", &json!({ "c": contract, "now": true }))
+}
+
+/// How many questions of a source or contract no person has answered.
+pub async fn open_count(lake: &Lake, person: &str, schema: &str) -> Result<usize, String> {
+    Ok(rows(lake, person, &questions_of(schema, OPEN)).await?.len())
 }
 
 /// A form of the card came back: the person's decision is stored, and
@@ -304,6 +380,7 @@ pub async fn open_count(lake: &Lake, person: &str) -> Result<usize, String> {
 pub async fn answer(
     lake: &Lake,
     person: &str,
+    schema: &str,
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
     let field = |name: &str| {
@@ -313,10 +390,10 @@ pub async fn answer(
             .unwrap_or_default()
     };
     let id = field("question_id");
-    if id.is_empty() || field("token") != token(id) {
+    if id.is_empty() || field("token") != token(&asked(schema, id)) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let one = format!("{QUESTIONS} WHERE q.question_id = {}", quoted(id));
+    let one = questions_of(schema, &format!("WHERE q.question_id = {}", quoted(id)));
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());
@@ -334,7 +411,7 @@ pub async fn answer(
         ("*", _, _) | (_, None, None) => {
             if note.is_none() {
                 let problem = Some("Write your answer, then save.");
-                return articles(lake, person, &before, false, problem).await;
+                return articles(lake, person, schema, &before, false, problem).await;
             }
             let proposed = assumed || table.is_some();
             (if proposed { "corrected" } else { "answered" }, None)
@@ -344,7 +421,7 @@ pub async fn answer(
             // the table changed under the card: the person looks again
             if field("shown") != stamp(&table.shown()) {
                 let problem = Some("The table changed since this card was shown. Look again.");
-                return articles(lake, person, &before, false, problem).await;
+                return articles(lake, person, schema, &before, false, problem).await;
             }
             let mut changed = table.answered(arguments);
             let as_proposed = changed.as_object().is_some_and(serde_json::Map::is_empty);
@@ -363,13 +440,14 @@ pub async fn answer(
             Ok((value, _)) => ("answered", Some(value)),
             // the form again, saying what to change
             Err(problem) => {
-                return articles(lake, person, &before, false, Some(&problem)).await;
+                return articles(lake, person, schema, &before, false, Some(&problem)).await;
             }
         },
     };
     if text(row, "answer").is_none() {
         let stored = format!(
-            "INSERT INTO gloss.decision (question_id, answer, note, value) VALUES ({}, {}, {}, {})",
+            "INSERT INTO \"{}\"._gloss.decision (question_id, answer, note, value) VALUES ({}, {}, {}, {})",
+            schema.replace('"', "\"\""),
             quoted(id),
             quoted(answer),
             note.map_or("NULL".to_string(), quoted),
@@ -380,18 +458,13 @@ pub async fn answer(
             .map_err(|e| e.message)?;
     }
     let after = rows(lake, person, &one).await?;
-    articles(lake, person, &after, true, None).await
+    articles(lake, person, schema, &after, true, None).await
 }
 
 /// The open questions the card cannot show as written, each with why:
 /// what an agent is told when it puts them before a person.
-pub async fn unreadable(lake: &Lake, person: &str) -> Result<Vec<String>, String> {
-    let open = rows(
-        lake,
-        person,
-        &format!("{QUESTIONS} WHERE d.question_id IS NULL"),
-    )
-    .await?;
+pub async fn unreadable(lake: &Lake, person: &str, schema: &str) -> Result<Vec<String>, String> {
+    let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
     let mut problems = Vec::new();
     for row in &open {
         let id = text(row, "question_id").unwrap_or_default();
@@ -431,9 +504,15 @@ pub async fn fragment(
     arguments: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
     let argument = |name: &str| arguments.get(name).and_then(Value::as_str);
-    match (argument("path"), argument("method").unwrap_or("GET")) {
-        (Some(ASK_PATH), "GET") => questions(lake, person).await,
-        (Some(ASK_PATH), "POST") => answer(lake, person, arguments).await,
+    match (
+        argument("path").and_then(schema_of),
+        argument("method").unwrap_or("GET"),
+    ) {
+        (Some(schema), "GET") => questions(lake, person, schema).await,
+        (Some(schema), "POST") if argument("do") == Some("accept") => {
+            accept(lake, person, schema, arguments).await
+        }
+        (Some(schema), "POST") => answer(lake, person, schema, arguments).await,
         _ => Err("the card asked for something this server does not show".to_string()),
     }
 }

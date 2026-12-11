@@ -1,102 +1,7 @@
-# How this lake works
+# The lake, to look up
 
-A DuckDB lake (DuckLake). You write the DuckDB SQL you know. This page says what is
-particular here. Names in `<…>` are yours to fill in. After you connect again, read this
-page again.
-
-## What this lake is for
-
-People rely on data they did not make. This lake exists so that they can: what an
-output promises is written down, measured on every delivery, and when something does
-not hold it is seen and dealt with. That is reliability. It is not reached once. It is
-managed, delivery after delivery, by people and agents together.
-
-**Expect the data to have issues.** Sources are built for their own systems, not for
-this output. What arrives can be wrong, incomplete, late, or differ from what it was
-last time, and what it means is often not written down anywhere. That is the normal
-case, not an exception, and it is why the work is shared. There are three kinds of not
-knowing:
-
-| | What it is | How it is dealt with |
-|---|---|---|
-| What the data shows | anything a query can settle | you measure it and state it; a filter or check watches it from then on |
-| What someone knows | what a code means, which reading is meant, what is close enough | you see that the data cannot settle it; one question to the person who knows |
-| What nobody suspects | a fault no rule names | it is found in use, by you or by a reader; then it becomes a decision or a check |
-
-**Who is here.** The *owner* of an output decides what it means and whether it is good
-enough. The *steward* of a source knows what the source recorded. A *reader* uses an
-output; an *auditor* asks how it came about. You work for one of them. You have no role
-of your own.
-
-**What is yours: the engineering, and reading what the data means.** How to read the
-sources, how to model them, how to measure a rule: use what you know of data
-engineering and choose the framing that fits these sources. What a column, a code or a
-table means you work out yourself, from names, values, documents and what the lake
-already holds. Say what you concluded and why, as stated facts, so that a person or
-the next agent can disagree with it.
-
-The practice is written out in `skill://practice/SKILL.md`, with statements that
-run: loading as delivered, profiling, modelling facts and dimensions, several sources
-of one thing, checks by what they measure, deliveries. The lake has a place for what
-it leads to ("The model" below), so that your reading can be stated and not only
-used.
-
-**Where you do not understand, ask.** Where the data and the documents leave two
-readings open, or you cannot tell what something means, a person who knows says it.
-How bad a broken rule is, and whether a known error is accepted, are also theirs. A
-person's decision outranks yours. You may report that the data now contradicts a
-decision. You may not change it.
-
-**Every statement says what it rests on.**
-
-| A statement is | It means |
-|---|---|
-| measured | the data shows it, and a filter or check keeps showing it |
-| assumed | your reading, with the evidence you read it from |
-| decided | a person said so; the lake keeps who, why and when |
-
-**Ask a person only what the data cannot settle.** Can the data settle it? Then measure
-and state it. Does a result someone relies on change with it? If not, state your
-assumption and go on. Would a check show it if your reading were wrong? Then state it
-and let the check watch. What is left is a question: one point, the readings you see,
-what each does to a named result, and the reading you work with meanwhile. Something
-that looks wrong goes the same way: the rows, to whoever can settle it.
-
-**The work is a loop, and each turn leaves something behind.** An issue is *unseen*
-until a check turns red, a question is put, or someone doubts a figure. Then it is
-*surfaced*. It is *managed* when a person decided it, a check watches it, or it is
-accepted for a reason. A check is how quality is measured here: it is a query that
-returns the rows breaking a rule, read at every delivery and at any earlier one, so
-how a contract held over time can be reported and not only how it stands today. A
-check that is red stays red until the data or the rule changes. Nothing is made green.
-
-**Collect first, judge after.** Before you build on a source, and after each
-delivery, make one pass that only collects, and write the list down before you judge
-anything on it. Two questions fill it. What in this source could be wrong or is not
-what it seems, each with the rows and the query that show it? And what must someone
-know to build on this source without you: what one row is, how its tables relate and
-what may be summed, what its codes and units mean, how it delivers, what it leaves
-out, each with whether the data shows it, a document says it, or nobody stated it?
-Then judge each item against what the lake states, what the documents say and what
-people decided. It becomes a stated fact, a check, or a question to a person. No item
-is dropped without one of the three.
-
-**The lines you do not cross.** They hold in every skill:
-
-- No link, mapping or value that the sources do not hold. Where two things do not
-  relate in the data, they do not relate: say so and ask where the value comes from.
-- No meaning without a source for it: the data, a document, or a person's word.
-- No issue without the rows that show it.
-- No rule changed, and no row dropped, to make a check green or a delivery fit.
-- No decision of a person overruled. Report that the data contradicts it.
-- Nothing found is left in your report alone.
-
-**Look, and show what you find.** Explore the data with the methods of the trade:
-measure it, compare it, follow a value to where it comes from. What you find, you
-show: the rows, the query, the delivery it came with. What a person tells you about a
-finding, you take in: a fact corrected, a check added, a question closed. It goes
-into a fact, a question, a decision or a check, where the next person or agent reads
-it.
+What each call takes and answers, where things go, the vocabulary and every read with its columns. Not to be read
+through: a skill names the section it needs. Names in `<…>` are yours to fill in.
 
 ## 1. Two kinds of call
 
@@ -106,11 +11,19 @@ it.
 - `write`: statements in one transaction, with a `reason`. Who called and why go into the
   lake's history. An engine error stops the whole call and nothing of it is stored.
 
-Nothing is refused but what the engine itself refuses. What is wrong with the data or
-with what you stated is shown, in the answer and in the views below.
+Nothing is refused but what the engine itself refuses, with one exception: what
+creates something (`CREATE …`) enters the lake only when the server can read the
+statement, and a view only when the server can also read what each of its columns
+comes from. A few forms the engine accepts are not read: write `SELECT … FROM`, not
+`FROM` first, in `CREATE TABLE … AS`, and name the columns where a star expression is
+not taken. Where it cannot read, the call fails with `statement`, without an
+`engine_error_kind`: the message says what could not be read and what to do, and
+nothing of the call was stored. What is wrong with the data or with what you stated
+is never refused: it is shown, in the answer and in the views below.
 
 A failed call answers `{code, engine_error_kind, message, statement_number}`.
-`statement`: change the statement, the message is the engine's. `busy`: the server had
+`statement`: change the statement, the message is the engine's, or the server's for a
+view it could not read. `busy`: the server had
 no free connection and nothing of the call ran; send it again. `deadline`: the call ran
 too long; make it smaller. `internal`: report it. A writing call that is answered
 without a `code` is committed, also where `failed_after_call` names something the
@@ -132,33 +45,55 @@ characters in all. Where a statement returns more, the rest is not fetched and `
 in the answer names the statement and the rows it answered: nothing is hidden without
 a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
 row that is larger by itself (a whole file from `read_text`) is cut the same way:
-read a part of it with `substr`. On a
-lake with many tables `gloss.fact_now`, `gloss.term` and `gloss.reads` are thousands
-of rows: read them for one schema or one table (`WHERE schema_name = '<source>'`).
+read a part of it with `substr`.
 
-For what the engine itself knows of tables, views and columns, read DuckDB's own
-catalog: `duckdb_tables()`, `duckdb_views()`, `duckdb_columns()`. It says `schema_name`
-and `column_name`, as the views of `gloss` do. `information_schema` says `table_schema`.
+A row is an object by column name, in the statement's order. A name the result has twice
+keeps both columns, the second as `<name>_1`, as the engine names it where the
+statement is read as a table. A whole number and a `DOUBLE` are JSON
+numbers; a `DECIMAL` is the engine's text, digit for digit (`"1.50"`), and so are a date,
+a time, `nan` and `inf`. A list and a struct are nested JSON.
+
+For the tables and views of the lake and their columns with types, read
+`gloss.objects` and `gloss.columns`: each row has its `schema_name` and its `part`, and
+no view is bound to answer. DuckDB's own catalog (`duckdb_tables()`, `duckdb_views()`,
+`duckdb_columns()`, `information_schema`) names a part of a schema (`_build`,
+`_checks`, `_gloss`) without the schema it belongs to, so two sources look alike
+there; and it binds every view it lists, unless you name the view (`table_name =
+'<view>'`).
 
 ## 2. Sources and contracts
 
-A top-level schema is a source or a data contract. Say which in `gloss.schema_comment`.
+A top-level schema is a source or a data contract. Say which in its
+`<schema>._gloss.schema_comment`.
 
 - A **source** holds tables. Its files land in them. `<source>._build` holds the views
   that read the files, `<source>._checks` its checks.
 - A **contract** holds views: the output agreed with its owner. `<contract>._checks`
   holds its checks.
+- `<schema>._gloss` holds what the lake keeps about this one source or contract and
+  the engine has no place for: what is stated on the schema itself (`schema_comment`),
+  its loads (`load`), the questions about it and their answers (`question`, `decision`,
+  `remark`), and what the server did for it (`result`, and `rejected`: the lines of a
+  file a load left out). What a view reads,
+  column by column, is not kept there: the server keeps it in memory, and `gloss.column_lineage` reads it. The server adds it in
+  the call that creates the schema: the statements after `CREATE SCHEMA` can write
+  there. Rows are only inserted; who wrote a row, when and why is its snapshot's.
+  Each of these tables is read like any other, `<schema>._gloss.<table>`, with
+  `snapshot_id` and `rowid` beside its columns. No read goes over every schema:
+  what is kept about a source or contract is asked for by its name.
 
 A source, with one file that fills one table by its key:
 
 ```sql
-INSERT INTO gloss.schema_comment VALUES
-  ('<source>', '{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
 CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._checks;
+INSERT INTO <source>._gloss.schema_comment VALUES
+  ('{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
 CREATE VIEW <source>._build.<table> AS FROM read_csv('<file>');
 COMMENT ON VIEW <source>._build.<table> IS '{"table": ["<source>", "<table>"], "key": ["<key>"]}';
-INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
+INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
+
+A schema is dropped with its parts: `DROP SCHEMA <schema> CASCADE`.
 
 `delivery` says what a file is:
 
@@ -180,7 +115,7 @@ its build view. A query on a table does not read the file again. To look at a fi
 before you load it, read it in a `read` call: `FROM read_csv('<file>')`.
 
 ```sql
-INSERT INTO gloss.load VALUES ('<source>', '<a note on this delivery>');
+INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
 A column that is new in a file is added to the table. A load the engine stops (a key
@@ -207,12 +142,26 @@ between a delivery and its table: a value that does not fit the type the column 
 since its first delivery (1.5 into a whole number), or a stated key the table no
 longer has. Cast in the build view to the type the table has, or change the table.
 
+With `store_rejects = true` the reader leaves a line out that does not fit (a value
+that does not convert, too few or too many columns) and loads the others:
+
+```sql
+CREATE OR REPLACE VIEW <source>._build.<table> AS FROM read_csv('<file>', store_rejects = true);
+```
+
+The answer to the load counts them per table (`rows_rejected` in `load_changed`), and
+`gloss.rejected('<source>')` lists them: the file, the line's number and text, the
+column and the engine's message. The reader rejects against the types it reads with, so
+give them (`columns`, `types`); a cast written in the view still stops the load. A line left
+out is not in the table, so no filter and no check sees it.
+
 
 ## 4. What you know is a comment
 
 What you know about a table, a view or a column is a JSON object in its comment. Each
-key is a property. `gloss.property` lists the properties and the JSON types of their
-values; add a row for a property of your own. A comment replaces the one before, so
+key is a property. `gloss.vocabulary` lists the properties, the JSON types of their
+values and what each means; it is one for the whole lake. Add a row for a property of
+your own. A comment replaces the one before, so
 state everything that holds. A fact holds by name: a view you replace keeps its facts,
 and a fact on a column ends when the view no longer has that column.
 
@@ -240,10 +189,6 @@ State how you read a table, so that the next agent and every check can build on 
 | | `derivation` | how the value is made from what was delivered: a conversion, a mapping, a formula |
 | | `classification` | how sensitive it is: `public`, `internal`, `confidential` or `personal` |
 
-How to find each of these out, and what follows from it, is the skill
-`skill://practice/SKILL.md`: profiling, modelling, several sources of one thing,
-checks, deliveries, with the statements.
-
 A measure is read by its dimensions and over time. This one read shows most of what a
 table as a whole hides: a period without rows, a level that shifts, a column that goes
 empty, a member that is off the others.
@@ -261,13 +206,13 @@ its unit or additivity. Not every column needs a role: a text or a date is read
 rightly without one. A number is not: nobody can tell whether to sum it.
 
 ```sql read
-FROM gloss.not_stated ORDER BY ALL;
+FROM gloss.unspecified('<source>') ORDER BY ALL;
 ```
 
-What is stated as a measure, a dimension or a time column, in the whole lake:
+What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT schema_name, object_name, column_name, value AS role FROM gloss.fact_now
+SELECT object_name, column_name, value->>'$' AS role FROM gloss.facts('<source>')
 WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
 ```
 
@@ -276,19 +221,30 @@ Six properties are filters on a column's values: `required`, `allowed_values`,
 another column of the row: `{"column": "<other column>"}`. `references` states a
 relationship: `{"table": "<schema>.<table>", "column": "<column>"}` says that a value of
 this column is a value of that one, and a row whose value finds none breaks it. Each table and each output view with a
-filter has a row view, `<schema>._checks.<table>_checked`: every row, and in `breaks` the
-filters it breaks. The row view is the server's: it goes when its table or
-output goes, so do not name a check of your own `<name>_checked`.
+filter or a key stated has a row view, `<schema>._rows.<table>`: every row, in `breaks` the
+filters it breaks and in `left_out` those of them that leave the row out of an output.
+
+A filter that finds a row has detected something; it has not judged it. By itself it
+marks the row and the row passes on: a marked row may be a fault, a case the rule did
+not foresee, or a rule that is wrong. Which of these it is, is found by looking at rows
+the rule finds beside rows it does not, and what is done about it is the owner's to
+decide. Where the decision is that such rows do not belong in an output, state it where
+the rule is stated, with the decision it rests on: `"leave_out": ["minimum"]` on the
+column names its filters, `"leave_out": ["key"]` on the table the rows whose key repeats.
+
+The part `_rows` is the server's, made with the schema. A row view is written when a
+first rule is stated on its table, written anew when a rule changes, and goes when its
+table or output goes.
 
 ```sql read
-SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
+SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
 ```
 
 ### The row view of a table
 
 ```sql read
-SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._checks.<table>_checked GROUP BY 1;
-FROM <source>._checks.<table>_checked WHERE len(breaks) > 0 LIMIT 20;
+SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
+FROM <source>._rows.<table> WHERE len(breaks) > 0 LIMIT 20;
 ```
 
 A limit you chose is still yours: the row view shows that a value lies outside it, not
@@ -299,27 +255,42 @@ that the limit is right. A date is not a code: do not list its values as allowed
 A check is a view in `_checks` whose rows are what is wrong, with a `check` comment. Run
 its query in a `read` before you add it.
 
+One check is one rule on one table or one output. The same rule on a second table is a
+second check: each is red or green by itself, counts by itself in the contract's state,
+and names the one table whose owner has to act. A rule between two tables (a
+relationship, a total against its source) reads those two. Do not stack tables with
+`UNION ALL` to make one check of many: such a check is red for all of them when one
+breaks, and nobody can tell from it which.
+
 ```sql
 CREATE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
 COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in words>", "severity": "major", "dimension": "completeness"}}';
 ```
 
 `dimension` is what the check measures: `uniqueness`, `completeness`, `conformity`,
-`consistency`, `accuracy`, `timeliness` or `coverage`. `gloss.check_state` gives it, so
+`consistency`, `accuracy`, `timeliness` or `coverage`. `gloss.checks('<contract>')` gives it, so
 a contract's quality can be read dimension by dimension.
 
 ## 6. A contract
 
 ```sql
-INSERT INTO gloss.schema_comment VALUES ('<contract>', '{"purpose": "<what it is for>", "owner": "<owner>"}');
 CREATE SCHEMA <contract>; CREATE SCHEMA <contract>._checks;
+INSERT INTO <contract>._gloss.schema_comment VALUES ('{"purpose": "<what it is for>", "owner": "<owner>"}');
 CREATE VIEW <contract>.<output> AS SELECT <key>, <column> FROM <source>.<table>;
 COMMENT ON VIEW <contract>.<output> IS '{"grain": "<what one row is>", "key": ["<key>"]}';
 COMMENT ON COLUMN <contract>.<output>.<column> IS '{"description": "<what it means>", "required": true}';
 ```
 
-To pass on only rows that break no filter of the source, read its row view:
-`FROM <source>._checks.<table>_checked WHERE len(breaks) = 0`.
+An output that leaves out what was decided to be left out reads the row view,
+`FROM <source>._rows.<table> WHERE len(left_out) = 0`, and what it left out
+is counted by rule, each with the decision behind it:
+
+```sql read
+SELECT unnest(left_out) AS rule, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
+```
+
+A row an output loses any other way, in a `WHERE` of its own or a join, is counted
+nowhere: a check that sets the output's rows and sums against the source's finds it.
 
 ## 7. The state is a query
 
@@ -331,47 +302,63 @@ SELECT count(*) AS rows_found FROM <source>._checks.<check>;
 SELECT count(*) AS rows_found FROM <source>._checks.<check> AT (VERSION => <snapshot_id>);
 ```
 
-A row view (`…_checked`) as of a snapshot gives the filters stated then on the rows of
+A row view (`<schema>._rows.<table>`) as of a snapshot gives the filters stated then on the rows of
 then.
 
 The answer to a `write` is `{snapshot_id, rows_changed, state_after_call,
 failed_after_call}`. `rows_changed` names each statement that changed rows, by its number
 from 1. The server's work after a call (a load, a row view) commits snapshots of its own,
 author `server`, so the ids of your calls are not consecutive. `state_after_call` is the state, computed now, of what the call
-touched:
+changed. What is run follows from that: rows of a table changed, so its filters and the
+checks that read it are run; a check was made, so that check is run; another view was
+made or a fact stated, so no data is read:
 
 - `load_changed`: for each table of a source you asked a load for, the rows that came,
   went and changed, the columns in which the changed rows differ, and `read`: the
   statement that sets the rows that came against the rows that stood (below).
+  `rows_rejected`: the lines the reader left out, where the build view reads with
+  `store_rejects = true`; `gloss.rejected('<source>')` lists them.
   A table whose delivery changed nothing is listed with zeros. A load that lists no
   table at all read no file: the schema you named is no source (names are compared
   as written, `'R'` is not `r`), or it has no build view.
-- `tables`: for each table and output the call touched, its `rows` and how many
-  `filters_stated` it has, or the engine's error when it cannot be read to the end. A
-  load's tables are here with the rows it loaded.
-- `checks`: for each check the call made or that names a table it touched, the rows it
-  finds, or the engine's error.
-- `filters_broken`: per table and filter, the rows that break it. A table with filters
+- `tables`: for each table whose rows the call changed, its `rows` and how many
+  `filters_stated` it has. A load's tables are here where the delivery changed a row.
+  Each output above such a table is here too, read to the end: its `rows`, or the
+  engine's `error` where a value of the new rows cannot be computed (a text that is
+  no date). The engine still accepts such a view, so it is not in `views_broken`.
+- `checks`: for each check the call made or replaced, and each check that reads a
+  table whose rows it changed or a view it replaced, through any views between: the rows it finds, or the
+  engine's error. A view is not read when you make it: read it, or wait for the
+  next load, which does.
+- `filters_broken`: per table and filter, the rows that break it: where rows changed,
+  where you replaced the output, and where you stated a filter or a key. A table with filters
   stated and no entry here holds them all. A stated `key` is watched like a filter, on
   a table and on an output: `key: repeats` counts the rows whose key another row has.
-- `facts_not_understood`: a property that is not in `gloss.property`, or a value of
+- `facts_not_understood`: a property that is not in `gloss.vocabulary`, or a value of
   another type than the property takes.
-- `views_broken`: each view above what the call touched that the engine no longer
-  accepts, with the engine's error.
+- `views_broken`: each view the call made or changed, and each view above something it
+  changed, that the engine no longer accepts, with the engine's error.
 
 Read the rest when you need it. The columns of each read:
 
 | Read | Columns |
 |---|---|
-| `gloss.fact_now`: every fact as it stands | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason` |
-| `gloss.term`: a contract's facts and what each rests on | `schema_name, object_name, column_name, property, value, author, reason, decision, basis` |
-| `gloss.check_state`: every check and the query that gives its state | `schema_name, part, object_name, rule, severity, sql` |
-| `gloss.build_state`: is what the server built for a source or contract up to date (`changed_snapshot_id` is the last change only while it is not) | `schema_name, built_snapshot_id, changed_snapshot_id, up_to_date, reads_out_of_date` |
-| `gloss.column_gone`: views that name a dropped or renamed column of what they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
-| `gloss.fact_shape`: facts that are not understood | `schema_name, part, object_name, column_name, property, value, author, problem` |
-| `gloss.contract_state`: how each contract stands | `schema_name, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
-| `gloss.odcs`: each contract as an Open Data Contract Standard document | `schema_name, document` |
-| `gloss.reads`: what a view reads, through every view between | `schema_name, part, object_name, in_schema, in_part, in_object` |
+| `gloss.schemas`: every schema by its parts: a source or contract has `part` `''` | `schema_id, schema_name, part` |
+| `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
+| `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
+| `gloss.facts('<schema>')`: every fact of a source or contract as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: it is a stated filter and the row view marks what breaks it. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
+| `gloss.checks('<schema>')`: every check of a source or contract and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
+| `gloss.broken_views('<schema>')`: the views of a source or contract that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
+| `gloss.contract('<contract>')`: how a contract stands. `status` is `active` where a person stated `"status": "active"` on the contract and it still stands, else `draft`; what an agent states there does not count, and a delivery never changes it. `accepted_by` is that person. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
+| `gloss.odcs('<contract>')`: a contract as an Open Data Contract Standard document | `schema_name, document` |
+| `gloss.open_questions('<schema>')`: the questions of a source or contract nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
+| `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or contract; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
+| `gloss.rejected('<source>')`: the lines of its files the newest load of each build view left out, as they stood in the file, with the engine's reason. Every load's lines are in `<source>._gloss.rejected`, by `built_snapshot_id` | `schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id` |
+| `gloss.upstream('<schema>', '<view>')`: everything a view reads, through every view between, down to the tables; `distance` 1 is what its text names. For a view in a part add `of_part := '_checks'` | `schema_name, part, object_name, kind, distance, object_id` |
+| `gloss.downstream('<schema>', '<table or view>')`: everything that reads it, through every view between | `schema_name, part, object_name, kind, distance, object_id` |
+| `gloss.unspecified('<schema>')`: what of the model nobody stated yet | `schema_name, object_name, column_name, property` |
+| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row that names a view with an empty `in_column` ends there: at constants written into that view, or at a build view that reads a file. A row with `basis` `not read` names a view on the way with a place in its query that is not followed to a table, the place in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, distance` |
+| `gloss.column_impact('<schema>', '<table>', '<column>')`: what rests on a column of a table, or of a view of constants: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`); `basis` `not read`, once per view: a view above with a place not followed to a table | `schema_name, part, object_name, column_name, basis, distance` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 
 Reads on a table, for measuring before you assume. Each takes a table by its name in
@@ -382,7 +369,7 @@ quotes and a column by its name.
 | `gloss.value_overlap('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | how far two columns hold the same values: `a_values`, `b_values`, `shared_values`, `a_rows_outside`, a few values of each side alone, and the most rows one value has on each side (`a_most_rows_per_value`, `b_most_rows_per_value`): 1 and 1 is one to one, 1 and more is one to many, more on both is many to many |
 | `gloss.orphans('<schema>.<table>', <column>, '<schema>.<table>', <column>)` | the values of the first column the second does not hold, with their rows |
 | `gloss.key_candidate('<schema>.<table>')` | the columns filled in every row with no value twice |
-| `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns in brackets |
+| `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns as a row, `(<column>, <column>)` |
 | `gloss.load_change('<schema>.<table>', <from snapshot>, <to snapshot>)` | what a load brought, against what stood: see below |
 | `gloss.text_shape('<schema>.<table>')` | per text column: how many values read as empty, as a number, as a date by family of formats, and the commonest shapes of the rest |
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
@@ -414,29 +401,68 @@ nothing: state what the column is. `before` and `in_what_came` hold the two side
 No line is marked as wrong: you judge. It does not show rows that should have come
 and did not, a change in one part of a table, or what needs two columns or two tables.
 
-`part` is `''`, `_build` or `_checks`. A comment on a schema goes into
-`gloss.schema_comment` (`schema_name, comment`): the engine takes no `COMMENT ON SCHEMA`.
-That table keeps every comment a schema ever had; the one that holds is the latest, and
-`gloss.fact_now` and `gloss.term` show only that one. Read a schema's facts there.
+`part` is `''`, `_build`, `_checks`, `_rows` or `_gloss`. A comment on a schema goes into
+`<schema>._gloss.schema_comment` (`comment`): the engine takes no `COMMENT ON SCHEMA`.
+That table keeps every comment the schema ever had; the one that holds is the latest, and
+`gloss.facts('<schema>')` shows only that one, with `object_name` `''`. Read a schema's
+facts there. The reads that take a name read only that source or contract; the name is
+written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.fact_now; FROM gloss.term; FROM gloss.check_state; FROM gloss.build_state; FROM gloss.column_gone;
-FROM gloss.fact_shape; FROM gloss.contract_state; FROM gloss.odcs; FROM gloss.reads;
+FROM gloss.facts('<source>'); FROM gloss.facts('<contract>') WHERE NOT decided AND NOT measured; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
+FROM gloss.contract('<contract>'); FROM gloss.odcs('<contract>');
+FROM gloss.checks('<contract>'); FROM gloss.broken_views('<contract>'); FROM gloss.unspecified('<contract>');
+FROM gloss.upstream('<contract>', '<output>'); FROM gloss.downstream('<source>', '<table>');
+FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND part = '' AND object_name = '<table>';
+FROM gloss.column_lineage('<contract>', '<output>'); FROM gloss.column_impact('<source>', '<table>', '<column>');
+SELECT schema_name FROM gloss.schemas WHERE part = '' AND schema_name NOT IN ('gloss', 'main');
 SELECT snapshot_id, snapshot_time, author, commit_message, changes FROM lake.snapshots();
 ```
 
 ## 8. What only a person knows
 
 Do not guess what only a person knows. Write a question, state what you assume
-meanwhile, and go on. The `ask` tool puts the open questions before the person.
+meanwhile, and go on. The `ask` tool puts the open questions of one source or contract
+before the person: it takes the `schema`. For a contract it also shows them how it
+stands, so that they can accept it.
 
 ```sql
-INSERT INTO gloss.question (question_id, subjects, question, evidence)
+INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)
 VALUES ('<question id>', [['<source>', '<table>', '<column>']], '<the question, for a person>', '<what you saw in the data>');
 ```
 
-A person's answer is a row in `gloss.decision`. A fact that rests on it names it:
-`"decision": "<question id>"`.
+A question carries what you propose, so the person answers by confirming or changing it, not by writing.
+
+- **An output and its columns** (`proposal`): the view's name. The card shows the view as it stands with what is
+  stated on it and on each column; the owner keeps, renames or leaves out each column, remarks on it and says what is
+  missing. `subjects` lists everything put before them: the output and each column. A column they saw and left as it
+  was is folded away when the output comes back: so state the same thing the same way in every output, and after a
+  correction put an output back once.
+- **A choice, a value, a yes or no** (`form`): a JSON Schema object. A choice is a string with `enum`, several
+  choices an array whose `items` have `enum`, a yes or no a `boolean`, a value a `string` or `number`. Your reading
+  is the field's `default`.
+
+```sql
+INSERT INTO <contract>._gloss.question (question_id, subjects, question, proposal)
+VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the output you need?>', '<contract>.<output>');
+INSERT INTO <contract>._gloss.question (question_id, subjects, question, evidence, form)
+VALUES ('<question id> term', [['<contract>', '<output>', '<column>']], '<Which reading is meant?>', '<what you saw, with counts>',
+  '{"type": "object", "properties": {"reading": {"type": "string", "enum": ["<one>", "<other>"], "title": "<the term>", "default": "<one>"}}, "required": ["reading"]}');
+```
+
+In a decision, `answer` is what they chose, `value` holds the fields of the form or what they changed in the
+output, `note` what they wrote beside it:
+
+```sql read
+SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
+FROM <contract>._gloss.decision d JOIN <contract>._gloss.question q USING (question_id);
+```
+
+A question is asked in the source or contract it is about, and is decided there. What
+concerns two of them is two questions, one in each: each has its own owner.
+
+A person's answer is a row in `<source>._gloss.decision`. A fact that rests on it names
+it: `"decision": "<question id>"`.
 
 A question can come from anyone, not only from the agent that builds. Someone who reads
 an output and doubts a figure raises the same kind of question, with the rows that
@@ -446,13 +472,105 @@ changes, or the data was at fault.
 
 Who cannot decide a question says so in a remark, and the question stays open for the
 next person: "I do not know", "not mine, ask whoever keeps the source", a hint.
-`gloss.question_open` shows each open question with its `remarks` and who made them.
+`gloss.open_questions('<source>')` shows the open questions of a source or contract, each
+with its `remarks` and who made them.
 
 ```sql
-INSERT INTO gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
+INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say without deciding it>');
 ```
 
 ```sql read
-FROM gloss.question_open;
-SELECT question_id, answer, note, value FROM gloss.decision;
+FROM gloss.open_questions('<source>');
+SELECT question_id, answer, note, value FROM <source>._gloss.decision;
 ```
+
+## 9. Lineage, column by column
+
+### Where a figure comes from: `gloss.column_lineage`
+
+The question: which columns of which source tables is this output column made from,
+and which columns decide whether a row is in the output at all?
+
+```sql read
+SELECT column_name, basis, in_schema, in_object, in_column, distance
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis <> 'not read' ORDER BY column_name, basis, distance;
+```
+
+One row is one place an output column ends at: a column of a table, or a view that makes the value itself:
+
+- `basis` `value`: the column is in the expression that makes the output column,
+  through every view between. That is wider than "is copied": a column a `CASE`
+  tests is listed beside the one it returns. Several rows for one output column mean
+  an expression over several columns, or the same figure taken from several systems.
+  The lineage says which columns to look at; what is done with them is in the view's
+  query (`duckdb_views()`, `sql`).
+- `basis` `rows`, with `column_name` empty: the column is in no output value, and
+  decides which rows the output has: a join, a filter or a group, of the output or of
+  a view it reads. A wrong value there loses or doubles rows, and no figure looks wrong.
+- `in_object` a view and `in_column` empty: constants written into that view (rates,
+  a code mapping). A source like any other, without a table: read it in the view's
+  query, and ask who keeps it current. Or a build view that reads a file, where an
+  output reads the build view and not its table: the column comes from the file.
+- `distance`: 1 for a table the output names itself, one more for each view between; the same count as in `gloss.upstream`.
+
+For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
+the load says the file.
+
+**Is the lineage whole?** Rows with `basis` `not read` name a view on the way
+(`in_object`) and a place in its query that is not followed to a table, in
+`in_column`: `filter on f`, `join on d`, the name being the one the query uses there.
+It is mostly a join or filter inside one branch of a `UNION` that names its table by
+an alias. No such row: every source is listed. Otherwise read that place in the
+view's query and add what it names by hand.
+
+```sql read
+SELECT DISTINCT in_schema, in_part, in_object, in_column AS place
+FROM gloss.column_lineage('<contract>', '<output>') WHERE basis = 'not read';
+```
+
+### What rests on a column: `gloss.column_impact`
+
+The same graph from the other end. The question: if this column of a source table is
+wrong, changes its meaning or goes, which output columns carry it, which views get
+other rows, and which checks watch it?
+
+```sql read
+SELECT schema_name, part, object_name, column_name, basis, distance
+FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY distance;
+```
+
+One row is one view above the table: with `basis` `value` the column of it that is
+made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
+and with it everything that view feeds. `part` `_checks` are checks, `part` `_rows` row views:
+those rows say what watches the column. No row for an output means it does not
+depend on the column, as far as the lineage is whole: a row with `basis` `not read`
+names, once, a view above the table that has a place not followed to a table. Whether
+that view depends on your column is in its query; the row is about the view, and is
+the same for every column of the table. The same read answers for a column of a view
+of constants: what is made from this rate.
+
+The checks that watch it, and the facts stated on what is made from it:
+
+```sql read
+SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
+FROM gloss.checks('<contract>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
+SELECT f.object_name, f.column_name, f.property, f.value, f.decided, f.measured
+FROM gloss.facts('<contract>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
+  ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
+WHERE i.basis = 'value';
+```
+
+That a check reads the column does not mean it would notice a change to it. What a
+check tests is its view's query; `sql` of `gloss.checks` only counts the rows it finds:
+
+```sql read
+SELECT view_name, sql FROM duckdb_views() WHERE schema_name = '_checks' AND view_name = '<check>';
+```
+
+A table, view or column the lake does not have is an error that names it. No row
+therefore means what it says: nothing above the table carries the column.
+
+What a view does with a column is in its query: read it. A number or a
+condition written there and stated nowhere is a rule nobody stated; say
+so.

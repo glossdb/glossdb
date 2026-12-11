@@ -1,12 +1,13 @@
 ---
 name: supply-chain
-description: Supply chain and operations for a small or mid-sized company - items, sites, stock, orders, deliveries and plans, the figures planners and controllers read, the rules that always hold, and the definitions to settle with them. Use beside practice when the sources are ERP, warehouse or planning data, or to hold an existing contract against what supply chain expects.
+description: Supply chain and operations for a small or mid-sized company - items, sites, stock, orders, deliveries and plans, the figures planners and controllers read, the rules that always hold, and the definitions to settle with them. Use beside explore, agree and build when the sources are ERP, warehouse or planning data, or to hold an existing contract against what supply chain expects.
 ---
 
 # Supply chain
 
 For data whose readers plan and control the flow of goods: purchasing, stock,
-production, delivery. It adds the business to `skill://practice/SKILL.md`: what the
+production, delivery. It adds the business to the skills `explore`,
+`agree` and `build`: what the
 tables usually are, what must hold, and which words mean two things. The company's
 own definitions are the owner's.
 
@@ -95,6 +96,6 @@ or a stock figure without its additivity is a fact to state. Change nothing the
 owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, basis FROM gloss.term WHERE schema_name = '<contract>';
-SELECT object_name, rule, severity, dimension FROM gloss.check_state WHERE schema_name = '<contract>';
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, rule, severity, dimension FROM gloss.checks('<contract>');
 ```

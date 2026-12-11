@@ -11,17 +11,32 @@ pub struct Scratch {
     pub dir: tempfile::TempDir,
 }
 
-pub fn lake() -> Scratch {
-    let dir = tempfile::tempdir().unwrap();
-    let limits = Limits {
+/// The limits of a test's server, with the seconds a call may take.
+pub fn limits(deadline: u64) -> Limits {
+    Limits {
         connections: 4,
         wait: Duration::from_secs(5),
-        deadline: Duration::from_secs(120),
+        deadline: Duration::from_secs(deadline),
         answer_rows: 1000,
         answer_chars: 60_000,
-    };
-    let catalog = dir.path().join("catalog.ducklake").display().to_string();
-    let data = dir.path().join("data/").display().to_string();
+    }
+}
+
+/// Where a lake in this folder has its catalog and its data.
+pub fn paths(dir: &tempfile::TempDir) -> (String, String) {
+    (
+        dir.path().join("catalog.ducklake").display().to_string(),
+        dir.path().join("data/").display().to_string(),
+    )
+}
+
+pub fn lake() -> Scratch {
+    lake_with(limits(120))
+}
+
+pub fn lake_with(limits: Limits) -> Scratch {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, data) = paths(&dir);
     Scratch {
         lake: Lake::open(&catalog, &data, limits).unwrap(),
         dir,
@@ -55,21 +70,46 @@ impl Scratch {
 
     /// A source `s` whose file fills the table `s.t` (k, n, v) by the key `k`, loaded once.
     pub async fn source(&self) -> Answer {
-        let file = self.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
-        self.write("agent:a", "a source is set up", &format!(
-            "INSERT INTO gloss.schema_comment VALUES ('s', '{{\"source\": {{\"location\": \"here\", \"delivery\": \"full\"}}, \"owner\": \"p\"}}');
-             CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE SCHEMA s._checks;
-             CREATE VIEW s._build.t AS FROM read_csv('{file}');
-             COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\"]}}';
-             INSERT INTO gloss.load VALUES ('s', 'first')")).await.unwrap()
+        self.source_of("s", "t", "full", &["k"], "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n")
+            .await
     }
 
+    /// A delivery for `s.t`: its file as it is now, and a load asked for.
     pub async fn load(&self, text: &str) -> Answer {
-        self.file("t.csv", text);
+        self.deliver("s", "t", text).await
+    }
+
+    /// A source whose file `<table>.csv` fills `<schema>.<table>` by the key, as a delivery of the kind named,
+    /// loaded once. Without a key none is stated.
+    pub async fn source_of(
+        &self,
+        schema: &str,
+        table: &str,
+        delivery: &str,
+        key: &[&str],
+        text: &str,
+    ) -> Answer {
+        let file = self.file(&format!("{table}.csv"), text);
+        let key = match key {
+            [] => String::new(),
+            names => format!(", \"key\": [\"{}\"]", names.join("\", \"")),
+        };
+        self.write("agent:a", "a source is set up", &format!(
+            "CREATE SCHEMA {schema};
+             INSERT INTO {schema}._gloss.schema_comment VALUES ('{{\"source\": {{\"location\": \"here\", \"delivery\": \"{delivery}\"}}, \"owner\": \"p\"}}');
+             CREATE SCHEMA {schema}._build; CREATE SCHEMA {schema}._checks;
+             CREATE VIEW {schema}._build.{table} AS FROM read_csv('{file}');
+             COMMENT ON VIEW {schema}._build.{table} IS '{{\"table\": [\"{schema}\", \"{table}\"]{key}}}';
+             INSERT INTO {schema}._gloss.load VALUES ('first')")).await.unwrap()
+    }
+
+    /// A delivery for `<schema>.<table>`: its file as it is now, and a load asked for by a person.
+    pub async fn deliver(&self, schema: &str, table: &str, text: &str) -> Answer {
+        self.file(&format!("{table}.csv"), text);
         self.write(
             "person:p",
             "a delivery",
-            "INSERT INTO gloss.load VALUES ('s', 'again')",
+            &format!("INSERT INTO {schema}._gloss.load VALUES ('again')"),
         )
         .await
         .unwrap()

@@ -131,7 +131,7 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
     let skills = Arc::new(glossdb_server::skills::catalog(&laid_out, &flags.skills)?);
     let app = router(Arc::clone(&lake), skills, allowed_hosts);
     let listener = tokio::net::TcpListener::bind(&flags.addr).await?;
-    tracing::info!(addr = %flags.addr, "glossdb listening: /mcp, /read, /write, /card/ask");
+    tracing::info!(addr = %flags.addr, "glossdb listening: /mcp, /read, /write, /<schema>/ask");
     axum::serve(listener, app)
         .with_graceful_shutdown(asked_to_stop())
         .await?;

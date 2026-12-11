@@ -84,6 +84,8 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
   const count = document.getElementById("count");
   const tell = document.getElementById("tell");
   let told = false;
+  // the source or contract whose questions are shown: the page's own, or the one the agent's call named
+  let schema = globalThis.CARD_SCHEMA ?? null;
 
   // the card's own tool, which the model is not offered. It works as a
   // route does: a path, GET to read it and POST to send it a form; the
@@ -121,8 +123,9 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     const open = main.querySelectorAll("article[data-open]").length;
     const done = main.querySelectorAll("article.done[data-now]").length;
     count.textContent = open ? `${open} open` : (main.children.length ? "All answered" : "");
-    tell.hidden = done === 0 || told;
-    if (open === 0 && done > 0 && !told) say();
+    const accepted = main.querySelectorAll("article[data-accepted]").length;
+    tell.hidden = (done === 0 && accepted === 0) || told;
+    if (open === 0 && (done > 0 || accepted > 0) && !told) say();
   }
 
   // the person's turn is over: one line into the conversation
@@ -133,17 +136,22 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     const corrected = done.filter((a) => "differs" in a.dataset).length;
     const unknown = done.filter((a) => "unknown" in a.dataset).length;
     const open = main.querySelectorAll("article[data-open]").length;
-    const text = `I answered ${done.length - unknown} of your questions in the card` +
+    const accepted = main.querySelectorAll("article[data-accepted]").length;
+    const answered = done.length === 0 ? "" :
+      `I answered ${done.length - unknown} of your questions in the card` +
       (corrected ? `, ${corrected} not as you assumed` : "") +
       (unknown ? `; ${unknown} I don't know` : "") +
       (open ? `; ${open} stay open` : "") +
-      ". Read my decisions in gloss.decision and go on.";
+      `. Read my decisions in ${schema}._gloss.decision and go on.`;
+    const text = [answered, accepted ? `I accepted the contract: gloss.contract('${schema}') shows it as active.` : ""]
+      .filter(Boolean).join(" ");
     app.sendMessage({ role: "user", content: [{ type: "text", text }] });
   }
   tell.addEventListener("click", say);
 
   async function load() {
-    main.innerHTML = await card("ask", "GET", {});
+    if (!schema) return;
+    main.innerHTML = await card(`${schema}/ask`, "GET", {});
     state();
   }
 
@@ -152,6 +160,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
     if (ctx?.styles?.variables && applyHostStyleVariables) applyHostStyleVariables(ctx.styles.variables);
   }
   app.onhostcontextchanged = host;
+  app.ontoolinput = (input) => { schema = input?.arguments?.schema ?? schema; };
   app.ontoolresult = () => { told = false; load(); };
   await app.connect();
   host(app.getHostContext?.());

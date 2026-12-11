@@ -19,17 +19,12 @@ use glossdb_core::Lake;
 
 use crate::{Caller, card, wire};
 
-/// The page an agent reads first.
+/// What an agent looks things up in: a resource, not a skill.
 pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
 pub const REFERENCE: &str = include_str!("reference.md");
 
-const INSTRUCTIONS: &str = "A DuckDB lake (DuckLake) behind two tools: `read` and `write`. Write DuckDB \
-SQL as you know it. A `write` is one transaction and says why; who and why go into the lake's history. \
-Nothing is refused but what the engine itself refuses: what is wrong shows in the answer, as the state \
-of what the call touched. A comment is a JSON object of stated facts. A top-level schema is a source \
-or a data contract; a source's files are read on a load. Read `doc://glossdb/reference.md` before the \
-first write: it is short. The server's skills say how to do one job here; where your client does not \
-list them as skills, read `skill://<name>/SKILL.md` as a resource.";
+/// What every client loads in every session. Claude Code cuts it at 4,096 characters.
+const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 pub struct LakeMcp {
     lake: Arc<Lake>,
@@ -68,12 +63,12 @@ fn sql_tools() -> Vec<Tool> {
          all, with who called and `reason` in the lake's history. The answer is `{snapshot_id, \
          rows_changed, state_after_call, failed_after_call}`. `state_after_call` is the state, \
          computed now, of what the call touched: `load_changed` (per table of a loaded source the \
-         rows that came, went and changed, and the read that sets what came against what \
-         stood), `tables` (the rows of each table and output, and \
+         rows that came, went and changed, the lines its reader rejected, and the read that sets what \
+         came against what stood), `tables` (the rows of each table and output, and \
          how many filters are stated on it), `checks` (rows each check finds, or the engine's \
-         error), `filters_broken` (rows that break a stated filter; a table with filters stated \
-         and none here holds them all), `facts_not_understood` (a \
-         comment's property or value the property list does not know), `views_broken` (views the \
+         error), `filters_broken` (rows that break a stated filter, and whether it leaves them out of an \
+         output; a table with filters stated and none here holds them all), `facts_not_understood` (a \
+         comment's property or value the vocabulary does not know), `views_broken` (views the \
          engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
          answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \
          `statement`: change the statement; `busy`: send it again.",
@@ -104,11 +99,11 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 /// a card itself calls. A host shows the card named in `_meta` beside
 /// the conversation; the card's own tools are not offered to the model.
 fn card_tools() -> Vec<Tool> {
-    let none = || object(serde_json::json!({ "type": "object", "properties": {} }));
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions before the person, as a card in the conversation. Write the \
-         questions into `gloss.question` first, then call this. A question has its `subjects`, \
+        "Put the open questions of one source or contract before the person, as a card in the \
+         conversation. Write the questions into `<schema>._gloss.question` first, then call this \
+         with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
          MCP describes the form of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \
          \"string\", \"title\": \"…\", \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": \
@@ -120,12 +115,16 @@ fn card_tools() -> Vec<Tool> {
          on each column and says what is missing. Use it for an output and its columns; it needs \
          no form. (3) Neither: the person answers in their own words. Every question lets the \
          person write a remark or say that they do not know, so add no field for that. Write \
-         for a person: no ids. Each answer is their decision in `gloss.decision`: `value` \
+         for a person: no ids. Each answer is their decision in `<schema>._gloss.decision`: `value` \
          holds the fields as JSON, or for a proposal what they changed (`drop`, `rename`, \
          `notes`, `missing`); `note` what they wrote beside or in place of that. After the \
          call, end your turn: the person's next message says that they answered. Then read \
-         `gloss.decision` and go on.",
-        none(),
+         `<schema>._gloss.decision` and go on.",
+        object(serde_json::json!({
+            "type": "object",
+            "properties": { "schema": { "type": "string", "description": "The source or contract whose open questions are shown." } },
+            "required": ["schema"]
+        })),
     );
     ask.meta = Some(MetaObject(object(serde_json::json!({
         "ui": { "resourceUri": card::ASK_URI },
@@ -163,26 +162,48 @@ impl LakeMcp {
         let arguments = request.arguments.as_ref().unwrap_or(&none);
         let name: &str = &request.name;
         Some(match name {
-            card::ASK => match card::open_count(&self.lake, &person).await {
-                Ok(0) => CallToolResult::success(vec![ContentBlock::text(
-                    "No question is open. Write the questions into gloss.question first.",
-                )]),
-                Ok(open) => match card::unreadable(&self.lake, &person).await {
-                    Ok(unreadable) if !unreadable.is_empty() => {
-                        CallToolResult::error(vec![ContentBlock::text(format!(
-                            "The card cannot show these as written. Write them again:\n{}",
-                            unreadable.join("\n")
-                        ))])
-                    }
-                    _ => CallToolResult::success(vec![ContentBlock::text(format!(
-                        "{open} open questions are before the person in a card. End your turn and \
-                     wait for their message; then read gloss.decision. Where nobody is there to \
-                     answer now, go on with what you stated as your assumption: the questions \
-                     wait in the lake for whoever decides them, and your report names them."
-                    ))]),
-                },
-                Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
-            },
+            card::ASK => {
+                let Some(schema) = arguments.get("schema").and_then(|v| v.as_str()) else {
+                    return Some(CallToolResult::error(vec![ContentBlock::text(
+                        "Say whose questions: `schema` names the source or contract.",
+                    )]));
+                };
+                match card::open_count(&self.lake, &person, schema).await {
+                    // nothing to answer: a contract its owner has not accepted as it stands is shown to accept
+                    Ok(0) => match card::contract(&self.lake, &person, schema).await {
+                        Ok(Some(c)) if c["status"] != "active" || c["changed_since"] != 0 => {
+                            CallToolResult::success(vec![ContentBlock::text(format!(
+                                "No question is open in {schema}. The contract is before its owner in a card, to \
+                                 accept as it stands. End your turn and wait for their message; `gloss.contract` \
+                                 then says whether it is active."
+                            ))])
+                        }
+                        _ => CallToolResult::success(vec![ContentBlock::text(format!(
+                            "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
+                        ))]),
+                    },
+                    Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
+                        Ok(unreadable) if !unreadable.is_empty() => {
+                            CallToolResult::error(vec![ContentBlock::text(format!(
+                                "The card cannot show these as written. Write them again:\n{}",
+                                unreadable.join("\n")
+                            ))])
+                        }
+                        _ => {
+                            // no structured part: a client hands its model that in place of the
+                            // text, and the card takes the schema from the call's arguments
+                            CallToolResult::success(vec![ContentBlock::text(format!(
+                                "{open} open questions of {schema} are before the person in a card. End your \
+                                 turn and wait for their message; then read {schema}._gloss.decision. Where \
+                                 nobody is there to answer now, go on with what you stated as your assumption: \
+                                 the questions wait in the lake for whoever decides them, and your report \
+                                 names them."
+                            ))])
+                        }
+                    },
+                    Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+                }
+            }
             card::CARD => {
                 let html = card::fragment(&self.lake, &person, arguments).await;
                 let mut result = CallToolResult::success(vec![ContentBlock::text("shown")]);
@@ -246,15 +267,15 @@ impl ServerHandler for LakeMcp {
     ) -> Result<ListResourcesResult, McpError> {
         let mut resources = vec![
             Resource::new(REFERENCE_URI, "reference")
-                .with_description("How this lake works: the rules, and the statement for each.")
+                .with_description(
+                    "To look up: each call and its answer, the layout, the vocabulary, every read with its columns.",
+                )
                 .with_mime_type("text/markdown")
                 .with_size(REFERENCE.len() as u64),
-        ];
-        resources.push(
             Resource::new(card::ASK_URI, "questions")
                 .with_description("The card a person answers the open questions in.")
                 .with_mime_type(card::APP_MIME),
-        );
+        ];
         resources.extend(self.skills.resources());
         Ok(ListResourcesResult {
             resources,
@@ -298,19 +319,18 @@ impl ServerHandler for LakeMcp {
             ])
             .into());
         }
-        if request.uri != REFERENCE_URI {
-            return self
-                .skills
-                .read_resource(&request.uri)
-                .map(Into::into)
-                .ok_or_else(|| {
-                    McpError::resource_not_found(format!("no resource at `{}`", request.uri), None)
-                });
+        if request.uri == REFERENCE_URI {
+            return Ok(ReadResourceResult::new(vec![
+                ResourceContents::text(REFERENCE, request.uri).with_mime_type("text/markdown"),
+            ])
+            .into());
         }
-        Ok(ReadResourceResult::new(vec![
-            ResourceContents::text(REFERENCE, request.uri).with_mime_type("text/markdown"),
-        ])
-        .into())
+        self.skills
+            .read_resource(&request.uri)
+            .map(Into::into)
+            .ok_or_else(|| {
+                McpError::resource_not_found(format!("no resource at `{}`", request.uri), None)
+            })
     }
 
     async fn call_tool(

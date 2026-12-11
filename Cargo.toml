@@ -43,9 +43,23 @@ opt-level = 3
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json, parquet and icu (time zones) extensions. The lake extension
-# (ducklake) is DuckDB's own loadable file. Nothing of ours is loaded
-# into the engine.
+# (ducklake) is DuckDB's own loadable file. No extension of ours is
+# loaded; the server registers its own functions in the engine when it
+# opens the lake (crates/engine/src/function.rs).
 duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet", "bundled-icu"] }
+# Reads a caller's statement at the door, in Rust, right after the engine ran it: the schema it made, and what a
+# view's query reads column by column. The same reading is the function `gloss_lineage` inside the engine.
+# `stacker`: its parser, its generator and one of its passes grow their stack where a thread's own is too small.
+# Other passes do not (tobilg/polyglot#602), so the door runs it on threads with a large stack: see rayon.
+# FIXME: for a few days from our fork: polyglot's main branch (0.14.6, not released on 9 December 2026) with
+# tobilg/polyglot#603 on top (stars over joins in brackets, DuckDB value lists, USING inside brackets), which
+# DuckLake's stored text of a view needs, and a function called by a qualified name read as a function (a row
+# view calls `gloss._lib.breaks_*`), and the analysis indexing a query's scopes once (branch
+# `analysis-shares-one-lineage-context`: a view of 200 `UNION ALL` branches took 27 GB to read, now 1.4 GB).
+# Back to the crates.io release once it has them.
+polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "aace54fd9b0b6229b3aa26cde6c2b9fb16618acc", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
+# The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
+rayon = "1.12"
 axum = "0.8"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
 minijinja = { version = "3.1", features = ["fuel", "serde"] }

@@ -37,12 +37,16 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<time>", "k"),
         ("<from>", "k"),
     ];
-    // the page first, then the skills in the order of the work
-    let skills = ["explore", "practice", "agree", "build", "reload", "audit"].map(|name| {
-        let path = format!(
-            "{}/../../skills/{name}/SKILL.md",
-            env!("CARGO_MANIFEST_DIR")
-        );
+    // the reference first, then the skills in the order of the work
+    let skills = [
+        "explore/SKILL.md",
+        "agree/SKILL.md",
+        "build/SKILL.md",
+        "reload/SKILL.md",
+        "audit/SKILL.md",
+    ]
+    .map(|file| {
+        let path = format!("{}/../../skills/{file}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).unwrap()
     });
     // and the kits, the skills of a line of business that a server may serve beside them

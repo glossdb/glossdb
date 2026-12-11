@@ -15,7 +15,7 @@ the lake and makes that work answerable:
 - **The model is stated too.** What one row is, whether a table is a
   fact or a dimension, which column is a measure, its unit and how it
   adds up, what an empty value means. An agent reads it before it sums
-  anything, and `gloss.not_stated` lists what nobody said yet.
+  anything, and `gloss.unspecified('<schema>')` lists what nobody said yet.
 - **What an agent works towards is a data contract**: a schema whose
   outputs are views, with their meaning, their rules and their owner,
   readable as a document of the Open Data Contract Standard.
@@ -26,8 +26,9 @@ the lake and makes that work answerable:
   the state, computed then, of what the call touched: what the checks
   find, the rows that break a filter, facts that are not understood,
   views the engine no longer accepts.
-- **Nothing is refused but what the engine refuses.** What is wrong
-  with the data or with a statement about it is shown, not blocked.
+- **Nothing is refused but what the engine refuses, and a view whose
+  lineage cannot be read.** What is wrong with the data or with a
+  statement about it is shown, not blocked.
 - **The state is a query.** No measurement is stored beside the data. A
   table, an output or a check is read now or as of an earlier snapshot.
 - **What only a person knows is a question.** An agent writes it into
@@ -68,18 +69,20 @@ claude mcp add --transport http glossdb http://127.0.0.1:8080/mcp
 ```
 
 The server has two tools for SQL, `read` and `write`, the tool `ask`
-that puts open questions before a person, and one page,
-`doc://glossdb/reference.md`
-([the same text](crates/server/src/reference.md)).
+that puts open questions before a person. Its instructions say how the
+lake works and who works in it.
 
-The page says how the lake works. How to do one job in it is a skill,
-served over MCP (the skills extension) and readable as a resource at
-`skill://<name>/SKILL.md`:
+How to do one job in it is a skill, served over MCP (the skills
+extension) and readable as a resource at `skill://<name>/SKILL.md`. A
+skill does not teach data engineering: it says where each part of the
+trade goes here and what the lake answers. What to look up (statements,
+reads, the answer's fields) is
+the resource [`doc://glossdb/reference.md`](crates/server/src/reference.md).
+The skills:
 
 | Skill | The job |
 |---|---|
 | [`explore`](skills/explore/SKILL.md) | look at sources and at what the lake holds, before building |
-| [`practice`](skills/practice/SKILL.md) | the data engineering itself, with statements that run: profiling, modelling, several sources, checks, deliveries |
 | [`agree`](skills/agree/SKILL.md) | a data contract with the owner of an output, before the build |
 | [`build`](skills/build/SKILL.md) | an output a person can sign and other agents answer from |
 | [`reload`](skills/reload/SKILL.md) | the next delivery: what it changed, whether it can be trusted |
@@ -96,27 +99,27 @@ be held against a contract that exists. Serve them with `--skills kits`.
 Statements go to `/read`, or to `/write` with the reason as `?reason=`:
 
 ```bash
-curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary 'FROM gloss.fact_now'
+curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.facts('<schema>')"
 ```
 
 What arrives here is recorded as a person's. On either interface a
 caller names itself in the header `x-glossdb-actor`; without sign-in
-that name is not verified. `/card/ask` is the card with the open
-questions, as a page.
+that name is not verified. `/<schema>/ask` is the card with the open
+questions of a source or contract, as a page.
 
 ## What the lake answers
 
 | Question | Read |
 |---|---|
-| Which facts are stated, by whom, why? | `gloss.fact_now` |
-| What of the model did nobody state yet? | `gloss.not_stated` |
+| Which facts are stated on a source or contract, by whom, why, and what does each rest on? | `gloss.facts('<schema>')` |
+| What of the model did nobody state yet? | `gloss.unspecified('<schema>')` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
-| What does each check find now, and which dimension of quality does it measure? | `gloss.check_state` gives its query |
-| Which rows break a stated filter? | `<schema>._checks.<table>_checked` |
-| What does a view read, through every view between? | `gloss.reads` |
-| Is a view built on a column that is gone? | `gloss.column_gone` |
-| How does a contract stand, and what is it as a document? | `gloss.contract_state`, `gloss.odcs` |
-| What waits for a person? | `gloss.question_open` |
+| What does each check find now, and which dimension of quality does it measure? | `gloss.checks('<schema>')` gives its query |
+| Which rows break a stated filter? | `<schema>._rows.<table>` |
+| What does a view read, and what reads a table, through every view between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
+| Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
+| How does a contract stand, and what is it as a document? | `gloss.contract('<contract>')`, `gloss.odcs('<contract>')` |
+| What waits for a person? | `gloss.open_questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout
@@ -125,7 +128,7 @@ questions, as a page.
   with five codes.
 - `crates/core`: a call, writing or reading; the server's work after a
   writing call; the answer. Its SQL is in `crates/core/sql`.
-- `crates/server`: MCP, HTTP, the cards, the page served to agents.
+- `crates/server`: MCP, HTTP, the cards, the instructions served to agents.
 - `skills/`: the skills served to agents. `kits/`: skills for a line
   of business, served with `--skills kits`.
 - `ARCHITECTURE.md`: the design and what was measured. `docs/`: what a

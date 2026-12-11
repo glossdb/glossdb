@@ -19,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod error;
+mod function;
+pub use function::{Row as FunctionRow, TextFunction};
 
 pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
@@ -36,6 +38,30 @@ pub struct Session {
     pub statements: std::cell::Cell<u32>,
 }
 
+/// A result's column names, each once, as the engine itself names them where a query is read as a table: a name
+/// the result has again gets behind it how many came before (`k`, `k_1`, `K_2`), so that a row keeps every column.
+/// A name is the same in any case, as it is to the engine.
+fn distinct(names: Vec<String>) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut taken = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let before = seen.entry(name.to_lowercase()).or_insert(0);
+            let mut given = match *before {
+                0 => name,
+                n => format!("{name}_{n}"),
+            };
+            *before += 1;
+            // a name made this way that the result already has moves on
+            while !taken.insert(given.to_lowercase()) {
+                given.push('_');
+            }
+            given
+        })
+        .collect()
+}
+
 /// One engine value as JSON, by the engine's type. What JSON has no type for is the engine's text.
 fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
     if v.is_null()? {
@@ -47,7 +73,16 @@ fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
         T::Boolean => Value::Bool(v.get::<bool>()?.ok_or_else(missing)?),
         T::BigInt => Value::from(v.get::<i64>()?.ok_or_else(missing)?),
         T::Integer => Value::from(v.get::<i32>()?.ok_or_else(missing)?),
-        T::Double => Value::from(v.get::<f64>()?.ok_or_else(missing)?),
+        // a number that is none (nan, inf) is the engine's text: JSON has no number for it
+        T::Double => {
+            let number = v.get::<f64>()?.ok_or_else(missing)?;
+            match serde_json::Number::from_f64(number) {
+                Some(number) => Value::Number(number),
+                None => Value::String(v.dbg_string()?),
+            }
+        }
+        // a decimal is the engine's text, digit for digit: a float would change the figure
+        T::Decimal => Value::String(v.dbg_string()?),
         T::Varchar => Value::String(v.get::<String>()?.ok_or_else(missing)?),
         T::List | T::Array => {
             Value::Array(v.children()?.iter().map(json).collect::<Result<_, _>>()?)
@@ -69,8 +104,7 @@ fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
         | T::UInteger
         | T::UBigInt
         | T::UHugeInt
-        | T::Float
-        | T::Decimal => {
+        | T::Float => {
             let text = v.dbg_string()?;
             let number = text
                 .parse::<i64>()
@@ -120,6 +154,14 @@ impl Session {
         Ok(self.query(sql, params)?.drain()?)
     }
 
+    /// Each statement of a file, in order.
+    pub fn script(&self, file: &str) -> Result<(), Error> {
+        for statement in self.conn.parse_inspect(file)? {
+            self.run(statement?.get_text()?, &[])?;
+        }
+        Ok(())
+    }
+
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
         let mut all = usize::MAX;
@@ -144,6 +186,7 @@ impl Session {
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect();
+            let names = distinct(names);
             let columns = (0..names.len())
                 .map(|i| chunk.get_vector_at::<Unknown>(i))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -207,11 +250,17 @@ pub struct Limits {
     pub answer_chars: usize,
 }
 
-/// What the server keeps in the lake for itself: a schema, and the SQL files that fill it once, in a new lake.
-/// The schema's name is the server's, not a caller's value.
+/// What the server keeps in the lake for itself: a schema, and what fills it once, in a new lake, in one
+/// transaction; and the functions it adds to the engine. The schema's name is the server's, not a caller's value.
 pub struct Own<'a> {
     pub schema: &'a str,
-    pub files: &'a [&'a str],
+    pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
+    /// The server's own functions inside the engine, registered each time the lake is opened.
+    pub functions: &'a [TextFunction],
+    /// Run each time the lake is opened: what the server keeps in memory beside the lake.
+    pub memory: &'a str,
+    /// Run last each time the lake is opened, the own schema being there: fills what is kept in memory.
+    pub ready: &'a dyn Fn(&Session) -> Result<(), Error>,
 }
 
 /// The instance drops before the environment: field order.
@@ -267,6 +316,10 @@ impl Db {
             &[],
         )?;
         session.run("USE lake", &[])?;
+        for function in own.functions {
+            function::register(&session.conn, function)?;
+        }
+        session.script(own.memory)?;
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
             "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",
@@ -283,17 +336,14 @@ impl Db {
                 &[],
             )?;
             session.run("BEGIN", &[])?;
-            for file in own.files {
-                for statement in session.conn.parse_inspect(file)? {
-                    session.run(statement?.get_text()?, &[])?;
-                }
-            }
+            (own.fill)(&session)?;
             session.run(
                 "CALL lake.set_commit_message('glossdb', 'a new lake gets the server''s own schema')",
                 &[],
             )?;
             session.run("COMMIT", &[])?;
         }
+        (own.ready)(&session)?;
         drop(session);
         Ok(Db {
             base: Arc::new(Base {

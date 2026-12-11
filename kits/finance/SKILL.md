@@ -1,12 +1,12 @@
 ---
 name: finance
-description: Finance and controlling for a small or mid-sized company - the ledger, receivables and payables, plan against actual, the figures a CFO and their controllers read, the rules that always hold, and the definitions to settle with them. Use beside practice when the sources are accounting or ERP data, or to hold an existing contract against what finance expects.
+description: Finance and controlling for a small or mid-sized company - the ledger, receivables and payables, plan against actual, the figures a CFO and their controllers read, the rules that always hold, and the definitions to settle with them. Use beside explore, agree and build when the sources are accounting or ERP data, or to hold an existing contract against what finance expects.
 ---
 
 # Finance
 
 For data whose readers are a CFO and their controllers. It adds the business to
-`skill://practice/SKILL.md`: what the tables usually are, what must hold, and which
+the skills `explore`, `agree` and `build`: what the tables usually are, what must hold, and which
 words mean two things. It names what to look for and to ask. It decides nothing: the
 company's own definitions are the owner's.
 
@@ -70,7 +70,7 @@ SELECT <period> AS period, sum(<measure>) AS should_be_zero FROM <source>.<table
 - Revenue and liabilities often carry a negative sign in the ledger (a credit).
   A report shows them positive. State where the sign turns (`derivation`).
 - Plan and actual are two facts at two grains. Aggregate each to the level where
-  they meet, then put them side by side (`practice`, the chasm trap).
+  they meet, then put them side by side (the chasm trap).
 
 ## What to take care of
 
@@ -89,6 +89,6 @@ owner, with the readings and what each does to a figure. A measure without its
 additivity or its sign is a fact to state. Change nothing the owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, basis FROM gloss.term WHERE schema_name = '<contract>';
-SELECT object_name, rule, severity, dimension FROM gloss.check_state WHERE schema_name = '<contract>';
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, rule, severity, dimension FROM gloss.checks('<contract>');
 ```

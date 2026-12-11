@@ -6,12 +6,8 @@ use std::path::{Path, PathBuf};
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// The core's skills, each by its name.
-const CORE: [(&str, &str); 6] = [
+const CORE: [(&str, &str); 5] = [
     ("explore", include_str!("../../../skills/explore/SKILL.md")),
-    (
-        "practice",
-        include_str!("../../../skills/practice/SKILL.md"),
-    ),
     ("agree", include_str!("../../../skills/agree/SKILL.md")),
     ("build", include_str!("../../../skills/build/SKILL.md")),
     ("reload", include_str!("../../../skills/reload/SKILL.md")),
@@ -86,14 +82,12 @@ mod tests {
         let core = catalog(&dir.path().join("a"), &[]).expect("the core's skills");
         assert_eq!(
             names(&core),
-            ["agree", "audit", "build", "explore", "practice", "reload"]
+            ["agree", "audit", "build", "explore", "reload"]
         );
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
         assert_eq!(
             names(&with),
-            [
-                "agree", "audit", "build", "explore", "extra", "practice", "reload"
-            ]
+            ["agree", "audit", "build", "explore", "extra", "reload"]
         );
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
     }

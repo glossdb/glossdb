@@ -1,12 +1,12 @@
 ---
 name: marketing
-description: Marketing and sales performance for a small or mid-sized company - spend, traffic, leads, orders and customers, the figures used to decide where the budget goes, the rules that always hold, and the definitions to settle. Use beside practice when the sources are ad platforms, web analytics, a CRM or a shop, or to hold an existing contract against what marketing expects.
+description: Marketing and sales performance for a small or mid-sized company - spend, traffic, leads, orders and customers, the figures used to decide where the budget goes, the rules that always hold, and the definitions to settle. Use beside explore, agree and build when the sources are ad platforms, web analytics, a CRM or a shop, or to hold an existing contract against what marketing expects.
 ---
 
 # Marketing
 
 For data used to decide where the marketing budget goes and whether it paid back. It
-adds the business to `skill://practice/SKILL.md`: what the tables usually are, what
+adds the business to the skills `explore`, `agree` and `build`: what the tables usually are, what
 must hold, and which words mean two things. The company's own definitions are the
 owner's.
 
@@ -101,6 +101,6 @@ additivity or its attribution rule is a fact to state. Change nothing the owner
 decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, basis FROM gloss.term WHERE schema_name = '<contract>';
-SELECT object_name, rule, severity, dimension FROM gloss.check_state WHERE schema_name = '<contract>';
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
+SELECT object_name, rule, severity, dimension FROM gloss.checks('<contract>');
 ```

@@ -2,6 +2,7 @@
 
 mod common;
 use common::lake;
+use glossdb_engine::Code;
 use glossdb_engine::Row;
 
 fn number(rows: &[Row], key: &str, name: &str, value: &str) -> Option<i64> {
@@ -28,47 +29,13 @@ async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_
     assert_eq!(state.filters_broken[0]["rows"], 1);
     // each row of the table with the filters it breaks, as a view
     let rows = l
-        .rows("SELECT k, len(breaks) AS n FROM s._checks.t_checked ORDER BY k")
+        .rows("SELECT k, len(breaks) AS n FROM s._rows.t ORDER BY k")
         .await;
     assert_eq!(
         rows.iter()
             .map(|r| r["n"].as_i64().unwrap())
             .collect::<Vec<_>>(),
         [0, 1, 0]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_with_the_checks_that_name_its_table() {
-    let l = lake();
-    l.source().await;
-    l.write("agent:a", "v is needed", "
-        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
-        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
-    let answer = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
-    let same = l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
-    // a delivery that changed no row still answers with the state of the source's tables
-    assert_eq!(
-        number(
-            &same.state_after_call.checks,
-            "check",
-            "v_missing",
-            "rows_found"
-        ),
-        Some(2),
-        "{:?}",
-        same.state_after_call
-    );
-    assert_eq!(
-        number(
-            &answer.state_after_call.checks,
-            "check",
-            "v_missing",
-            "rows_found"
-        ),
-        Some(2),
-        "{:?}",
-        answer.state_after_call
     );
 }
 
@@ -81,8 +48,8 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
             "agent:a",
             "an output",
             "
-        INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-        CREATE SCHEMA c; CREATE SCHEMA c._checks;
+        CREATE SCHEMA c;
+        INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE SCHEMA c._checks;
         CREATE VIEW c.out AS SELECT k, n, v FROM s.t;
         COMMENT ON VIEW c.out IS '{\"grain\": \"one k\", \"key\": [\"k\"]}';
         COMMENT ON COLUMN c.out.v IS '{\"required\": true}'",
@@ -99,13 +66,13 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
     // the load touched the source's table: the output above it is in the answer only if it broke
     assert!(loaded.state_after_call.views_broken.is_empty());
     assert_eq!(
-        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked")
+        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out")
             .await[0]["n"],
         0
     );
     // the row view as of the snapshot that wrote it: the filter of then on the rows of then
     let written = l.rows("SELECT max(snapshot_id) AS n FROM lake.snapshots() WHERE snapshot_id < (SELECT max(snapshot_id) FROM lake.snapshots() WHERE author = 'person:p')").await[0]["n"].as_i64().unwrap();
-    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._checks.out_checked AT (VERSION => {written})")).await[0]["n"], 1);
+    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out AT (VERSION => {written})")).await[0]["n"], 1);
     let missing = "SELECT count(*) AS n FROM c.out";
     assert_eq!(
         l.rows(&format!("{missing} WHERE v IS NULL")).await[0]["n"],
@@ -117,7 +84,7 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
         1
     );
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.contract_state WHERE schema_name = 'c'")
+        l.rows("SELECT count(*) AS n FROM gloss.contract('c')")
             .await[0]["n"],
         1
     );
@@ -151,7 +118,7 @@ async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_name
         broken.contains(&"c.out") && broken.contains(&"c._checks.v_missing"),
         "{state:?}"
     );
-    let alarm = l.rows("FROM gloss.column_gone").await;
+    let alarm = l.rows("FROM gloss.broken_views('c')").await;
     // the alarm names the view that names the column
     assert!(
         alarm.iter().any(|a| a["schema_name"] == "c"
@@ -162,7 +129,40 @@ async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_name
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_refused_a_fact_the_property_list_does_not_know_is_in_the_answer() {
+async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
+    let l = lake();
+    l.source().await;
+    // two tables with a column `v`; one view reads both, one only the table that keeps it
+    l.write(
+        "agent:a",
+        "a second table and two outputs",
+        "CREATE TABLE s.u AS SELECT k, v FROM s.t;
+         CREATE SCHEMA c;
+         CREATE VIEW c.two AS SELECT t.k, t.v AS tv, u.v AS uv FROM s.t t JOIN s.u u ON u.k = t.k;
+         CREATE VIEW c.other AS SELECT t.k, u.v FROM s.t t JOIN s.u u ON u.k = t.k;
+         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "agent:a",
+        "v is no longer delivered",
+        "ALTER TABLE s.t DROP COLUMN v",
+    )
+    .await
+    .unwrap();
+    let named: Vec<String> = l
+        .rows("SELECT object_name FROM gloss.broken_views('c') WHERE (in_object, column_name) = ('t', 'v') ORDER BY 1")
+        .await
+        .iter()
+        .map(|r| r["object_name"].as_str().unwrap().to_string())
+        .collect();
+    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is
+    assert_eq!(named, ["filtered", "two"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer() {
     let l = lake();
     l.source().await;
     let words = l
@@ -174,7 +174,7 @@ async fn nothing_is_refused_a_fact_the_property_list_does_not_know_is_in_the_ans
         .await
         .unwrap();
     assert!(words.state_after_call.facts_not_understood.is_empty());
-    let fact = l.rows("SELECT property FROM gloss.fact_now WHERE schema_name = 's' AND part = '' AND object_name = 't' AND column_name = ''").await;
+    let fact = l.rows("SELECT property FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
     assert_eq!(fact[0]["property"], "description");
     let wrong = l
         .write(
@@ -211,9 +211,8 @@ async fn nothing_is_refused_a_fact_the_property_list_does_not_know_is_in_the_ans
 #[tokio::test(flavor = "multi_thread")]
 async fn a_filter_may_name_another_column_of_the_row() {
     let l = lake();
-    l.file("t.csv", "k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n");
-    l.source().await;
-    l.load("k,n,v,w\n1,a,0.2,0.1\n2,b,0.1,0.3\n").await;
+    l.source_of("s", "t", "full", &["k"], "k,v,w\n1,0.2,0.1\n2,0.1,0.3\n")
+        .await;
     let answer = l
         .write(
             "person:p",
@@ -248,11 +247,11 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
         .await
         .unwrap();
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.check_state WHERE object_name = 'v_missing'")
+        l.rows("SELECT count(*) AS n FROM gloss.checks('s') WHERE object_name = 'v_missing'")
             .await[0]["n"],
         1
     );
-    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.fact_now WHERE schema_name = 's' AND object_name = 'y' AND property = 'description'").await[0]["n"], 1);
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -266,7 +265,7 @@ async fn a_name_of_a_with_clause_is_not_something_a_view_reads() {
     )
     .await
     .unwrap();
-    let read = l.rows("SELECT in_schema, in_object FROM gloss.edge WHERE schema_name = 'c' AND object_name = 'o'").await;
+    let read = l.rows("SELECT schema_name AS in_schema, object_name AS in_object FROM gloss.upstream('c', 'o')").await;
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!(read[0]["in_object"], "t");
 }
@@ -304,7 +303,7 @@ async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side
     let then = fixed.snapshot_id.unwrap() - 1;
     let was = l
         .rows(&format!(
-            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._checks.t_checked AT (VERSION => {then})"
+            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._rows.t AT (VERSION => {then})"
         ))
         .await;
     assert_eq!(was[0]["n"], 1);
@@ -389,51 +388,17 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
         .await
         .unwrap();
     assert!(corrected.failed_after_call.is_empty());
-    let later = l
-        .write(
-            "agent:a",
-            "something else",
-            "COMMENT ON COLUMN s.t.k IS '{\"description\": \"x\"}'",
-        )
-        .await
-        .unwrap();
-    assert!(later.failed_after_call.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_contracts_document_lists_an_output_that_is_a_view_with_its_columns() {
+async fn a_contracts_document_lists_an_output_view_and_its_columns_terms_the_standard_takes() {
     let l = lake();
     l.source().await;
     l.write(
         "agent:a",
         "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
-         COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}'",
-    )
-    .await
-    .unwrap();
-    let doc = l
-        .rows(
-            "SELECT document->'schema'->0->>'name' AS output, document->'schema'->0->>'physicalType' AS kind,
-                    json_array_length(document->'schema'->0->'properties')::INT AS columns
-             FROM gloss.odcs WHERE schema_name = 'c'",
-        )
-        .await;
-    assert_eq!(doc[0]["output"], "o");
-    assert_eq!(doc[0]["kind"], "view");
-    assert_eq!(doc[0]["columns"], 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_them() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}');
          CREATE VIEW c.o AS SELECT k::BIGINT AS k, 'a' AS code, 1.5::DOUBLE AS amount, DATE '2020-01-01' AS d FROM s.t;
          COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}';
          COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\", \"codes\": {\"b\": \"second\"}, \"role\": \"dimension\"}';
@@ -446,20 +411,25 @@ async fn a_contracts_document_states_a_columns_terms_where_the_standard_takes_th
     .unwrap();
     let doc = l
         .rows(
-            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs WHERE schema_name = 'c')
-             SELECT p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
+            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs('c'))
+             SELECT (SELECT document->'schema'->0->>'name' FROM gloss.odcs('c')) AS output,
+                    (SELECT document->'schema'->0->>'physicalType' FROM gloss.odcs('c')) AS kind, json_array_length(p)::INT AS columns,
+                    p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
                     p->1->>'logicalType' AS code_type, p->1->'enum'->1->>'value' AS second_value,
                     p->1->'logicalTypeOptions'->>'pattern' AS pattern,
                     json_type(p->2->'logicalTypeOptions'->'minimum') AS number_limit, p->2->>'unit' AS unit,
                     p->2->'customProperties'->0->>'value' AS unit_stated,
                     p->2->'customProperties'->2->>'value' AS adds, p->2->>'transformLogic' AS made,
                     p->1->'enum'->1->>'label' AS second_label, p->1->'enum'->0->>'label' AS first_label,
-                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs WHERE schema_name = 'c') AS quality_of,
+                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs('c')) AS quality_of,
                     json_type(p->3->'logicalTypeOptions'->'minimum') AS date_limit,
                     (p->0->'logicalTypeOptions') IS NULL AS no_empty_options
              FROM p",
         )
         .await;
+    assert_eq!(doc[0]["output"], "o");
+    assert_eq!(doc[0]["kind"], "view");
+    assert_eq!(doc[0]["columns"], 4);
     assert_eq!(doc[0]["key_type"], "integer");
     assert_eq!(doc[0]["key_position"], 1);
     assert_eq!(doc[0]["code_type"], "string");
@@ -484,15 +454,15 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_rea
     l.write(
         "agent:a",
         "a contract",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, v FROM s.t;
          COMMENT ON VIEW c.o IS '{\"grain\": \"one row per k\", \"role\": \"fact\"}';
          COMMENT ON COLUMN c.o.k IS '{\"role\": \"key\"}';
          COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}'",
     )
     .await
     .unwrap();
-    let missing = "SELECT column_name, property FROM gloss.not_stated WHERE (schema_name, object_name) = ('c', 'o') ORDER BY ALL";
+    let missing = "SELECT column_name, property FROM gloss.unspecified('c') WHERE object_name = 'o' ORDER BY ALL";
     let rows = l.rows(missing).await;
     let said: Vec<(&str, &str)> = rows
         .iter()
@@ -506,7 +476,7 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_rea
     assert_eq!(said, [("", "fact_type"), ("v", "additivity")]);
     // the table the output reads is listed too; a table nothing reads is not
     let read = l
-        .rows("SELECT DISTINCT object_name FROM gloss.not_stated WHERE schema_name = 's'")
+        .rows("SELECT DISTINCT object_name FROM gloss.unspecified('s')")
         .await;
     assert_eq!(read.len(), 1);
     assert_eq!(read[0]["object_name"], "t");
@@ -519,14 +489,15 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     l.write(
         "agent:a",
         "an output",
-        "INSERT INTO gloss.schema_comment VALUES ('c', '{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
          COMMENT ON COLUMN c.o.draft IS '{\"description\": \"a draft\"}';
          COMMENT ON COLUMN c.o.code IS '{\"description\": \"a code\"}'",
     )
     .await
     .unwrap();
-    let terms = "SELECT column_name FROM gloss.term WHERE schema_name = 'c' AND column_name <> '' ORDER BY 1";
+    let terms =
+        "SELECT column_name FROM gloss.facts('c') WHERE part = '' AND column_name <> '' ORDER BY 1";
     assert_eq!(l.rows(terms).await.len(), 2);
     l.write(
         "agent:a",
@@ -541,15 +512,24 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
+async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
     let l = lake();
     l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t; COMMENT ON COLUMN c.o.k IS '{\"required\": true}'",
+    )
+    .await
+    .unwrap();
+    let row_views =
+        "SELECT object_name FROM gloss.objects WHERE schema_name = 'c' AND part = '_rows'";
+    assert_eq!(l.rows(row_views).await[0]["object_name"], "o");
     let wrong = l
         .write(
             "agent:a",
-            "an output with a reference to nothing",
-            "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t;
-             COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
+            "a reference to nothing",
+            "COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
         )
         .await
         .unwrap();
@@ -563,63 +543,426 @@ async fn a_refused_row_view_is_no_longer_reported_when_its_output_is_gone() {
         .await
         .unwrap();
     assert!(gone.failed_after_call.is_empty());
+    // the output under its new name has no rule stated yet: no row view is left
+    assert!(l.rows(row_views).await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_row_view_goes_with_its_output() {
+async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
+    let l = lake();
+    l.source().await;
+    // the engine takes this view; polyglot does not read its statement
+    let refused = l
+        .write(
+            "agent:a",
+            "an output",
+            "CREATE SCHEMA c; CREATE VIEW c.u AS SELECT k FROM s.t WHERE k IN (FROM s.t SELECT k)",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Statement);
+    assert_eq!(refused.statement, Some(2));
+    assert!(refused.engine.is_none());
+    // nothing of the call is in the lake
+    assert!(
+        l.rows("FROM gloss.schemas WHERE schema_name = 'c'")
+            .await
+            .is_empty()
+    );
+    // the same holds for a table: what creates something enters only when it is read
+    let refused = l
+        .write(
+            "agent:a",
+            "a table",
+            "CREATE SCHEMA c; CREATE TABLE c.p AS FROM s.t",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Statement);
+    assert!(refused.engine.is_none());
+    // written so that it is read, it enters
+    l.write(
+        "agent:a",
+        "a table",
+        "CREATE SCHEMA c; CREATE TABLE c.p AS SELECT * FROM s.t",
+    )
+    .await
+    .unwrap();
+    // what the engine itself refuses is answered with the engine's error
+    let engine = l
+        .write("agent:a", "a mistake", "CREATE TABLE c.q AS FROM s.nowhere")
+        .await
+        .unwrap_err();
+    assert!(engine.engine.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_ending_the_process() {
+    let l = lake();
+    l.source().await;
+    let chain = |branches: usize| {
+        format!(
+            "CREATE VIEW c.v{branches} AS {}",
+            vec!["SELECT k, n FROM s.t"; branches].join(" UNION ALL ")
+        )
+    };
+    l.write("agent:a", "a contract", "CREATE SCHEMA c")
+        .await
+        .unwrap();
+    // 200 branches ended the process when polyglot ran on the thread of the call
+    l.write("agent:a", "a long chain", &chain(200))
+        .await
+        .unwrap();
+    let read = l
+        .rows("SELECT count(*) AS columns FROM gloss.columns WHERE (schema_name, object_name) = ('c', 'v200')")
+        .await;
+    assert_eq!(read[0]["columns"], 2);
+    // deeper than polyglot reads: its own guard answers, and the view does not enter
+    let refused = l
+        .write("agent:a", "too deep", &chain(1000))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Statement);
+    assert!(refused.engine.is_none());
+    // the process is still there
+    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_columns_of_a_view_what_they_are_made_from_and_who_reads_whom_follow_each_change_of_a_definition()
+ {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n").await;
+    l.write("agent:a", "an output over a step", "
+        CREATE SCHEMA c; CREATE SCHEMA c._build;
+        CREATE VIEW c._build.step AS SELECT * FROM s.t; CREATE VIEW c.o AS SELECT * FROM c._build.step").await.unwrap();
+    let columns = "SELECT coalesce(list(column_name ORDER BY column_order), [])::VARCHAR AS c FROM gloss.columns WHERE (schema_name, part, object_name) = ('c', '', 'o')";
+    let above = "SELECT coalesce(string_agg(object_name || ' ' || distance, ', ' ORDER BY distance), '') AS d FROM gloss.downstream('s', 't') WHERE schema_name = 'c'";
+    assert_eq!(l.rows(columns).await[0]["c"], "[k, n, v]");
+    assert_eq!(l.rows(above).await[0]["d"], "step 1, o 2");
+    // a column the table gets reaches the view two steps above it
+    l.write(
+        "agent:a",
+        "a new column",
+        "ALTER TABLE s.t ADD COLUMN w INTEGER",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(columns).await[0]["c"], "[k, n, v, w]");
+    // and so does where it comes from, and what rests on it
+    let from = "SELECT coalesce(string_agg(column_name || ' from ' || in_schema || '.' || in_object || '.' || in_column, ', ' ORDER BY column_name), '') AS f FROM gloss.column_lineage('c', 'o') WHERE basis = 'value'";
+    assert_eq!(
+        l.rows(from).await[0]["f"],
+        "k from s.t.k, n from s.t.n, v from s.t.v, w from s.t.w"
+    );
+    let rests = "SELECT coalesce(string_agg(object_name || '.' || column_name, ', ' ORDER BY distance), '') AS r FROM gloss.column_impact('s', 't', 'w') WHERE schema_name = 'c'";
+    assert_eq!(l.rows(rests).await[0]["r"], "step.w, o.w");
+    // a name the lake does not have is an error, never "nothing depends on it"
+    for read in [
+        "FROM gloss.column_impact('s', 't', 'no_such')",
+        "FROM gloss.column_lineage('c', 'no_such')",
+        "FROM gloss.downstream('s', 'no_such')",
+        "FROM gloss.upstream('c', 'no_such')",
+    ] {
+        assert!(l.read(read).await.is_err(), "{read}");
+    }
+    assert!(l.rows("FROM gloss.downstream('c', 'o')").await.is_empty());
+    // a replaced step reads something else: the table is no longer read, the output has the step's columns
+    l.write("agent:a", "another step", "
+        CREATE TABLE c.other AS SELECT 1 AS k; CREATE OR REPLACE VIEW c._build.step AS SELECT k FROM c.other").await.unwrap();
+    assert_eq!(l.rows(above).await[0]["d"], "");
+    assert_eq!(l.rows(columns).await[0]["c"], "[k]");
+    let below = l.rows("SELECT string_agg(object_name || ' ' || distance, ', ' ORDER BY distance) AS u FROM gloss.upstream('c', 'o')").await;
+    assert_eq!(below[0]["u"], "step 1, other 2");
+    assert_eq!(l.rows(from).await[0]["f"], "k from c.other.k");
+    assert_eq!(l.rows(rests).await[0]["r"], "");
+    // a view the engine no longer accepts has no columns, and says so in the answer of the call that broke it
+    let broke = l
+        .write("agent:a", "the table goes", "DROP TABLE c.other")
+        .await
+        .unwrap();
+    assert_eq!(l.rows(columns).await[0]["c"], "[]");
+    assert_eq!(
+        broke.state_after_call.views_broken.len(),
+        2,
+        "{:?}",
+        broke.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_runs_when_rows_below_it_changed_and_not_for_a_fact_or_an_unchanged_delivery() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
+    let made = l.write("agent:a", "an output and a check on it", "
+        CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL;
+        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+    assert_eq!(
+        number(
+            &made.state_after_call.checks,
+            "check",
+            "v_missing",
+            "rows_found"
+        ),
+        Some(1)
+    );
+    // a fact changes no row: nothing is read for the answer
+    let said = l
+        .write(
+            "agent:a",
+            "a unit",
+            "COMMENT ON COLUMN c.o.v IS '{\"unit\": \"EUR\"}'",
+        )
+        .await
+        .unwrap();
+    let state = &said.state_after_call;
+    assert!(
+        state.checks.is_empty() && state.tables.is_empty() && state.filters_broken.is_empty(),
+        "{state:?}"
+    );
+    // rows of the table changed: the check reads them through the output
+    let loaded = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,\n").await;
+    assert_eq!(
+        number(
+            &loaded.state_after_call.checks,
+            "check",
+            "v_missing",
+            "rows_found"
+        ),
+        Some(2),
+        "{:?}",
+        loaded.state_after_call
+    );
+    // a delivery that changed no row changed nothing a check reads: none is run
+    let same = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,\n").await;
+    assert!(
+        same.state_after_call.checks.is_empty(),
+        "{:?}",
+        same.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_read_it() {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
+    l.write("agent:a", "an output with a filter and a check", "
+        CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+        COMMENT ON COLUMN c.o.v IS '{\"required\": true}';
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL;
+        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+    // the same rows under a new definition: what was broken is still said
+    let same = l
+        .write(
+            "agent:a",
+            "one more column",
+            "CREATE OR REPLACE VIEW c.o AS SELECT k, v, n FROM s.t",
+        )
+        .await
+        .unwrap();
+    let state = &same.state_after_call;
+    assert_eq!(
+        number(&state.filters_broken, "table", "o", "rows"),
+        Some(1),
+        "{state:?}"
+    );
+    assert_eq!(
+        number(&state.checks, "check", "v_missing", "rows_found"),
+        Some(1),
+        "{state:?}"
+    );
+    // other rows under a new definition: the check finds none
+    let fewer = l
+        .write(
+            "agent:a",
+            "without the empty ones",
+            "CREATE OR REPLACE VIEW c.o AS SELECT k, v, n FROM s.t WHERE v IS NOT NULL",
+        )
+        .await
+        .unwrap();
+    let state = &fewer.state_after_call;
+    assert!(state.filters_broken.is_empty(), "{state:?}");
+    assert_eq!(
+        number(&state.checks, "check", "v_missing", "rows_found"),
+        Some(0),
+        "{state:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_answers_with_each_output_above_its_tables_and_with_the_error_of_one_it_can_no_longer_read()
+ {
+    let l = lake();
+    l.source().await;
+    l.load("k,n,v\n1,a,0.2\n").await;
+    // made on rows it can compute: making it reads no row
+    let made = l
+        .write(
+            "agent:a",
+            "an output that reads a text as a number",
+            "
+        CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, CAST(replace(n, 'a', '1') AS INTEGER) AS m FROM s.t",
+        )
+        .await
+        .unwrap();
+    assert!(
+        made.state_after_call.tables.is_empty(),
+        "{:?}",
+        made.state_after_call
+    );
+    let fine = l.load("k,n,v\n1,a,0.2\n2,a,0.1\n").await;
+    assert_eq!(
+        number(&fine.state_after_call.tables, "table", "c.o", "rows"),
+        Some(2),
+        "{:?}",
+        fine.state_after_call
+    );
+    // a delivery with a value the output cannot compute: the engine still accepts the view, the answer says it
+    let broke = l.load("k,n,v\n1,a,0.2\n2,b,0.1\n").await;
+    let state = &broke.state_after_call;
+    let output = state.tables.iter().find(|t| t["table"] == "c.o").unwrap();
+    assert!(
+        output["error"].is_string() && state.views_broken.is_empty(),
+        "{state:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_reaches_only_what_its_question_asked() {
     let l = lake();
     l.source().await;
     l.write(
         "agent:a",
-        "an output",
-        "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, n AS code FROM s.t",
-    )
-    .await
-    .unwrap();
-    let row_views = "SELECT object_name FROM gloss.object WHERE live AND schema_name = 'c' AND part = '_checks'";
-    assert_eq!(l.rows(row_views).await[0]["object_name"], "o_checked");
-    l.write(
-        "agent:a",
-        "under another name",
-        "DROP VIEW c.o; CREATE VIEW c.o2 AS SELECT k, n AS code FROM s.t",
-    )
-    .await
-    .unwrap();
-    let left = l.rows(row_views).await;
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0]["object_name"], "o2_checked");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_remark_on_a_question_leaves_it_open_and_a_decision_closes_it() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a question",
-        "INSERT INTO gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't']], 'which?')",
+        "an output, a look at it and one question about a column",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n FROM s.t; \
+         INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('look', [['c', 'o'], ['c', 'o', 'k'], ['c', 'o', 'n']], 'the output?', 'c.o'); \
+         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('unit', [['c', 'o', 'n']], 'which unit?'); \
+         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('open', [['c', 'o', 'k']], 'what is k?')",
     )
     .await
     .unwrap();
     l.write(
         "person:p",
-        "not mine",
-        "INSERT INTO gloss.remark VALUES ('q', 'I do not know; ask whoever keeps the source')",
+        "answered",
+        "INSERT INTO c._gloss.decision (question_id, answer) VALUES ('look', 'confirmed'), ('unit', 'answered'), ('open', 'unknown')",
     )
     .await
     .unwrap();
-    let open = l
-        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.question_open")
+    let decided = |comment_on: &'static str, facts: &'static str| {
+        let l = &l;
+        async move {
+            l.write(
+                "agent:a",
+                "stated",
+                &format!("COMMENT ON {comment_on} IS '{facts}'"),
+            )
+            .await
+            .unwrap();
+            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE property = 'description'")
+                .await
+        }
+    };
+    let on = |rows: &[glossdb_engine::Row], place: &str| {
+        rows.iter()
+            .find(|r| r["place"] == place)
+            .map(|r| r["decided"].clone())
+    };
+    // a look at the output decides nothing that is stated on it
+    let rows = decided("VIEW c.o", r#"{"description": "d", "decision": "look"}"#).await;
+    assert_eq!(on(&rows, "o."), Some(false.into()), "{rows:?}");
+    let rows = decided(
+        "COLUMN c.o.k",
+        r#"{"description": "d", "decision": "look"}"#,
+    )
+    .await;
+    assert_eq!(on(&rows, "o.k"), Some(false.into()), "{rows:?}");
+    // a question about the column, answered by a person, does
+    let rows = decided(
+        "COLUMN c.o.n",
+        r#"{"description": "d", "decision": "unit"}"#,
+    )
+    .await;
+    assert_eq!(on(&rows, "o.n"), Some(true.into()), "{rows:?}");
+    // not on another column, not where the person did not know, not a decision nobody gave
+    for named in ["unit", "open", "none"] {
+        let rows = decided(
+            "COLUMN c.o.k",
+            Box::leak(format!(r#"{{"description": "d", "decision": "{named}"}}"#).into_boxed_str()),
+        )
         .await;
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0]["said_by"], "person:p");
-    assert_eq!(open[0]["n"], 1);
+        assert_eq!(on(&rows, "o.k"), Some(false.into()), "{named}: {rows:?}");
+    }
+    let stands = l.rows("FROM gloss.contract('c')").await;
+    assert_eq!(stands[0]["terms_decided"], 1, "{stands:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_that() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract, and its agent calls it active",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let stands = "SELECT status, accepted_by, changed_since FROM gloss.contract('c')";
+    let document = "SELECT document->>'status' AS status FROM gloss.odcs('c')";
+    // an agent's word accepts nothing
+    assert_eq!(l.rows(stands).await[0]["status"], "draft");
+    assert_eq!(l.rows(document).await[0]["status"], "draft");
     l.write(
         "person:o",
-        "decided",
-        "INSERT INTO gloss.decision (question_id, answer) VALUES ('q', 'confirmed')",
+        "accepted",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
     )
     .await
     .unwrap();
-    assert!(l.rows("FROM gloss.question_open").await.is_empty());
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["accepted_by"], "person:o");
+    assert_eq!(now[0]["changed_since"], 0);
+    assert_eq!(l.rows(document).await[0]["status"], "active");
+    // a delivery changes rows, not the contract
+    l.load("k,n,v\n1,a,0.2\n7,x,0.7\n").await;
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["changed_since"], 0);
+    // a term stated after: still active, and the owner sees that something is new
+    l.write(
+        "agent:a",
+        "a term",
+        "COMMENT ON COLUMN c.o.v IS '{\"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "active");
+    assert_eq!(now[0]["changed_since"], 1);
+    // the status withdrawn on the schema: a draft again
+    l.write(
+        "agent:a",
+        "reworked",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\"}')",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(stands).await[0]["status"], "draft");
+    // and an agent that says active after that does not bring the owner's word back
+    l.write(
+        "agent:a",
+        "called active again",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let now = l.rows(stands).await;
+    assert_eq!(now[0]["status"], "draft");
+    assert!(now[0]["accepted_by"].is_null());
 }

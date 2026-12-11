@@ -109,7 +109,7 @@ const PAGE_HOST: &str = r#"globalThis.ExtApps = { App: class {
   async connect() {}
   getHostContext() { return { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" }; }
   async callServerTool(call) {
-    const response = await fetch("/card/tool", { method: "POST",
+    const response = await fetch(location.pathname, { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify(call) });
     return response.json();
   }
@@ -122,9 +122,28 @@ const PAGE_HOST: &str = r#"globalThis.ExtApps = { App: class {
   }
 } };"#;
 
-/// The card as a page of its own.
-async fn card_page() -> Response {
-    axum::response::Html(card::page(Some(PAGE_HOST))).into_response()
+/// The card of a source or contract as a page of its own: `/<schema>/ask`.
+async fn card_page(
+    State(lake): State<Arc<Lake>>,
+    axum::extract::Path(schema): axum::extract::Path<String>,
+) -> Response {
+    // a page for a source or contract the lake holds; any other address is not found
+    let there = format!(
+        "SELECT 1 AS there FROM gloss.schemas WHERE part = '' AND schema_name = {}",
+        card::quoted(&schema)
+    );
+    match card::rows(&lake, "", &there).await {
+        Ok(found) if !found.is_empty() => {}
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    }
+    let host = format!(
+        "globalThis.CARD_SCHEMA = {};\n{PAGE_HOST}",
+        // inside a script element: no `<` of the name may end the element
+        serde_json::Value::String(schema)
+            .to_string()
+            .replace('<', "\\u003c")
+    );
+    axum::response::Html(card::page(Some(&host))).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -134,15 +153,21 @@ struct CardCall {
     arguments: serde_json::Map<String, serde_json::Value>,
 }
 
-/// One of the card's tools, called by the page.
+/// The card's tool, called by the page of a source or contract. The address says whose questions: what the call
+/// names as its path does not count.
 async fn card_tool(
     State(lake): State<Arc<Lake>>,
+    axum::extract::Path(schema): axum::extract::Path<String>,
     Extension(Caller(actor)): Extension<Caller>,
-    Json(call): Json<CardCall>,
+    Json(mut call): Json<CardCall>,
 ) -> Response {
     if call.name != card::CARD {
         return StatusCode::NOT_FOUND.into_response();
     }
+    call.arguments.insert(
+        "path".to_string(),
+        format!("{schema}/{}", card::ASK_PATH).into(),
+    );
     let html = card::fragment(&lake, &actor, &call.arguments).await;
     Json(json!({ "structuredContent": card::html(html) })).into_response()
 }
@@ -174,8 +199,7 @@ pub fn router(
     let person = Router::new()
         .route("/read", post(read))
         .route("/write", post(write))
-        .route("/card/ask", get(card_page))
-        .route("/card/tool", post(card_tool))
+        .route("/{schema}/ask", get(card_page).post(card_tool))
         .with_state(lake)
         .layer(axum::middleware::from_fn(|request, next| {
             stamp("person", request, next)

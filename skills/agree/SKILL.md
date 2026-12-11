@@ -1,151 +1,70 @@
 ---
 name: agree
-description: Agree a data contract with the owner of an output before anything is built - the outputs they get, each column's name, type and meaning, the rules it must hold, who owns it. Use when someone asks for a table, a report or a dataset.
+description: Agree a data contract with the owner of an output before it is built - the outputs, each column's
+  name, type and meaning, the rules it holds, who owns it. Use when someone asks for a table, a report or a dataset.
 ---
-
 # Agree
 
-What you work towards is a data contract: what the owner of an output
-gets, in terms they agreed. The sources, the mapping and the checks
-follow from it. The owner knows what they need; the data shows what can
-be had. Bring the two together before you build.
+Agreeing here is requirements work done on the real data: the proposal is the output itself, as a view, and the
+owner agrees by looking at it and answering in a card. You bring what the sources can give; they say what they
+need and what its words mean. A contract here is a data contract as the trade knows it (it reads out as ODCS),
+and it is `active` in the lake where its owner, a person, stated so.
 
-The craft for this job, with the statements, is `skill://practice/SKILL.md`, sections 3 and 7. Read it
-before you look at data, join it, sum it or check it.
+You work for the owner of the output. Their time is what this costs.
 
-## Who you work with
+## The form
 
-**The owner of the output.** They know what they need and what it is used for, and
-they agree the contract by looking at it. Their time is what this costs.
+| # | In the trade | Here | You read back |
+|---|---|---|---|
+| 1 | Know what can be had before you promise it | the sources as `explore` left them: `gloss.facts('<source>')`, `gloss.open_questions('<source>')` | an open question on a source is a term you cannot promise yet |
+| 2 | Prototype the deliverable | a schema `<contract>` with `purpose` and `owner`; each output a view in it, with `grain` and `key`, and `description`, `role`, `unit`, `additivity` on its columns | `gloss.unspecified('<contract>')` empty; `gloss.contract('<contract>')`: `draft` |
+| 3 | Test the definition on figures | two or three figures the owner will read from it, computed by you from the view | where you had to choose between two columns or two readings, that choice is a question |
+| 4 | Walk the owner through the deliverable | a question with `proposal` `'<contract>.<output>'`, one per output; `subjects` lists the output and each column | in the card they keep, rename or drop columns and say what is missing |
+| 5 | Settle each definition, and what happens to a row that breaks a rule | one question per term with a `form`, your reading as its `default`, the counts as `evidence`; for a rule: mark the row or leave it out | `<contract>._gloss.decision`; then `"decision": "<question id>"` on the fact, `leave_out` where they said so, the view changed where they changed it |
+| 6 | Sign-off | the owner's: `status` `active` on the contract, stated by a person. `ask` with the contract as `schema` puts the open questions and the contract as it stands before them. A status you state does not count | `gloss.contract('<contract>')`: `active`, `accepted_by`; later `changed_since` counts what was stated after |
 
-## What is yours
+## What the answer tells you
 
-Bringing together what the owner needs and what the sources can give: the proposal,
-shown on the real data, with every term stated and what it rests on. What a term
-means for the owner's business is theirs to confirm or change.
+- A decision reaches what its question asked and no further. The owner looking at an output settles its columns
+  and their names; what you stated on those columns stays assumed until a question about it is answered. So ask
+  for each term a figure depends on, and for no other.
+- `terms_assumed` in `gloss.contract` above zero on an accepted contract is not a fault: it says how much of it is
+  your reading. Name those terms in your report.
+- `changed_since` above zero: the contract was changed after its owner accepted it. Put it before them again.
+- A delivery never changes the status. A contract stays accepted while its checks go red: that is its use.
 
-Read `doc://glossdb/reference.md`, "A contract", before the first write.
+## Yours, and the owner's
 
-## What a contract is here
+Yours: the proposal, on the data, with every term stated and what it rests on; what the sources cannot give, said
+before it is promised.
 
-- **A schema of the lake.** Its name is the contract's name. Each view
-  directly in it is an output. Its checks live in `<contract>._checks`.
-  A source is a schema of its own.
-- **An output is a view** over the sources' tables, with the agreed
-  columns, names and types. It costs nothing to make and to change, so
-  the proposal is the view itself.
-- **Its terms are stated facts**, each where it belongs: in
-  `gloss.schema_comment` what holds for the whole contract (purpose,
-  owner), on a view what one row is and its key, on a column what it
-  means and the filters it must hold. `gloss.term` lists them with what
-  each rests on: `decided` (a person's decision), `measured` (a filter
-  the lake counts) or `assumed`.
+The owner's: what a term means, which rows count, what happens to a row that breaks a rule, how bad a broken rule
+is (`severity`), whether a known error is accepted, and the acceptance itself.
 
-## The order of work
+Ask by proposing. The owner answers what is put before them and does not volunteer the rest: a column the
+question does not show is one they did not see. Where several outputs share columns, put one before them first
+and carry the answer to the others. After a correction, change what they asked for and nothing else.
 
-1. **Look**, as far as a proposal needs: which sources there are and
-   what they hold (the skill `explore`). Propose a term the data can
-   hold: before you call a column `required` or give it
-   `allowed_values`, read how often the source is empty there and which
-   values it holds.
-2. **Propose, do not interview.** The owner answers what you ask and
-   does not volunteer the rest. A good question carries a proposal they
-   confirm or correct: the outputs, what one row is, the key, and every
-   column by name with its type and meaning. Ask what is missing, too.
-   A column the question does not show is one the owner did not see.
+Where the owner is not there, the contract stays `draft` with your terms stated and the questions waiting. That is
+a normal state: build on it and say so.
 
-   An output is read as figures: a measure, by dimensions, over time. So a proposal
-   settles, for each output, what one row is, its key and its time column, and for
-   each measure what counts into it and what does not, its unit, how it adds up
-   (`additivity`), and by which dimensions and periods the owner reads it. Ask the
-   owner what they do with the output, and compute two or three of those figures
-   yourself from the proposal before you put it to them. A term nobody settled shows
-   there: where you had to choose between two columns or decide what a word means to
-   get a figure, that choice is a question.
-   The owner's readers use the names the owner gives.
+## A second agent, where your client can start one
 
-   A question carries what you propose, so the owner answers by
-   confirming or changing it, not by writing:
-   - an output and its columns: make the view, state what you know of
-     it and of each column, and put it before the owner as it stands
-     (`proposal`, the view's name `<contract>.<output>`). They keep,
-     leave out or rename each column, remark on it and say what is
-     missing. One question per output;
-   - a fork is a form (`form`) of one choice field, your proposal its
-     `default`; a yes or no is one `boolean`;
-   - a list of values to confirm is a field of several choices with
-     your proposal ticked;
-   - a value you assume (a unit, a rate) is a field with the value as
-     its `default`.
-   Every question already lets the owner write a remark. Keep a form
-   short enough to read.
+Before you put a definition to the owner, let an agent that has not seen your reasoning try it:
 
-   The owner's time is what this costs. The card shows in full only
-   what they have not seen: a column they saw and left as it was is
-   folded away when the output comes back. So:
-   - where several outputs share columns, put one before the owner
-     first, apply their answer to every output that shares those
-     columns, and only then propose the others;
-   - state the same thing the same way in every output, word for word;
-   - after a correction, change what they asked for and nothing else,
-     and put the output back once.
-3. **Write the proposal into the lake** in one call: the schema, its
-   comment, each view and the comments on it and its columns. Then put
-   the questions, several in one call, and call the tool `ask`: it puts
-   them before the owner, who answers there. `subjects` lists
-   everything the question puts before the owner: the schema, each
-   output, each column.
+> Here is an output, `<contract>.<output>`, and what its columns are said to mean (`gloss.facts('<contract>')`).
+> Through the lake's `read` tool only, compute <the figure> from it, and separately from the sources it reads.
+> Say what you got each way and every choice you had to make to get there. Do not explain a difference.
 
-```sql
-INSERT INTO gloss.question (question_id, subjects, question, proposal)
-VALUES ('<question id> output', [['<contract>', '<output>']], '<Is this the output you need?>', '<contract>.<output>');
-```
-
-4. **State what was agreed.** When the owner has answered, read their
-   decisions (`gloss.decision`: `value` holds the fields or what they
-   changed, `note` what they wrote beside them) and write each comment
-   again as agreed, with the decision it rests on:
-   `"decision": "<question id>"`. Where the answer changes a column or
-   a type, change the view.
-5. **Read what is open**: `gloss.term` where `basis = 'assumed'`, and
-   `gloss.question_open`. A term the owner could not settle stays open
-   with your proposal stated; say so in the report.
-
-**A contract is agreed by its owner looking at it.** You propose it,
-they confirm or change it, you adapt. That holds too where the owner
-handed over what they want as a document. State its terms with the
-document as their reason and put the output before the owner as you
-understood it. Until they have looked, the terms are stated and not
-agreed. That is the normal state of a contract in work: build on it,
-and say in your report that the owner's look is outstanding. Where the
-owner is not there now, do the same and go on.
-
-From then on a term is the owner's. Change it only with a newer
-decision of theirs.
-
-## Then build
-
-The skill `build` takes it from here. Each rule the owner named becomes
-a filter on a column or a check in `<contract>._checks`, with the
-severity the owner gave it: `minor`, `major` or `critical`.
-
-Where the build shows that something cannot be had as agreed, ask the
-owner and change the term; do not leave the gap. Rows that break an
-agreed term are a fault of the data or a term that asked too much, and
-the owner says which. When they accept the rows, state the term as they
-now decided it. A check that is red on rows the owner accepted tells
-its reader of a fault that is none.
+A choice it had to make is a term the contract leaves open. A difference is yours to interpret.
 
 ## What you leave
 
-A contract in the lake that its owner has looked at, or that says their look is
-outstanding. Each term says what it rests on. An agreed contract is not the output:
-where an output was asked for, go on to the build in the same piece of work.
-
-Close with the contract in five lines and what a person still has to decide. The
-contract as a document of the Open Data Contract Standard:
-
 ```sql read
-SELECT document FROM gloss.odcs WHERE schema_name = '<contract>';
-FROM gloss.contract_state;
+FROM gloss.contract('<contract>'); FROM gloss.open_questions('<contract>');
+SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<contract>') WHERE part = '';
+SELECT document FROM gloss.odcs('<contract>');
 ```
+
+The contract in five lines, what is decided, what is your reading, what waits for the owner. Then `build`, in the
+same piece of work where an output was asked for.

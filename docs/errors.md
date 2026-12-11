@@ -9,13 +9,15 @@ then; they show what agents met and did next, not this design in use.
 
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the engine's message; nothing of the call was stored |
+| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's, or, for a `CREATE` statement the server could not read or a view whose lineage it could not read, polyglot-sql's words and one fixed sentence on how to write it; `engine_error_kind` is then empty |
 | `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |
 | `gone` | log only | operator | nothing: the caller left |
 
-No code of ours refuses anything. The spike has the five codes; it has no HTTP
+One thing of ours refuses: a view enters the lake only if what each of its columns comes from
+can be read (the acceptance rule, `ARCHITECTURE.md`). The agent's next move is the same as on an
+engine error, so it is no code of its own. The spike has the five codes; it has no HTTP
 interface, so the status column is a position. The engine's own kind (`QueryBinder`, `InputInvalid`)
 is a field beside the code.
 
@@ -32,14 +34,14 @@ is a field beside the code.
 |---|---|
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
-| `state_after_call` | computed now, not stored, for what the call touched. Six lists: |
-| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), and `read` where rows came: the statement that sets them against the rows that stood |
-| `.tables` | each table and output the call touched, a load's tables among them: `table`, `rows`, `filters_stated`, or `error` when the engine cannot read it to the end |
-| `.checks` | each check the call created or that names what it touched: `check`, `rows_found` or `error` |
-| `.filters_broken` | per touched table and stated filter that rows break: `table`, `filter`, `rows` |
-| `.facts_not_understood` | a stated fact whose property is not in the property list or whose value has the wrong type: `on`, `problem` |
-| `.views_broken` | every view above what the call touched that the engine no longer accepts: `view`, `error` |
-| `failed_after_call` | what the server could not do after the call: a load the engine stopped, with `error` |
+| `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
+| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
+| `.tables` | each table whose rows the call changed, a load's tables among them, and each output above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
+| `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
+| `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
+| `.facts_not_understood` | a stated fact whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
+| `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
+| `failed_after_call` | what the server could not do for the sources and contracts it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
 A reading call answers with `results`: per statement, its rows.
 
@@ -57,24 +59,32 @@ A reading call answers with `results`: per statement, its rows.
 ## 4. The served context: what one page tells an agent
 
 1. A source and a contract are each a schema. `_build` holds the views that fill tables,
-   `_checks` the checks. Tables are where a source's files land; a contract is a view.
+   `_checks` the checks, `_gloss` what the lake keeps about this schema (its comment,
+   loads, questions); the server adds `_gloss` with the schema. Tables are where a
+   source's files land; a contract is a view.
 2. A call reads or writes. A writing call is SQL with who and why, one transaction;
    an engine error stops all of it. A reading call cannot change the lake.
 3. What you know about a table or column is a JSON comment on it. The properties and
-   the types of their values are in `gloss.property`; add a row for a new one. The filters:
+   the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
    `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row
-   view, `<schema>._checks.<table>_checked`, with the filters each row breaks.
+   view, `<schema>._rows.<table>`, with the filters each row breaks.
 4. A check is a view in `_checks` with a `check` comment; its rows are what is wrong.
    Run its query before you add it.
-5. A load is asked for with `INSERT INTO gloss.load`. Changing a build view rebuilds its
+5. A load is asked for with `INSERT INTO <source>._gloss.load`. Changing a build view rebuilds its
    table at once.
 6. Nothing about the data is cached. The state is the query: now, or as of a snapshot
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
-7. The reads: `gloss.fact_now` (facts with who and why), `gloss.check_state` (each check
-   and its query), `gloss.build_state`, `gloss.column_gone`, `gloss.fact_shape`, `gloss.question_open`,
-   `gloss.term`, `gloss.contract_state`, `gloss.odcs`, `lake.snapshots()`.
-8. What only a person knows is a question (`gloss.question`); their answer a decision.
+7. The reads. Each takes the source or contract it is about: `gloss.facts('<schema>')`
+   (facts with who and why, what each rests on, and a `problem` where one is not
+   understood), `gloss.checks('<schema>')` (each check and its query),
+   `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
+   `gloss.broken_views('<schema>')`, `gloss.contract('<contract>')`,
+   `gloss.odcs('<contract>')`. By object: `gloss.upstream`, `gloss.downstream`,
+   `gloss.column_lineage`, `gloss.column_impact`. Over the lake: `gloss.schemas`,
+   `gloss.objects`, `gloss.columns`, `lake.snapshots()`.
+8. What only a person knows is a question (`<schema>._gloss.question`), asked in the
+   source or contract it is about; their answer a decision there.
 9. After you connect again, read this page again.
 
 ## By design: fail fast and loud
@@ -102,7 +112,7 @@ words. None of these is softened by a default or a special path.
 
 1. No agent has used this design: the walk is scripted. The numbers of December say
    what agents did with the old answers.
-2. `state_after_call` costs a scan of what the call touched. Not timed on large tables.
+2. `state_after_call` runs every check that reads a table whose rows the call changed. Not timed on large tables.
 3. Postponed, as an issue: who may change a fact a person stated (access control);
    checking a fact's shape inside an object or a list.
 
