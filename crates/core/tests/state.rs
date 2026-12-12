@@ -333,6 +333,24 @@ async fn the_reads_on_a_table_measure_whether_two_columns_relate_and_what_could_
     assert!(keys.iter().any(|r| r["column_name"] == "k"), "{keys:?}");
     assert!(l.rows("FROM gloss.key_repeats('s.t', k)").await.is_empty());
     assert!(!l.rows("FROM gloss.text_shape('s.t')").await.is_empty());
+    // by category: s.c has the members a (2 rows), b and z; by a period with a measure: one row per k of s.t
+    let members = l
+        .rows("SELECT member, rows FROM gloss.slices('s.c') ORDER BY ALL")
+        .await;
+    assert_eq!(members.len(), 3);
+    assert_eq!(members[0]["member"], "a");
+    assert_eq!(members[0]["rows"], 2);
+    let by_period = l
+        .rows("SELECT period, rows, total FROM gloss.slices('s.t', per := k, measure := v) WHERE column_name = 'n' ORDER BY period")
+        .await;
+    assert_eq!(by_period.len(), 3);
+    assert_eq!(by_period[0]["period"], 1);
+    assert_eq!(by_period[0]["total"], 0.2);
+    // an empty value is a member
+    let empty = l
+        .rows("SELECT rows FROM gloss.slices('s.t') WHERE column_name = 'v' AND member IS NULL")
+        .await;
+    assert_eq!(empty[0]["rows"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

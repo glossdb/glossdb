@@ -62,6 +62,7 @@ raise it.
 | Documents | `glob('<folder>/**')`, `read_text('<file>')` in a `read` | nothing is stored; what a document says becomes a fact with the document named in the reason |
 | Profiling a file before it is loaded | `DESCRIBE`, `SUMMARIZE`, your own SQL over `read_csv` / `read_parquet` in a `read` | nothing is stored |
 | Landing as delivered | a source schema with `source` and `owner`, one build view per file, a load (reference, "Sources and outputs") | `load_changed`: per table the rows that came. No table listed: no file was read |
+| Categories and time | `gloss.slices('<source>.<table>')`: every column with few values, each value with its rows; `per := <period>` by period, `measure := <measure>` with its sum | per column and member the rows, per period where asked, with the measure's sum; an empty value is a member |
 | Grain and identity | `gloss.key_candidate`, `gloss.key_repeats`; then `grain` and `key` on the table | `key` is watched: `filters_broken` shows `key: repeats` when it does not hold |
 | The dimensional model | `role` on a table and its columns, `fact_type`, `unit` and `additivity` on a measure | `gloss.unspecified('<source>')`: per table what is not stated of grain, key and role; per column a view names, what it records where not stated, a number's role, a measure's unit and additivity |
 | Relationships | `gloss.value_overlap`, `gloss.orphans`; then `references` on the pointing column | the rows that point nowhere, in `filters_broken` and marked in `<source>._rows.<table>` |
@@ -80,7 +81,8 @@ Each item is answered with the read you ran and what it returned.
 **Before a table is built on**
 - What one row is: the rows you looked at that show it.
 - Its key: stated, and `filters_broken` shows no `key: repeats`, or shows them and you looked at those rows.
-- The period and the members it covers: counted by period and by member, not in total.
+- Its categories and its periods: `gloss.slices`, by the period the table has. What stands out is looked at or
+  is a question.
 - Each link to another table: the values of one found in the other, measured both ways.
 
 **Before a column is built on**

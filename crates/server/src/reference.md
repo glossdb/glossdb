@@ -61,6 +61,11 @@ no view is bound to answer. DuckDB's own catalog (`duckdb_tables()`, `duckdb_vie
 there; and it binds every view it lists, unless you name the view (`table_name =
 '<view>'`).
 
+The engine's own extensions are there for data that needs them, such as `spatial` for
+coordinates: `LOAD spatial;` as the first statement of a call (`INSTALL spatial;` before
+it where the engine says it is not installed). It stays loaded while the server runs. A
+view that uses its functions fails after a restart until it is loaded again.
+
 ## 2. Sources and outputs
 
 A top-level schema is a source or an output. Each has an owner and a contract: what is
@@ -375,12 +380,15 @@ quotes and a column by its name.
 | `gloss.key_repeats('<schema>.<table>', <column>)` | the keys that occur more than once; several columns as a row, `(<column>, <column>)` |
 | `gloss.load_change('<schema>.<table>', <from snapshot>, <to snapshot>)` | what a load brought, against what stood: see below |
 | `gloss.text_shape('<schema>.<table>')` | per text column: how many values read as empty, as a number, as a date by family of formats, and the commonest shapes of the rest |
+| `gloss.slices('<schema>.<table>')` | a table or view by its categories: for each column with about 30 values or fewer (counted approximately; `most := <n>` for another limit), each value as `member` with its `rows`; an empty value is a member. `per := <column or expression>` gives the `period`, `measure := <a number column or expression>` its sum as `total`; both are empty where not asked for. The column a period is taken from is listed too, each of its members in one period |
 | `gloss.empty_texts()` | the texts that stand for no value in a file, for `nullstr` |
 
 ```sql read
 FROM gloss.key_candidate('<source>.<table>');
 FROM gloss.key_repeats('<source>.<table>', <key>);
 FROM gloss.text_shape('<source>.<table>');
+FROM gloss.slices('<source>.<table>');
+FROM gloss.slices('<source>.<table>', per := <period>, measure := <measure>);
 FROM gloss.value_overlap('<source>.<table>', <column>, '<source>.<table>', <column>);
 ```
 

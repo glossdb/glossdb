@@ -44,6 +44,19 @@ SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS commonest_value
      AND s.n * 20 >= (SELECT sum(n) FROM s x WHERE x.column_name = o.column_name)) AS other_commonest
 FROM o GROUP BY o.column_name, o.position ORDER BY o.position;
 
+-- A table or view by its categories, and over time: for each column with few values (`most` or fewer, counted
+-- approximately in one pass before anything is grouped), each value with its rows; with `per`, a column or an
+-- expression of the row such as year(<date>), per period; with `measure`, the sum of that column or expression
+-- beside the rows. An empty value is a member too, and is not counted among the values. A member's periods
+-- stand side by side. `period` and `total` are NULL where none was asked for.
+CREATE MACRO gloss.slices(t, per := NULL, measure := NULL, most := 30) AS TABLE
+WITH k AS (UNPIVOT (SELECT approx_count_distinct(COLUMNS(*)) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE members),
+u AS (FROM (SELECT per AS _gloss_period, measure AS _gloss_measure, COLUMNS(*)::VARCHAR FROM query_table(t))
+      UNPIVOT INCLUDE NULLS (member FOR column_name IN (COLUMNS(* EXCLUDE (_gloss_period, _gloss_measure)))))
+SELECT u.column_name, u.member, u._gloss_period AS period, count(*) AS rows, sum(u._gloss_measure) AS total
+FROM u JOIN k ON k.column_name = u.column_name AND k.members <= most
+GROUP BY ALL ORDER BY u.column_name, u.member, period;
+
 -- How far the values of two columns are the same set: whether one can refer to the other, or two sources
 -- share their codes. Where few values are shared, the two columns do not relate. The most rows one value
 -- has on each side says whether the two relate one to one, one to many or many to many.

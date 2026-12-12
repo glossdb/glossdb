@@ -41,6 +41,7 @@ is the one thing this work writes.
 | How it stands | `gloss.contract('<output>')`, `gloss.checks('<output>')`, `gloss.open_questions('<output>')` | accepted or draft, changed since, what each rule finds now, what waits for a person |
 | What was left out | `SELECT unnest(left_out), count(*) FROM <source>._rows.<table> GROUP BY 1` | the rows not in the output, by rule |
 | The figure | your SQL over `<output>.<view>` in a `read` | nothing is stored |
+| By category and over time | `gloss.slices('<output>.<view>', per := <period>, measure := <measure>)` | each category's members by period, with rows and the measure's sum |
 | The figure as it stood | the same over `<output>.<view> AT (VERSION => <snapshot_id>)`; `lake.snapshots()` for the snapshot of a date | the view's definition of then, on the tables as of then |
 | A doubt | a row in `<schema>._gloss.question` with `subjects` and the rows as `evidence`, in a `write` | it is before the owner with the next `ask` |
 

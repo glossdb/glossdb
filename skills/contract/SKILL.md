@@ -52,6 +52,7 @@ list, a rule), you do not have it: that part waits for the owner's answer. Build
 | What a view reads | `gloss.column_lineage('<output>', '<view>')` | each column back to its source columns, and the columns that decide its rows |
 | Transformation | views over the sources; `derivation` on the column, a mapping as `codes`, a conversion in `unit` | the lineage, as above |
 | Cleaning without losing the raw data | never in the table: a rule on the source column, and the view reads `<source>._rows.<table>`; `leave_out` names the rules whose owner decided they remove a row | `breaks` and `left_out` per row; what is out, counted by rule |
+| The result by category and over time | `gloss.slices('<output>.<view>', per := <period>, measure := <measure>)`, and the same on the source table it is built from | the view's members and totals beside the source's: what the build moved between categories or periods |
 | Joins | measure first: `gloss.value_overlap`, `gloss.orphans`; then `references` on the pointing column | the rows that point nowhere, in `filters_broken` |
 | Generic tests | `required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references` on the column; `key` on the view | `filters_broken`: per rule the rows that break it |
 | Tests of your own: reconciliation, completeness | a view in `<output>._checks` whose rows are what is wrong, with `rule`, `severity`, `dimension`; first the view's rows and totals against the sources' | `checks` in the answer: the rows each finds, now and at every load |
@@ -74,8 +75,13 @@ Each item is answered with the read you ran and what it returned.
 - The specification, column by column: present, under its name, of its type.
 - What the specification says of a column's values holds: per column, the read that shows it.
 - The key of each view does not repeat.
+- The view by its categories and periods, after your last change to it: `gloss.slices`, beside the same read on
+  the source. Each difference is one you intended.
 - The view's rows and totals against the sources', as a check: what the build lost or doubled.
 - Everything still open is a question in the lake, or is watched by a check, and is named in your report.
+- A second reader has looked at the view as it now stands (below): each item it
+  returned is covered by a stated term, or became a fact, a check or a question. Where your client can start no
+  agent, your report says that nobody but you looked.
 
 ## Asking
 
@@ -100,13 +106,14 @@ After each `write`, before the next call:
 
 A red rule is the lake working. Never change a rule, a limit or the rows to make it green.
 
-## A second agent, where your client can start one
+## The second reader
 
-When a view stands, give it to an agent that has not seen how it was built. It speaks for the data:
+You built the view, so you see what you meant. Give it to an agent that has not seen how it was built. It
+speaks for the data:
 
 > Describe `<output>.<view>` through the lake's `read` tool only, as the data shows itself: what one row
 > looks like, how each column is filled and distributed, how the measures move by each dimension and over time,
-> and everything that is not uniform. Then the same for the rows of `<source>.<table>` that are not in it. Per
+> and everything that is not uniform (`gloss.slices` gives a table or view by category and period). Then the same for the rows of `<source>.<table>` that are not in it. Per
 > item the query and the number of rows. Do not say what it means or whether it matters. Return the list.
 
 You hold the specification, so you interpret: each item is covered by a stated term, or it becomes a fact, a
