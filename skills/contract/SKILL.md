@@ -84,8 +84,7 @@ is, whether a known error is accepted, and the acceptance. What a source records
 goes into the source.
 
 Put a view before the owner as a `proposal` once it holds what the specification asks for, so they correct it by
-looking. After an answer, change what they asked for and nothing else. When an answer names something you still
-do not have, ask for exactly that; do not build your version of it.
+looking. After an answer, change what they asked for and nothing else.
 
 A decision reaches what its question asked and no further. Where no person is there, the contract stays `draft`
 with your readings stated and the questions waiting: a normal state. Say so.
