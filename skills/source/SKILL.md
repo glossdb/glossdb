@@ -63,23 +63,15 @@ raise it.
 | Profiling a file before it is loaded | `DESCRIBE`, `SUMMARIZE`, your own SQL over `read_csv` / `read_parquet` in a `read` | nothing is stored |
 | Landing as delivered | a source schema with `source` and `owner`, one build view per file, a load (reference, "Sources and outputs") | `load_changed`: per table the rows that came. No table listed: no file was read |
 | Grain and identity | `gloss.key_candidate`, `gloss.key_repeats`; then `grain` and `key` on the table | `key` is watched: `filters_broken` shows `key: repeats` when it does not hold |
-| The dimensional model | `role` on a table and its columns, `fact_type`, `unit` and `additivity` on a measure | `gloss.unspecified('<source>')`: for a table a view of an output reads, what one row is and its role where not stated. It does not list a source's columns |
+| The dimensional model | `role` on a table and its columns, `fact_type`, `unit` and `additivity` on a measure | `gloss.unspecified('<source>')`: per table what is not stated of grain, key and role; per column a view names, what it records where not stated, a number's role, a measure's unit and additivity |
 | Relationships | `gloss.value_overlap`, `gloss.orphans`; then `references` on the pointing column | the rows that point nowhere, in `filters_broken` and marked in `<source>._rows.<table>` |
 | Domains | `gloss.text_shape`; `codes` and `empty_means` (stated); `required`, `allowed_values`, `minimum`, `maximum`, `pattern` (rules) | per rule the rows that break it; marked, not removed |
 | Rules across rows or tables | a view in `<source>._checks` whose rows are what is wrong, with `rule`, `severity`, `dimension` | `checks` in the answer: the rows each finds, now and at every load |
 | What only its owner knows | a row in `<source>._gloss.question` with its `subjects`, the `evidence` and a `form`; then `ask` | `<source>._gloss.decision`; a fact that rests on it names it: `"decision": "<question id>"` |
 | The contract as it stands | `gloss.contract('<source>')`; `gloss.odcs('<source>')` | terms decided, measured and assumed, checks, open questions; `status` `active` once its owner accepted it in the card `ask` shows |
 
-Which columns an output reads, and which of them the contract does not describe yet:
-
-```sql read
-SELECT l.in_object, l.in_column
-FROM gloss.column_lineage('<output>', '<view>') l
-LEFT JOIN (SELECT DISTINCT object_name, column_name FROM gloss.facts('<source>') WHERE part = '' AND property = 'description') f
-  ON f.object_name = l.in_object AND f.column_name = l.in_column
-WHERE l.in_schema = '<source>' AND l.in_part = '' AND l.in_column <> '' AND f.column_name IS NULL
-GROUP BY ALL;
-```
+A column no view names yet is not in that list. So write the first version of an output's views, then read
+it: what it shows is what this output needs described.
 
 ## Stop and confirm
 
@@ -131,14 +123,8 @@ Each item is then covered by a stated fact, or it becomes a fact, a rule, a chec
 ```sql read
 FROM gloss.contract('<source>'); FROM gloss.open_questions('<source>');
 SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<source>') WHERE part = '';
-SELECT c.object_name, count(*) AS columns, count(f.column_name) AS described
-FROM gloss.columns c
-LEFT JOIN (SELECT DISTINCT object_name, column_name FROM gloss.facts('<source>') WHERE part = '' AND property = 'description') f
-  ON f.object_name = c.object_name AND f.column_name = c.column_name
-WHERE c.schema_name = '<source>' AND c.part = '' GROUP BY 1;
+FROM gloss.unspecified('<source>');
 ```
-
-The last read is how far the source is described: per table its columns and how many of them say what they record.
 
 Your report, from these reads: what the source is; how far it is described; what is measured and what the rules
 find; what is your reading; what waits for its owner; what nobody can know yet and what watches it.

@@ -21,8 +21,8 @@ How it is kept here:
 
 Four kinds of knowing. Whatever you state about data is one of them:
 - **The data can show it.** Then measure it. Stated as a rule (a `key`, a filter on a column, a check), the lake
-  measures it again at every change and the answer names the rows that break it. `gloss.facts` shows a filter on
-  a column as `measured`. Looked at once and not stated as a rule, it is the next kind.
+  measures it again at every change and the answer names the rows that break it. `gloss.facts` shows it as
+  `measured`. Looked at once and not stated as a rule, it is the next kind.
 - **You conclude it.** State it as a fact. It reads as assumed (`gloss.facts`: neither `measured` nor `decided`): yours, until a
   rule measures it or a person decides it. That is the correct state of a reading, not a fault.
 - **Only a person holds it:** a name they use, a definition, a rule of their business, which of two readings

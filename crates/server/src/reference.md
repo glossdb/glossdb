@@ -200,10 +200,12 @@ SELECT <period> AS period, <dimension> AS member, count(*) AS rows, count(<measu
 FROM <source>.<table> GROUP BY ALL ORDER BY member, period;
 ```
 
-What of the model nobody stated yet (`property` is what is missing): for each view of an output
-and each table such a view reads, what one row is and whether it is a fact or a
-dimension; for a view of an output also each number without a role, and each measure without
-its unit or additivity. Not every column needs a role: a text or a date is read
+What of the model nobody stated yet (`property` is what is missing): for each table of a
+source and each view of an output, what one row is, its key and whether it is a fact or a
+dimension. For each column of an output's view, and each column of a source's table that a
+view names: a number without a role, and a measure without its unit or additivity; for the
+table's column also what it records (`description`). A column of a table no view names is
+not listed: it is described when something reads it. Not every column needs a role: a text or a date is read
 rightly without one. A number is not: nobody can tell whether to sum it.
 
 ```sql read
@@ -347,7 +349,7 @@ Read the rest when you need it. The columns of each read:
 | `gloss.schemas`: every schema by its parts: a source or output has `part` `''` | `schema_id, schema_name, part` |
 | `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
-| `gloss.facts('<schema>')`: every fact of a source or output as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: it is a stated filter and the row view marks what breaks it. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
+| `gloss.facts('<schema>')`: every fact of a source or output as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the lake watches it at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
 | `gloss.checks('<schema>')`: every check of a source or output and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or output that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<schema>')`: how the contract of a source or an output stands. `status` is `active` where a person stated `"status": "active"` on the schema and it still stands, else `draft`; what an agent states there does not count, and a delivery never changes it. `accepted_by` is that person. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |

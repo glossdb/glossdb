@@ -65,7 +65,7 @@ Each item is answered with the read you ran and what it returned.
 **Before you put anything before the owner**
 - Every name, definition, code and rule of theirs in the output comes from their specification, a document or
   an answer of theirs. For each, where.
-- Every source column a view reads is described on its source: the read in `source` returns no row.
+- Every source column a view reads is described on its source: `FROM gloss.unspecified('<source>') WHERE column_name <> ''` returns no row.
 - Each question is one no read can answer. For each, the read you tried.
 - Each question carries what you saw, with rows or counts, and your reading as its default.
 
