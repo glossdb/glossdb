@@ -82,9 +82,10 @@ The skills:
 
 | Skill | The job |
 |---|---|
-| [`set-up`](skills/set-up/SKILL.md) | data you do not know, to an output with its contract: the picture of the sources, the build, what it rests on |
+| [`source`](skills/source/SKILL.md) | get to know delivered data and write its contract: what it is, the rules it holds |
+| [`contract`](skills/contract/SKILL.md) | build an output someone asked for, to its contract |
 | [`maintain`](skills/maintain/SKILL.md) | the next delivery, or a change to what stands: what moved, what no longer holds |
-| [`answer`](skills/answer/SKILL.md) | how a figure came about and what it rests on, from the lake alone |
+| [`use`](skills/use/SKILL.md) | figures and analysis on an output, and how a figure came about |
 
 `--skills <dir>` serves the skills of a folder beside these, one folder
 per skill. `kits/` holds such skills for a line of business: `finance`,
@@ -103,20 +104,20 @@ curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.facts('<s
 What arrives here is recorded as a person's. On either interface a
 caller names itself in the header `x-glossdb-actor`; without sign-in
 that name is not verified. `/<schema>/ask` is the card with the open
-questions of a source or contract, as a page.
+questions of a source or output, as a page.
 
 ## What the lake answers
 
 | Question | Read |
 |---|---|
-| Which facts are stated on a source or contract, by whom, why, and what does each rest on? | `gloss.facts('<schema>')` |
+| Which facts are stated on a source or output, by whom, why, and what does each rest on? | `gloss.facts('<schema>')` |
 | What of the model did nobody state yet? | `gloss.unspecified('<schema>')` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
 | What does each check find now, and which dimension of quality does it measure? | `gloss.checks('<schema>')` gives its query |
 | Which rows break a stated filter? | `<schema>._rows.<table>` |
 | What does a view read, and what reads a table, through every view between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
-| How does a contract stand, and what is it as a document? | `gloss.contract('<contract>')`, `gloss.odcs('<contract>')` |
+| How does a contract stand, and what is it as a document? | `gloss.contract('<output>')`, `gloss.odcs('<output>')` |
 | What waits for a person? | `gloss.open_questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 

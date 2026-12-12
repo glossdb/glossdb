@@ -122,12 +122,12 @@ const PAGE_HOST: &str = r#"globalThis.ExtApps = { App: class {
   }
 } };"#;
 
-/// The card of a source or contract as a page of its own: `/<schema>/ask`.
+/// The card of a source or output as a page of its own: `/<schema>/ask`.
 async fn card_page(
     State(lake): State<Arc<Lake>>,
     axum::extract::Path(schema): axum::extract::Path<String>,
 ) -> Response {
-    // a page for a source or contract the lake holds; any other address is not found
+    // a page for a source or output the lake holds; any other address is not found
     let there = format!(
         "SELECT 1 AS there FROM gloss.schemas WHERE part = '' AND schema_name = {}",
         card::quoted(&schema)
@@ -153,7 +153,7 @@ struct CardCall {
     arguments: serde_json::Map<String, serde_json::Value>,
 }
 
-/// The card's tool, called by the page of a source or contract. The address says whose questions: what the call
+/// The card's tool, called by the page of a source or output. The address says whose questions: what the call
 /// names as its path does not count.
 async fn card_tool(
     State(lake): State<Arc<Lake>>,

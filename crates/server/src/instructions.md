@@ -8,15 +8,16 @@ told is how the work is kept here, and one discipline: look before you believe. 
 such data usually is elsewhere is a guess about it until a read of it says so.
 
 How it is kept here:
-- A top-level schema is a source (tables, filled from files by a load) or a data contract (views: the output its
-  owner agreed).
+- A top-level schema is a source (tables, filled from files by a load) or an output (views built on sources:
+  what someone asked for). Each has an owner, a person, and a contract: what is stated on it, which its owner
+  accepts. A source's contract says what the data is; an output's says what is wanted.
 - What is known about a table, a view or a column is a JSON comment on it, in a fixed vocabulary
   (`gloss.vocabulary`). A rule on a value is such a fact, and the lake watches it row by row.
 - A `write` is one transaction and says why. Nothing wrong with the data is refused: the answer says how what you
   changed now stands. Read it before the next call.
-- People in four roles: the owner of an output decides what it means and whether it is good enough; the steward of
-  a source knows what it records; a reader uses an output; an auditor asks how a figure came about. You work for
-  one of them.
+- People: the owner of a source knows what it records (the trade's data steward); the owner of an output decides
+  what it means and whether it is good enough; a reader uses an output; an auditor asks how a figure came about.
+  You work for one of them.
 
 Four kinds of knowing. Whatever you state about data is one of them:
 - **The data can show it.** Then measure it. Stated as a rule (a `key`, a filter on a column, a check), the lake
@@ -40,6 +41,8 @@ Never: a link, mapping or value the sources or a person do not give; a meaning w
 document or a person's word behind it; a rule changed or a row dropped so that something turns green; a person's
 decision overruled; something found that stays in your report alone.
 
-Skills, one per kind of work: `set-up` (data you do not know, to an output with its contract), `maintain` (a new
-delivery, or a change to what stands), `answer` (a question about a figure or a contract). Statements, reads and
+Skills: `source` (get to know delivered data and write its contract), `contract` (build an output someone asked
+for, to its contract), `maintain` (a new delivery, or a change to what stands), `use` (figures, analysis and
+questions on an output). The first two are two things to work on, not two phases: which comes first depends on
+what you were asked, and each says how to tell. Statements, reads and
 the answer's fields, to look up: the resource `doc://glossdb/reference.md`.

@@ -22,7 +22,7 @@ pub const APP_MIME: &str = "text/html;profile=mcp-app";
 /// whether the card reads it (`GET`) or sends a form to it (`POST`).
 pub const ASK: &str = "ask";
 pub const CARD: &str = "card";
-/// A card's path: the source or contract its questions are in, then what is shown, as `/<schema>/ask` is the page.
+/// A card's path: the source or output its questions are in, then what is shown, as `/<schema>/ask` is the page.
 pub const ASK_PATH: &str = "ask";
 
 /// The schema of a card's path `<schema>/ask`.
@@ -228,7 +228,7 @@ fn prose(written: &str, refs: &Refs) -> String {
     shown
 }
 
-/// The questions of one source or contract, each with its decision, in the order they were asked.
+/// The questions of one source or output, each with its decision, in the order they were asked.
 fn questions_of(schema: &str, which: &str) -> String {
     format!(
         "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
@@ -303,7 +303,7 @@ async fn articles(
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
-/// The open questions of a source or contract, each with its form, and below them a contract as it stands.
+/// The open questions of a source or output, each with its form, and below them a contract as it stands.
 /// A contract with no question open shows as the contract alone.
 pub async fn questions(lake: &Lake, person: &str, schema: &str) -> Result<String, String> {
     let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
@@ -322,19 +322,12 @@ fn accepting(schema: &str) -> String {
     format!("accept\u{1f}{schema}")
 }
 
-/// A contract as it stands, for its owner. A source has no status: `None`.
+/// The contract of a source or an output as it stands, for its owner.
 pub async fn contract(lake: &Lake, person: &str, schema: &str) -> Result<Option<Value>, String> {
-    let read = format!(
-        "SELECT c.*, (SELECT count(*) FROM gloss.facts({0}) WHERE property = 'source' AND object_name = '') AS source \
-         FROM gloss.contract({0}) c",
-        quoted(schema)
-    );
+    let read = format!("FROM gloss.contract({})", quoted(schema));
     let Some(mut row) = rows(lake, person, &read).await?.into_iter().next() else {
         return Ok(None);
     };
-    if row["source"] != 0 {
-        return Ok(None);
-    }
     row["schema"] = schema.into();
     // the person by their name, as the interface named them
     row["accepted_name"] = text(&row, "accepted_by")
@@ -370,7 +363,7 @@ async fn accept(
     render("contract.html", &json!({ "c": contract, "now": true }))
 }
 
-/// How many questions of a source or contract no person has answered.
+/// How many questions of a source or output no person has answered.
 pub async fn open_count(lake: &Lake, person: &str, schema: &str) -> Result<usize, String> {
     Ok(rows(lake, person, &questions_of(schema, OPEN)).await?.len())
 }

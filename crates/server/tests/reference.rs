@@ -26,8 +26,8 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<key>", "k"),
         ("<column>", "v"),
         ("<check>", "c1"),
-        ("<contract>", "c"),
-        ("<output>", "o"),
+        ("<output>", "c"),
+        ("<view>", "o"),
         ("<question id>", "q1"),
         ("<period>", "k"),
         ("<dimension>", "k"),
@@ -38,7 +38,13 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<from>", "k"),
     ];
     // the reference first, then the skills in the order of the work
-    let skills = ["set-up/SKILL.md", "maintain/SKILL.md", "answer/SKILL.md"].map(|file| {
+    let skills = [
+        "source/SKILL.md",
+        "contract/SKILL.md",
+        "maintain/SKILL.md",
+        "use/SKILL.md",
+    ]
+    .map(|file| {
         let path = format!("{}/../../skills/{file}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).unwrap()
     });

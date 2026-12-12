@@ -36,12 +36,12 @@ is a field beside the code.
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
 | `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
 | `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
-| `.tables` | each table whose rows the call changed, a load's tables among them, and each output above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
+| `.tables` | each table whose rows the call changed, a load's tables among them, and each view above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
 | `.facts_not_understood` | a stated fact whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
-| `failed_after_call` | what the server could not do for the sources and contracts it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
+| `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
 A reading call answers with `results`: per statement, its rows.
 
@@ -75,16 +75,16 @@ A reading call answers with `results`: per statement, its rows.
 6. Nothing about the data is cached. The state is the query: now, or as of a snapshot
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
-7. The reads. Each takes the source or contract it is about: `gloss.facts('<schema>')`
+7. The reads. Each takes the source or output it is about: `gloss.facts('<schema>')`
    (facts with who and why, what each rests on, and a `problem` where one is not
    understood), `gloss.checks('<schema>')` (each check and its query),
    `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
-   `gloss.broken_views('<schema>')`, `gloss.contract('<contract>')`,
-   `gloss.odcs('<contract>')`. By object: `gloss.upstream`, `gloss.downstream`,
+   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`,
+   `gloss.odcs('<output>')`. By object: `gloss.upstream`, `gloss.downstream`,
    `gloss.column_lineage`, `gloss.column_impact`. Over the lake: `gloss.schemas`,
    `gloss.objects`, `gloss.columns`, `lake.snapshots()`.
 8. What only a person knows is a question (`<schema>._gloss.question`), asked in the
-   source or contract it is about; their answer a decision there.
+   source or output it is about; their answer a decision there.
 9. After you connect again, read this page again.
 
 ## By design: fail fast and loud
