@@ -207,8 +207,8 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own).is_err());
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120)).unwrap();
+    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own, &[]).is_err());
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &[]).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -217,6 +217,36 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         .await
         .unwrap();
     assert!(rows[0][0]["n"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_named_at_the_start_is_there_for_a_view_now_and_after_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, data) = paths(&dir);
+    let spatial = ["spatial".to_string()];
+    let columns =
+        "SELECT column_name FROM gloss.columns WHERE schema_name = 's' AND object_name = 'p'";
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
+    lake.write(
+        "a",
+        "a view on a function of the extension",
+        "CREATE SCHEMA s; CREATE VIEW s.p AS SELECT ST_X(ST_Point(1, 2)) AS x",
+    )
+    .await
+    .unwrap();
+    let rows = lake
+        .read(glossdb_engine::Caller::new(), columns)
+        .await
+        .unwrap();
+    assert_eq!(rows[0][0]["column_name"], "x");
+    lake.close().await;
+    drop(lake);
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
+    let rows = lake
+        .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
+        .await
+        .unwrap();
+    assert_eq!(rows[0][0]["x"], 1.0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

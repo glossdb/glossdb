@@ -92,7 +92,9 @@ to take out when polyglot reads deep statements on an ordinary stack.
 **A function of ours inside the engine.** What a read needs and SQL cannot do by itself
 is a function the server registers when it opens the lake (`crates/engine/src/function.rs`;
 the functions are in `crates/core/src/functions`). It is compiled into the server, not a
-loadable extension, and is there for every connection. The engine's memory stays on the
+loadable extension, and is there for every connection. The engine's own extensions a
+deployment names at the start (`--extensions spatial`) are loaded at the same moment,
+before the lake is attached. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, from the view's text and the columns as they are. The server runs it

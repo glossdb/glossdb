@@ -48,6 +48,8 @@ says what is open.
 
 Requires Rust (the version in `rust-toolchain.toml`) and network access
 on the first start, when DuckDB installs its `ducklake` extension.
+`--extensions spatial` (a list with commas) loads the engine's own
+extensions a deployment's data needs at every start.
 
 ```bash
 cargo build --release

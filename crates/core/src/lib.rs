@@ -20,7 +20,13 @@ macro_rules! sql {
 pub const OWN: &str = "gloss";
 
 /// Open the lake. A new lake gets the server's own vocabulary, views and macros.
-pub fn open(catalog: &str, data_path: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
+pub fn open(
+    catalog: &str,
+    data_path: &str,
+    limits: Limits,
+    mark: &Mark,
+    extensions: &[String],
+) -> Result<Db, Error> {
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
@@ -38,6 +44,7 @@ pub fn open(catalog: &str, data_path: &str, limits: Limits, mark: &Mark) -> Resu
             memory: sql!("model/open"),
             ready: &|s| sync(s, mark),
         },
+        extensions,
     )
 }
 
@@ -690,10 +697,16 @@ pub struct Lake {
 
 impl Lake {
     /// `catalog`: a `.ducklake` file or `postgres:…`; `data_path`: where the lake's files are.
-    pub fn open(catalog: &str, data_path: &str, limits: Limits) -> Result<Lake, Error> {
+    /// `extensions`: the engine's own extensions loaded at the start, by name (`spatial`).
+    pub fn open(
+        catalog: &str,
+        data_path: &str,
+        limits: Limits,
+        extensions: &[String],
+    ) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {
-            db: open(catalog, data_path, limits, &mark)?,
+            db: open(catalog, data_path, limits, &mark, extensions)?,
             mark,
             calls: 0.into(),
         })

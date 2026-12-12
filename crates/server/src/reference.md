@@ -61,10 +61,11 @@ no view is bound to answer. DuckDB's own catalog (`duckdb_tables()`, `duckdb_vie
 there; and it binds every view it lists, unless you name the view (`table_name =
 '<view>'`).
 
-The engine's own extensions are there for data that needs them, such as `spatial` for
-coordinates: `LOAD spatial;` as the first statement of a call (`INSTALL spatial;` before
-it where the engine says it is not installed). It stays loaded while the server runs. A
-view that uses its functions fails after a restart until it is loaded again.
+The engine's own extensions, such as `spatial` for coordinates, are loaded when the
+server is started with them (`--extensions spatial`). Where the engine answers that a
+function exists in an extension that is not loaded, the server was started without it:
+say so to the person who runs it. A view built on a `LOAD` of your own fails after the
+next start.
 
 ## 2. Sources and outputs
 

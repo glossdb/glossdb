@@ -27,7 +27,7 @@ fn served() -> Served {
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = format!("{}/", dir.path().join("warehouse").display());
-    let lake = Arc::new(Lake::open(&catalog, &data, limits).unwrap());
+    let lake = Arc::new(Lake::open(&catalog, &data, limits, &[]).unwrap());
     let skills =
         Arc::new(glossdb_server::skills::catalog(&dir.path().join("skills"), &[]).unwrap());
     Served {
