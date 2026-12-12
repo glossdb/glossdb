@@ -79,9 +79,10 @@ Each item is answered with the read you ran and what it returned.
   the source. Each difference is one you intended.
 - The view's rows and totals against the sources', as a check: what the build lost or doubled.
 - Everything still open is a question in the lake, or is watched by a check, and is named in your report.
-- A second reader has looked at the view as it now stands (below): each item it
-  returned is covered by a stated term, or became a fact, a check or a question. Where your client can start no
-  agent, your report says that nobody but you looked.
+- A second reader has looked at the view as it now stands (below), and you went through what it returned item
+  by item: each one changed the view, or became a fact, a check or a question, and your report says which. An
+  item is not closed because the view passes your checks: it read the data without your intentions, which is
+  what you can no longer do. Where your client can start no agent, your report says that nobody but you looked.
 
 ## Asking
 
