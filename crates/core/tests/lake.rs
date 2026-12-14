@@ -207,8 +207,8 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own, &[]).is_err());
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &[]).unwrap();
+    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own, "").is_err());
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), "").unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -217,36 +217,6 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         .await
         .unwrap();
     assert!(rows[0][0]["n"].as_i64().unwrap() > 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_extension_named_at_the_start_is_there_for_a_view_now_and_after_the_next_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
-    let spatial = ["spatial".to_string()];
-    let columns =
-        "SELECT column_name FROM gloss.columns WHERE schema_name = 's' AND object_name = 'p'";
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
-    lake.write(
-        "a",
-        "a view on a function of the extension",
-        "CREATE SCHEMA s; CREATE VIEW s.p AS SELECT ST_X(ST_Point(1, 2)) AS x",
-    )
-    .await
-    .unwrap();
-    let rows = lake
-        .read(glossdb_engine::Caller::new(), columns)
-        .await
-        .unwrap();
-    assert_eq!(rows[0][0]["column_name"], "x");
-    lake.close().await;
-    drop(lake);
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
-    let rows = lake
-        .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
-        .await
-        .unwrap();
-    assert_eq!(rows[0][0]["x"], 1.0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,4 +352,47 @@ async fn a_read_keeps_every_column_and_every_digit() {
     assert_eq!(rows[0]["k"], 1);
     assert_eq!(rows[0]["k_1"], 2);
     assert_eq!(rows[0]["K_2"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_deployments_statements_run_before_the_lake_is_attached_at_every_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, data) = paths(&dir);
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("f.csv");
+    std::fs::write(&file, "a\n1\n").unwrap();
+    // an extension loaded, then the engine closed to everything but the lake's own folder; a closed engine
+    // loads nothing more and opens no folder of secrets, so the lake's extension is loaded and the secrets
+    // are read before
+    let init = format!(
+        "LOAD ducklake; INSTALL spatial; LOAD spatial; SELECT count(*) FROM duckdb_secrets(); SET allowed_directories = ['{}/']; SET enable_external_access = false;",
+        dir.path().display()
+    );
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &init).unwrap();
+    lake.write(
+        "a",
+        "a view on a function of the extension",
+        "CREATE SCHEMA s; CREATE VIEW s.p AS SELECT ST_X(ST_Point(1, 2)) AS x",
+    )
+    .await
+    .unwrap();
+    lake.close().await;
+    drop(lake);
+    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &init).unwrap();
+    let rows = lake
+        .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
+        .await
+        .unwrap();
+    assert_eq!(rows[0][0]["x"], 1.0);
+    let read = format!("FROM read_csv('{}')", file.display());
+    let refused = lake
+        .read(glossdb_engine::Caller::new(), &read)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.engine.as_deref(), Some("ConfigurationPermission"));
+    assert!(
+        lake.write("a", "open it again", "SET enable_external_access = true")
+            .await
+            .is_err()
+    );
 }

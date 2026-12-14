@@ -62,10 +62,12 @@ there; and it binds every view it lists, unless you name the view (`table_name =
 '<view>'`).
 
 The engine's own extensions, such as `spatial` for coordinates, are loaded when the
-server is started with them (`--extensions spatial`). Where the engine answers that a
+server is started with them (its start file, `LOAD spatial`). Where the engine answers that a
 function exists in an extension that is not loaded, the server was started without it:
 say so to the person who runs it. A view built on a `LOAD` of your own fails after the
-next start.
+next start. Where the engine answers that file system operations are disabled by
+configuration, this server reads and writes only the places it was started with: the
+file, the address or the extension you named is not among them, and no call changes that.
 
 ## 2. Sources and outputs
 

@@ -48,8 +48,6 @@ says what is open.
 
 Requires Rust (the version in `rust-toolchain.toml`) and network access
 on the first start, when DuckDB installs its `ducklake` extension.
-`--extensions spatial` (a list with commas) loads the engine's own
-extensions a deployment's data needs at every start.
 
 ```bash
 cargo build --release
@@ -58,7 +56,15 @@ GLOSSDB_INSECURE_OPEN=true target/release/glossdb --workspace ./lake
 
 The server listens on `127.0.0.1:8080`. The workspace directory holds
 the lake's catalog and its files. `--catalog` names a catalog elsewhere,
-as DuckLake takes it (PostgreSQL for several processes on one lake).
+as DuckLake takes it (PostgreSQL for several processes on one lake), and
+`--data` the place of the files (a directory, or a store: `s3://bucket/lake/`).
+
+What else a deployment needs is DuckDB's own configuration, in a file of
+DuckDB statements the server runs once before it attaches the lake
+(`--init <file.sql>`): the folder its secrets are in, the extensions it
+loads, what a call may reach. `docs/init.sql` is the file of the image
+(`Dockerfile`) and says each. A secret is a DuckDB secret, kept in that
+folder; none is in a flag, a variable or the file.
 The log is JSON lines on standard output: one line per call, without
 statement text and without data.
 

@@ -92,9 +92,12 @@ to take out when polyglot reads deep statements on an ordinary stack.
 **A function of ours inside the engine.** What a read needs and SQL cannot do by itself
 is a function the server registers when it opens the lake (`crates/engine/src/function.rs`;
 the functions are in `crates/core/src/functions`). It is compiled into the server, not a
-loadable extension, and is there for every connection. The engine's own extensions a
-deployment names at the start (`--extensions spatial`) are loaded at the same moment,
-before the lake is attached. The engine's memory stays on the
+loadable extension, and is there for every connection. What a deployment configures is the
+engine's, in the engine's language: a file of statements the server runs once before the lake is
+attached (`--init`; `docs/init.sql`). It names the folder of the deployment's secrets, loads the
+engine's own extensions, and may close the engine to every place but the ones it names
+(`enable_external_access`, which no call can turn back on; run on 2.0.1). Every secret is a DuckDB
+secret in that folder, read by the engine and shown to a caller without its value. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, from the view's text and the columns as they are. The server runs it

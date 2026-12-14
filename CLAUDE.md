@@ -108,6 +108,7 @@ The product and nothing else.
 | `ARCHITECTURE.md` | the design, agreed with the project lead |
 | `docs/errors.md` | what a caller receives: codes, answers, the served context |
 | `docs/telemetry.md` | logs, traces, metrics; what reading views costs |
+| `docs/init.sql`, `Dockerfile` | the statements a deployment's engine starts with, and the image they are part of |
 | `.claude/plans/plan.md` | the order of work; the step in hand with its design note (local, not published) |
 | the issues on GitHub, milestone `v0.4.0` | known gaps and ideas for later; none gets a first step before it is picked |
 | `crates/engine` | DuckDB and the lake: the session, typed reads, our functions' registration, the error with its five codes |
