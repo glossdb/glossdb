@@ -473,7 +473,7 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
     l.source_of("r", "d", "full", &["k"], "k,m\n1,x\n2,y\n")
         .await;
     // the lake keeps a view as the engine prints it: each branch in brackets, a join in brackets, a set
-    // operation in FROM without a name. What decides the rows is read in every branch, by the tables behind
+    // operation in FROM without a name, a lateral subquery without its word. What decides the rows is read in every branch, by the tables behind
     // the aliases
     l.write(
         "agent:a",
@@ -483,13 +483,15 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
            SELECT x.k, x.n, y.m FROM s.t AS x LEFT JOIN r.d AS y ON x.k = y.k WHERE x.v > 0 \
            UNION ALL \
            SELECT z.k, z.n, e.m FROM s.t AS z JOIN r.d AS e USING (k) WHERE z.n <> 'a'; \
-         CREATE VIEW c.g AS SELECT n, count(*) AS rows_in FROM (SELECT n FROM s.t WHERE v > 0 UNION ALL SELECT m FROM r.d WHERE k > 1) GROUP BY n",
+         CREATE VIEW c.g AS SELECT n, count(*) AS rows_in FROM (SELECT n FROM s.t WHERE v > 0 UNION ALL SELECT m FROM r.d WHERE k > 1) GROUP BY n; \
+         CREATE VIEW c.l AS SELECT x.k, y.m FROM s.t AS x, LATERAL (SELECT m FROM r.d AS d WHERE d.k = x.k) AS y WHERE x.v > 0",
     )
     .await
     .unwrap();
     for (view, rows) in [
         ("w", vec!["r.d.k", "s.t.k", "s.t.n", "s.t.v"]),
         ("g", vec!["r.d.k", "r.d.m", "s.t.n", "s.t.v"]),
+        ("l", vec!["r.d.k", "s.t.k", "s.t.v"]),
     ] {
         let read = l
             .rows(&format!(
@@ -514,5 +516,5 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
     let rests = l
         .rows("SELECT DISTINCT object_name FROM gloss.column_impact('s', 't', 'v') WHERE schema_name = 'c' ORDER BY ALL")
         .await;
-    assert_eq!(rests.len(), 2, "{rests:?}");
+    assert_eq!(rests.len(), 3, "{rests:?}");
 }

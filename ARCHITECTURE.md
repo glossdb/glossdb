@@ -115,9 +115,9 @@ with tobilg/polyglot#603 on top, and one change of ours: a function called by a 
 name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
 read as a column of a table `gloss` and the star beside it stayed unexpanded. And the columns that decide
 a view's rows are read where DuckDB prints brackets: around each branch of a set operation, around a join
-with `USING` or `NATURAL`, around a set operation in `FROM`; before, every stored view with a `UNION` listed
-no join key and no filter column (fifty usual queries, written and as stored, against sqlglot: 15 lost
-such columns, now one, a lateral subquery, which DuckDB prints without the word). On the two retail test lakes every view above the tables
+with `USING` or `NATURAL`, around a set operation in `FROM`, and in a lateral subquery, which DuckDB prints without
+the word; before, every stored view with a `UNION` listed no join key and no filter column (fifty usual
+queries, written and as stored, against sqlglot: 15 lost such columns, now none). On the two retail test lakes every view above the tables
 then gives the engine's columns. It goes back to the crates.io release when that has the
 fixes.
 
