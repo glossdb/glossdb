@@ -294,18 +294,23 @@ fn text(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The statements that attach a lake under the name the server uses. `catalog`: a `.ducklake` file or
+/// `postgres:…`, as DuckLake takes it; `data_path`: where the lake's files are.
+pub fn attach(catalog: &str, data_path: &str) -> String {
+    format!(
+        "LOAD ducklake; ATTACH {} AS lake (DATA_PATH {});",
+        text(&format!("ducklake:{catalog}")),
+        text(data_path)
+    )
+}
+
 impl Db {
-    /// Open the lake; a new lake gets the server's own schema. `catalog`: a `.ducklake` file or `postgres:…`.
-    /// `init`: the deployment's own statements in the engine's language, run first and once: where its secrets
-    /// and extensions are, which extensions it loads, what the engine may reach. A view that uses an extension
-    /// loaded there binds from the first call and after every start.
-    pub fn open(
-        catalog: &str,
-        data_path: &str,
-        limits: Limits,
-        own: &Own,
-        init: &str,
-    ) -> Result<Db, Error> {
+    /// Open the lake; a new lake gets the server's own schema. `init`: the statements the engine starts
+    /// with, in its own language, run once: where the deployment's secrets and extensions are, what it loads,
+    /// the lake attached `AS lake` ([`attach`] writes that statement for a catalog and a place of files), and
+    /// what the engine may reach after. A view that uses an extension loaded there binds from the first call
+    /// and after every start.
+    pub fn open(init: &str, limits: Limits, own: &Own) -> Result<Db, Error> {
         let env = Environment::new()?;
         let instance = InstanceBuilder::new().build(&env)?;
         instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
@@ -315,16 +320,6 @@ impl Db {
             statements: std::cell::Cell::new(0),
         };
         session.script(init)?;
-        session.run("LOAD ducklake", &[])?;
-        // the two places are the operator's configuration, not a caller's value
-        session.run(
-            &format!(
-                "ATTACH {} AS lake (DATA_PATH {})",
-                text(&format!("ducklake:{catalog}")),
-                text(data_path)
-            ),
-            &[],
-        )?;
         session.run("USE lake", &[])?;
         for function in own.functions {
             function::register(&session.conn, function)?;

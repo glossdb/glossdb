@@ -95,8 +95,11 @@ the functions are in `crates/core/src/functions`). It is compiled into the serve
 loadable extension, and is there for every connection. What a deployment configures is the
 engine's, in the engine's language: a file of statements the server runs once before the lake is
 attached (`--init`; `docs/init.sql`). It names the folder of the deployment's secrets, loads the
-engine's own extensions, and may close the engine to every place but the ones it names
-(`enable_external_access`, which no call can turn back on; run on 2.0.1). Every secret is a DuckDB
+engine's own extensions, and may close the engine to every place but the ones it names, as DuckDB's guide "Securing DuckDB"
+prescribes (`enable_external_access`, `lock_configuration`; no call turns either back; run on 2.0.1).
+The lake is attached by one statement of that start text, `AS lake`: written by the server from
+`--workspace` or `--catalog` and `--data` after the file's own statements, or by the file itself above
+its closing line, since a closed engine attaches no catalog in PostgreSQL. Every secret is a DuckDB
 secret in that folder, read by the engine and shown to a caller without its value. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its

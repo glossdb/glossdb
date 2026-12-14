@@ -207,8 +207,12 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own, "").is_err());
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), "").unwrap();
+    assert!(
+        glossdb_engine::Db::open(&glossdb_engine::attach(&catalog, &data), limits(120), &own)
+            .is_err()
+    );
+    let lake =
+        glossdb_core::Lake::open(&glossdb_engine::attach(&catalog, &data), limits(120)).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -355,20 +359,22 @@ async fn a_read_keeps_every_column_and_every_digit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_deployments_statements_run_before_the_lake_is_attached_at_every_start() {
+async fn a_start_file_loads_attaches_and_closes_the_engine_at_every_start() {
     let dir = tempfile::tempdir().unwrap();
     let (catalog, data) = paths(&dir);
     let outside = tempfile::tempdir().unwrap();
     let file = outside.path().join("f.csv");
     std::fs::write(&file, "a\n1\n").unwrap();
     // an extension loaded, then the engine closed to everything but the lake's own folder; a closed engine
-    // loads nothing more and opens no folder of secrets, so the lake's extension is loaded and the secrets
-    // are read before
+    // loads nothing more, opens no folder of secrets and attaches no catalog elsewhere: the file does all three
+    // before, as the engine's own guide says, and the server finds the lake attached
     let init = format!(
-        "LOAD ducklake; INSTALL spatial; LOAD spatial; SELECT count(*) FROM duckdb_secrets(); SET allowed_directories = ['{}/']; SET enable_external_access = false;",
+        "LOAD ducklake; INSTALL spatial; LOAD spatial; SELECT count(*) FROM duckdb_secrets(); \
+         ATTACH 'ducklake:{catalog}' AS lake (DATA_PATH '{data}'); \
+         SET allowed_directories = ['{}/']; SET enable_external_access = false; SET lock_configuration = true;",
         dir.path().display()
     );
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &init).unwrap();
+    let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
     lake.write(
         "a",
         "a view on a function of the extension",
@@ -378,7 +384,7 @@ async fn the_deployments_statements_run_before_the_lake_is_attached_at_every_sta
     .unwrap();
     lake.close().await;
     drop(lake);
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &init).unwrap();
+    let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
     let rows = lake
         .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
         .await

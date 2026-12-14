@@ -35,4 +35,3 @@ ENV GLOSSDB_INIT=/etc/glossdb/init.sql \
 USER nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/glossdb"]
-CMD ["--workspace", "/lake"]

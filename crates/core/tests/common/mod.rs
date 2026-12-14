@@ -38,7 +38,7 @@ pub fn lake_with(limits: Limits) -> Scratch {
     let dir = tempfile::tempdir().unwrap();
     let (catalog, data) = paths(&dir);
     Scratch {
-        lake: Lake::open(&catalog, &data, limits, "").unwrap(),
+        lake: Lake::open(&glossdb_engine::attach(&catalog, &data), limits).unwrap(),
         dir,
     }
 }
