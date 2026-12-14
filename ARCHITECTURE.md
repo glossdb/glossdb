@@ -111,12 +111,13 @@ Experimental; it may become a function or an extension of its own.
 in brackets and a named value list inside a query of its own, and that text is what
 lineage on request reads. polyglot's release 0.14.5 lost columns on both forms without an
 error. The product depends on `phas02/polyglot` at a fixed commit: polyglot's main branch
-with tobilg/polyglot#603 on top, and one change of ours: a function called by a qualified
+with tobilg/polyglot#603 on top, and changes of ours. A function called by a qualified
 name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
 read as a column of a table `gloss` and the star beside it stayed unexpanded. And the columns that decide
 a view's rows are read where DuckDB prints brackets: around each branch of a set operation, around a join
-with `USING` or `NATURAL`, around a set operation in `FROM`, and in a lateral subquery, which DuckDB prints without
-the word; before, every stored view with a `UNION` listed no join key and no filter column (fifty usual
+with `USING` or `NATURAL`, around a set operation in `FROM`, named or not, and in a lateral subquery, which DuckDB prints without
+the word; before, a stored view with a `UNION` listed no join key and no filter column of a branch that names its
+table by an alias (fifty usual
 queries, written and as stored, against sqlglot: 15 lost such columns, now none). On the two retail test lakes every view above the tables
 then gives the engine's columns. It goes back to the crates.io release when that has the
 fixes.
