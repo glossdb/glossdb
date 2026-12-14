@@ -8,6 +8,8 @@
 --              CREATE PERSISTENT SECRET store (TYPE s3, KEY_ID '…', SECRET '…', SCOPE 's3://<bucket>/');
 --              CREATE PERSISTENT SECRET (TYPE postgres, HOST '…', DATABASE '…', USER '…', PASSWORD '…');"
 -- (a PostgreSQL secret without a name is the one a catalog in PostgreSQL connects with)
+-- DuckDB reads a secret's file only where its owner alone may read it (mode 400 or 600, owned by the
+-- server's user); the folder itself takes no writes.
 SET secret_directory = '/secrets';
 
 -- The extensions were installed when the image was built; a start downloads nothing.

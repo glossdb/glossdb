@@ -11,10 +11,9 @@ FROM debian:bookworm-slim AS extensions
 ARG TARGETARCH
 ARG DUCKDB=v2.0.1
 ARG EXTENSIONS="ducklake httpfs aws azure postgres spatial"
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
- && curl -fsSL -o /tmp/duckdb.zip \
-      "https://github.com/duckdb/duckdb/releases/download/${DUCKDB}/duckdb_cli-linux-${TARGETARCH}.zip" \
- && unzip /tmp/duckdb.zip -d /usr/local/bin
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB}/duckdb-cli-linux-${TARGETARCH}.tar.gz" \
+    | tar -xz -C /usr/local/bin
 RUN mkdir /extensions /secrets /lake \
  && for name in ${EXTENSIONS}; do \
       duckdb -c "SET extension_directories = ['/extensions']; INSTALL ${name};" || exit 1; \
