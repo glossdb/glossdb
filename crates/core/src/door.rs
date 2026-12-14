@@ -184,18 +184,7 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
                     false => at_place(at, column).into_iter().collect(),
                 };
             }
-            // a name of the query's own. Inside a branch of a set operation polyglot names a column's source as
-            // the branch does: where that is a table's bare name, the tables of the query with that name that
-            // have the column (in several branches, each of them)
-            let found: Vec<Value> = (0..names.len())
-                .filter(|at| {
-                    table.is_some_and(|bare| names[*at].table.eq_ignore_ascii_case(bare))
-                        && has(*at, column)
-                })
-                .filter_map(|at| at_place(at, column))
-                .collect();
             match table {
-                _ if !found.is_empty() => found,
                 // the name the engine prints for a list of values written into the query: constants
                 Some(written) if written.eq_ignore_ascii_case("valueslist") => {
                     vec![json!({"constants": true})]
