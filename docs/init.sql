@@ -22,6 +22,11 @@ SET autoload_known_extensions = false;
 SET autoinstall_known_extensions = false;
 SET allow_community_extensions = false;
 
+-- Where a query larger than memory spills. The engine takes its memory limit and threads from the container;
+-- the folder is on the container's own disk and is empty again after each query.
+SET temp_directory = '/lake/.tmp';
+-- SET max_temp_directory_size = '<what this size of container may use>';  -- default: 90% of the free disk
+
 -- The secrets folder is opened at the first use of a secret: here, while it can be.
 SELECT count(*) FROM duckdb_secrets();
 
