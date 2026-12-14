@@ -13,7 +13,7 @@ use glossdb_server::router;
 const USAGE: &str = "usage: glossdb (--workspace <dir> | --catalog <catalog> --data <path> | --init <file.sql>) [--addr <ip:port>] [--skills <dir>]... | --version
 --workspace is one directory for a lake on this machine: its files (warehouse/) and its catalog (catalog.ducklake).
 --catalog names the lake's catalog as DuckLake takes it: a file or postgres:dbname=... (its password in a secret, not here). --data names where the lake's files are: a directory or a store (s3://bucket/lake/). Either takes the place of what --workspace would give.
---init names a file of DuckDB statements the server runs once, before it attaches the lake: the directory the secrets are in (SET secret_directory), the extensions to LOAD, what the engine may reach. The places named by --workspace or --catalog and --data are attached after the file's statements. A file that closes the engine (SET enable_external_access = false) attaches the lake itself above that line (ATTACH 'ducklake:...' AS lake (DATA_PATH '...')) and is started without them. It holds no secret itself.
+--init names a file of DuckDB statements the server runs once, before it attaches the lake: the extensions to LOAD, the secrets (CREATE SECRET), what the engine may reach. Each variable of the environment is a DuckDB variable while the file runs (getvariable('<NAME>')) and is gone after it: a secret or a place is read from there. The places named by --workspace or --catalog and --data are attached after the file's statements. A file that closes the engine (SET enable_external_access = false) attaches the lake itself above that line (ATTACH 'ducklake:...' AS lake (DATA_PATH '...')) and is started without them. It holds no secret itself.
 --addr, --catalog, --data and --init also read GLOSSDB_ADDR, GLOSSDB_CATALOG, GLOSSDB_DATA and GLOSSDB_INIT, the flag winning.
 --skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS holds the folders comma-separated.
 GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, unverified.
@@ -134,6 +134,12 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         init.push_str("\n;\n");
         init.push_str(attach);
     }
+    let init = glossdb_engine::with_environment(
+        &init,
+        std::env::vars_os().filter_map(|(name, value)| {
+            Some((name.into_string().ok()?, value.into_string().ok()?))
+        }),
+    );
     let limits = Limits {
         connections: 64,
         wait: Duration::from_secs(30),

@@ -366,13 +366,20 @@ async fn a_start_file_loads_attaches_and_closes_the_engine_at_every_start() {
     let file = outside.path().join("f.csv");
     std::fs::write(&file, "a\n1\n").unwrap();
     // an extension loaded, then the engine closed to everything but the lake's own folder; a closed engine
-    // loads nothing more, opens no folder of secrets and attaches no catalog elsewhere: the file does all three
-    // before, as the engine's own guide says, and the server finds the lake attached
-    let init = format!(
-        "LOAD ducklake; INSTALL spatial; LOAD spatial; SELECT count(*) FROM duckdb_secrets(); \
-         ATTACH 'ducklake:{catalog}' AS lake (DATA_PATH '{data}'); \
-         SET allowed_directories = ['{}/']; SET enable_external_access = false; SET lock_configuration = true;",
-        dir.path().display()
+    // loads nothing more and attaches no catalog elsewhere: the file does both before, as the engine's own
+    // guide says, and the server finds the lake attached. The places come from the environment, as a
+    // deployment's secrets do: a variable while the file runs
+    let init = glossdb_engine::with_environment(
+        "LOAD ducklake; INSTALL spatial; LOAD spatial; \
+         ATTACH 'ducklake:' || getvariable('T_CATALOG') AS lake (DATA_PATH getvariable('T_DATA')); \
+         SET allowed_directories = [getvariable('T_ROOT')]; SET enable_external_access = false; \
+         SET lock_configuration = true;",
+        [
+            ("T_CATALOG".to_string(), catalog),
+            ("T_DATA".to_string(), data),
+            ("T_ROOT".to_string(), format!("{}/", dir.path().display())),
+        ]
+        .into_iter(),
     );
     let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
     lake.write(
@@ -390,6 +397,14 @@ async fn a_start_file_loads_attaches_and_closes_the_engine_at_every_start() {
         .await
         .unwrap();
     assert_eq!(rows[0][0]["x"], 1.0);
+    let rows = lake
+        .read(
+            glossdb_engine::Caller::new(),
+            "SELECT getvariable('T_DATA') AS v",
+        )
+        .await
+        .unwrap();
+    assert!(rows[0][0]["v"].is_null());
     let read = format!("FROM read_csv('{}')", file.display());
     let refused = lake
         .read(glossdb_engine::Caller::new(), &read)

@@ -1,20 +1,7 @@
 -- The statements the server runs once at a start, before it attaches the lake (--init, GLOSSDB_INIT).
--- This is the file of the image. It holds no secret: the secrets are in a folder or in the environment.
+-- This is the file of the image. It holds no secret and no place of a deployment: both are variables of the
+-- environment, each a DuckDB variable while this file runs (getvariable('<NAME>')) and gone after it.
 -- The order is DuckDB's, from "Securing DuckDB" (duckdb.org/docs/2.0/operations_manual/securing_duckdb/overview).
-
--- The secrets: persistent DuckDB secrets in a folder that is filled before the start and mounted read-only
--- (duckdb.org/docs/2.0/configuration/secrets_manager). Made with DuckDB's own shell:
---   duckdb -c "SET secret_directory = '<folder>';
---              CREATE PERSISTENT SECRET store (TYPE s3, KEY_ID '…', SECRET '…', SCOPE 's3://<bucket>/');
---              CREATE PERSISTENT SECRET (TYPE postgres, HOST '…', DATABASE '…', USER '…', PASSWORD '…');"
--- (a PostgreSQL secret without a name is the one a catalog in PostgreSQL connects with)
--- DuckDB reads a secret's file only where its owner alone may read it (mode 400 or 600, owned by the
--- server's user); the folder itself takes no writes.
-SET secret_directory = '/secrets';
--- Where the platform gives environment variables and no folder, nothing is written here: the PostgreSQL
--- client reads PGHOST, PGUSER and PGPASSWORD itself for the ATTACH below, and a store's keys come from
--- the AWS variables through  CREATE SECRET (TYPE s3, PROVIDER credential_chain);  (LOAD aws first).
--- A caller reads no variable: the engine has no getenv, and closed it opens no file under /proc.
 
 -- The extensions were installed when the image was built; a start downloads nothing.
 SET extension_directories = ['/extensions'];
@@ -31,18 +18,21 @@ SET allow_community_extensions = false;
 SET temp_directory = '/lake/.tmp';
 -- SET max_temp_directory_size = '<what this size of container may use>';  -- default: 90% of the free disk
 
--- The secrets folder is opened at the first use of a secret: here, while it can be.
-SELECT count(*) FROM duckdb_secrets();
+-- The secrets, from the environment: DuckDB secrets, shown to a caller without their values.
+-- CREATE SECRET (TYPE postgres, HOST getvariable('POSTGRES_HOST'), DATABASE getvariable('POSTGRES_DATABASE'),
+--                USER getvariable('POSTGRES_USER'), PASSWORD getvariable('POSTGRES_PASSWORD'));
+-- CREATE SECRET (TYPE r2, KEY_ID getvariable('R2_KEY_ID'), SECRET getvariable('R2_SECRET'),
+--                ACCOUNT_ID getvariable('R2_ACCOUNT_ID'));
 
 -- The lake, attached here under the name the server uses, since a closed engine attaches no catalog in
 -- PostgreSQL. A file without the closing lines below leaves this out and is started with --workspace, or
 -- --catalog and --data.
 ATTACH 'ducklake:/lake/catalog.ducklake' AS lake (DATA_PATH '/lake/warehouse/');
--- ATTACH 'ducklake:postgres:dbname=<name>' AS lake (DATA_PATH 's3://<bucket>/<lake>/');
+-- ATTACH 'ducklake:postgres:' AS lake (DATA_PATH 'r2://' || getvariable('R2_BUCKET') || '/');
 
 -- What a call reaches: the places named here and nothing else. A store is named after its extension is loaded.
 SET allowed_directories = ['/lake/'];
--- SET allowed_directories = ['s3://<bucket>/'];
+-- SET allowed_directories = ['r2://' || getvariable('R2_BUCKET') || '/', '/lake/'];
 SET enable_external_access = false;
 
 -- Nothing above is changed by a call.

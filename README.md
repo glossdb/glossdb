@@ -61,13 +61,13 @@ as DuckLake takes it (PostgreSQL for several processes on one lake), and
 
 What else a deployment needs is DuckDB's own configuration, in a file of
 DuckDB statements the server runs once before it attaches the lake
-(`--init <file.sql>`): the folder its secrets are in, the extensions it
-loads, what a call may reach, in the order DuckDB's own guide gives
+(`--init <file.sql>`): the extensions it
+loads, its secrets, what a call may reach, in the order DuckDB's own guide gives
 ("Securing DuckDB"). A file that closes the engine attaches the lake
 itself, `AS lake`, and then no flag names it. `docs/init.sql` is the
-file of the image (`Dockerfile`) and says each. A secret is a DuckDB secret, kept in that
-folder, or it is in the environment where the platform gives no folder (the PostgreSQL client's own
-variables, the store's keys); none is in a flag or the file.
+file of the image (`Dockerfile`) and says each. A secret comes from the environment: each variable of it is a DuckDB
+variable while the file runs (`CREATE SECRET (… PASSWORD getvariable('<NAME>'))`) and is gone after it;
+none is in a flag or the file.
 The log is JSON lines on standard output: one line per call, without
 statement text and without data.
 

@@ -14,7 +14,7 @@ ARG EXTENSIONS="ducklake httpfs aws azure postgres spatial"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
  && curl -fsSL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB}/duckdb-cli-linux-${TARGETARCH}.tar.gz" \
     | tar -xz -C /usr/local/bin
-RUN mkdir /extensions /secrets /lake \
+RUN mkdir /extensions /lake \
  && for name in ${EXTENSIONS}; do \
       duckdb -c "SET extension_directories = ['/extensions']; INSTALL ${name};" || exit 1; \
     done
@@ -22,9 +22,8 @@ RUN mkdir /extensions /secrets /lake \
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /src/target/release/glossdb /usr/local/bin/glossdb
 COPY --from=build /src/kits /kits
-# read by the server, written by nobody: the extensions, and the folder a deployment mounts its secrets on
+# read by the server, written by nobody: the extensions
 COPY --from=extensions --chown=root:root --chmod=555 /extensions /extensions
-COPY --from=extensions --chown=root:root --chmod=555 /secrets /secrets
 # the one folder the server writes to, where the lake is on this machine
 COPY --from=extensions --chown=nonroot:nonroot /lake /lake
 COPY docs/init.sql /etc/glossdb/init.sql

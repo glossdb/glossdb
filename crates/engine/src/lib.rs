@@ -304,9 +304,30 @@ pub fn attach(catalog: &str, data_path: &str) -> String {
     )
 }
 
+/// The start text with the process's environment in reach of its statements: each variable of the
+/// environment is a DuckDB variable while the text runs (`getvariable('<NAME>')` in a `CREATE SECRET` or
+/// an `ATTACH`) and is gone after it. This is how a deployment's secrets and places arrive.
+pub fn with_environment(init: &str, environment: impl Iterator<Item = (String, String)>) -> String {
+    let named: Vec<(String, String)> = environment
+        .filter(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .collect();
+    let mut out = String::new();
+    for (name, value) in &named {
+        out.push_str(&format!("SET VARIABLE \"{name}\" = {};\n", text(value)));
+    }
+    out.push_str(init);
+    out.push_str("\n;\n");
+    for (name, _) in &named {
+        out.push_str(&format!("RESET VARIABLE \"{name}\";\n"));
+    }
+    out
+}
+
 impl Db {
     /// Open the lake; a new lake gets the server's own schema. `init`: the statements the engine starts
-    /// with, in its own language, run once: where the deployment's secrets and extensions are, what it loads,
+    /// with, in its own language, run once: where the extensions are, what it loads, the deployment's secrets,
     /// the lake attached `AS lake` ([`attach`] writes that statement for a catalog and a place of files), and
     /// what the engine may reach after. A view that uses an extension loaded there binds from the first call
     /// and after every start.
