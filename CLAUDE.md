@@ -94,7 +94,7 @@ The product and nothing else.
   What a line of business knows is a kit under `kits/`: text and statements on the
   core's vocabulary, no code.
 - **No evaluation here.** Cases, runners, scorers and the briefings of
-  test agents live in `../glossval`.
+  test agents are not in this repository, and evaluation is not run, built or changed from it.
 - **A kit is for a business of small to medium size** whose data team is the CFO and
   their controllers. It names what the tables usually are, what always holds, the
   words that mean two things and how the figures add up, and it can be held against
@@ -163,7 +163,7 @@ one statement to the next by Rust (names known only from data become
 values of a generated second statement). What is lake-wide, like the
 graph, is worked out once per call and shared.
 
-## What agents are taught, and how it is confirmed
+## What agents are taught
 
 The skills, the server's instructions and the vocabulary are the product as much as the code.
 
@@ -173,14 +173,11 @@ The skills, the server's instructions and the vocabulary are the product as much
   a place, a statement or an answer of ours. Nothing in them comes from a test case or a fault planted in one: a miss
   in a run shows a general frame that is missing, and that frame is what gets written.
 - A function ships only with a measured case for it; otherwise a skill teaches it.
-- `../glossval` is ours to use and extend (runners for this product:
-  `tools/*.py`, one per kind of case). **Rotate the data**: a change to what agents read is
-  confirmed on at least two corpora of unrelated lines of business that were not
-  looked at while it was written, and not the pair of the round before; the plan
-  records which. A generated case whose faults we chose never confirms alone.
-- When runs keep showing the same thing, find the cause across the runs before the
-  next run and before reporting. A finding is shown on a running server, against what
-  the product already says about that state, before a fix is built.
+- Whether a change to what agents read holds is confirmed by the evaluation, which is worked on
+  elsewhere and not from this repository. Here a change is shown as an agent or a person uses it,
+  on a running server.
+- A finding is shown on a running server, against what the product already says about that
+  state, before a fix is built.
 
 ## In everything
 
