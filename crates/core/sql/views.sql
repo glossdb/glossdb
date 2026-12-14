@@ -11,8 +11,8 @@
 -- names a decision (`decision`) that a person gave on a question about this very table, view or column: the
 -- question lists it among its `subjects` and put a form or a plain question, not a table to look at. A decision on
 -- a `proposal` settles which columns an output has and what they are called, and nothing that is stated on them.
--- `measured`: it is a stated filter, so the row view marks the rows that break it. Neither: an agent stated it and
--- nothing watches it. `leave_out` names rules stated on the same table or column. `problem`: the vocabulary does not know the property (a misspelt name, or one
+-- `measured`: the lake watches it at every change: a stated filter or a key, whose breaking rows the row view
+-- marks (stated on the table or view, or on the build view that fills the table), or a check, whose rows are what it finds. Neither: an agent stated it and nothing watches it. `leave_out` names rules stated on the same table or column. `problem`: the vocabulary does not know the property (a misspelt name, or one
 -- to declare with a row in gloss.vocabulary), or the value is not of a JSON type the vocabulary gives it.
 CREATE MACRO gloss.facts(of) AS TABLE
 WITH n AS (SELECT object_id, any_value(part) AS part, arg_max(object_name, begin_snapshot) AS object_name FROM gloss._lib.named WHERE schema_name = of GROUP BY 1),
@@ -46,8 +46,10 @@ given AS (
   WHERE q.proposal IS NULL AND a.answer <> 'unknown' GROUP BY 1)
 SELECT f.*, d.value->>'$' AS decision,
        f.author LIKE 'person:%' OR g.question_id IS NOT NULL AS decided,
-       f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
-         SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')) AS measured,
+       (f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
+         SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')))
+         OR (f.column_name = '' AND f.object_name <> '' AND (f.property = 'check'
+           OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
        CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
             WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape
             WHEN f.property = 'leave_out' AND len(list_filter(TRY_CAST(f.value AS VARCHAR[]), lambda x: NOT list_contains(b.stated, x))) > 0
@@ -225,26 +227,34 @@ SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->
        'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(f.schema_name, f.part, f.object_name) AS sql
 FROM gloss.facts(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
 
--- What of the model of a source or contract nobody stated yet. For each output, and each table a view outside the
--- parts reads: what one row is, whether it is a fact or a dimension, the kind of a fact. For the columns of an
--- output, which is what people read: a number without a role (nobody said whether it may be summed), and a
--- measure's unit and how it adds up. A text or a date needs no role to be read rightly, so none is asked for.
--- Nothing is wrong where a row stands here: it is what a reader of the output cannot know yet.
+-- What of the model of a source or an output nobody stated yet. For each table and each view: what one row is,
+-- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
+-- of an output's views and those of a source's tables that a view names (the server's row views aside): a number without a role (nobody said
+-- whether it may be summed), and a measure's unit and how it adds up; for a table's column also what it records.
+-- A column of a table no view names is not listed: it is described when something reads it. A text or a date
+-- needs no role to be read rightly, so none is asked for. Nothing is wrong where a row stands here: it is what
+-- someone who builds on it or reads it cannot know yet.
 CREATE MACRO gloss.unspecified(of) AS TABLE
-WITH o AS (SELECT o.object_name, o.kind FROM gloss.objects o WHERE o.schema_name = of AND o.part = ''
-           AND (o.kind = 'view' OR EXISTS (FROM gloss._lib.edge e JOIN gloss.objects v ON v.object_id = e.view_id AND v.part = ''
-                                           WHERE (e.in_schema, e.in_part, e.in_object) = (of, '', o.object_name)))),
+WITH o AS (SELECT o.object_name, o.kind FROM gloss.objects o WHERE o.schema_name = of AND o.part = ''),
 f AS (SELECT object_name, column_name, property, value->>'$' AS said FROM gloss.facts(of) WHERE part = ''),
-c AS (SELECT n.object_name, n.column_name,
+named AS (SELECT DISTINCT in_object, in_column FROM gloss._lib.column_edge
+          WHERE in_schema = of AND in_part = '' AND part <> '_rows' AND basis <> 'not read' AND in_column <> ''),
+c AS (SELECT n.object_name, n.column_name, n.kind,
              regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.object_name, f.column_name, f.property) = (n.object_name, n.column_name, 'role')) AS role
-      FROM gloss.columns n WHERE n.schema_name = of AND n.part = '' AND n.kind = 'view')
+      FROM gloss.columns n WHERE n.schema_name = of AND n.part = ''
+        AND (n.kind = 'view' OR (n.object_name, n.column_name) IN (FROM named)))
 SELECT of AS schema_name, o.object_name, '' AS column_name, p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', p.property))
+UNION ALL
+SELECT of, o.object_name, '', 'key' FROM o WHERE o.object_name NOT IN (SELECT object_name FROM gloss._lib.keys(of))
 UNION ALL
 SELECT of, o.object_name, '', 'fact_type' FROM o
 WHERE EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property, f.said) = (o.object_name, '', 'role', 'fact'))
   AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', 'fact_type'))
+UNION ALL
+SELECT of, c.object_name, c.column_name, 'description' FROM c
+WHERE c.kind = 'table' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
 UNION ALL
 SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL

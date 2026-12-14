@@ -17,7 +17,7 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = format!("{}/", dir.path().join("warehouse").display());
-    let lake = Lake::open(&catalog, &data, limits).unwrap();
+    let lake = Lake::open(&catalog, &data, limits, &[]).unwrap();
     let file = dir.path().join("t.csv");
     std::fs::write(&file, "k,v\n1,0.2\n2,\n").unwrap();
     let names = [
@@ -26,8 +26,8 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<key>", "k"),
         ("<column>", "v"),
         ("<check>", "c1"),
-        ("<contract>", "c"),
-        ("<output>", "o"),
+        ("<output>", "c"),
+        ("<view>", "o"),
         ("<question id>", "q1"),
         ("<period>", "k"),
         ("<dimension>", "k"),
@@ -39,11 +39,10 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
     ];
     // the reference first, then the skills in the order of the work
     let skills = [
-        "explore/SKILL.md",
-        "agree/SKILL.md",
-        "build/SKILL.md",
-        "reload/SKILL.md",
-        "audit/SKILL.md",
+        "source/SKILL.md",
+        "contract/SKILL.md",
+        "maintain/SKILL.md",
+        "use/SKILL.md",
     ]
     .map(|file| {
         let path = format!("{}/../../skills/{file}", env!("CARGO_MANIFEST_DIR"));

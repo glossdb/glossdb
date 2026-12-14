@@ -64,10 +64,10 @@ fn sql_tools() -> Vec<Tool> {
          rows_changed, state_after_call, failed_after_call}`. `state_after_call` is the state, \
          computed now, of what the call touched: `load_changed` (per table of a loaded source the \
          rows that came, went and changed, the lines its reader rejected, and the read that sets what \
-         came against what stood), `tables` (the rows of each table and output, and \
+         came against what stood), `tables` (the rows of each table and each view above it, and \
          how many filters are stated on it), `checks` (rows each check finds, or the engine's \
-         error), `filters_broken` (rows that break a stated filter, and whether it leaves them out of an \
-         output; a table with filters stated and none here holds them all), `facts_not_understood` (a \
+         error), `filters_broken` (rows that break a stated filter, and whether it leaves them out of a \
+         view; a table with filters stated and none here holds them all), `facts_not_understood` (a \
          comment's property or value the vocabulary does not know), `views_broken` (views the \
          engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
          answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \
@@ -101,7 +101,7 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions of one source or contract before the person, as a card in the \
+        "Put the open questions of one source or output before its owner, and its contract to accept, as a card in the \
          conversation. Write the questions into `<schema>._gloss.question` first, then call this \
          with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
@@ -122,7 +122,7 @@ fn card_tools() -> Vec<Tool> {
          `<schema>._gloss.decision` and go on.",
         object(serde_json::json!({
             "type": "object",
-            "properties": { "schema": { "type": "string", "description": "The source or contract whose open questions are shown." } },
+            "properties": { "schema": { "type": "string", "description": "The source or output whose open questions are shown." } },
             "required": ["schema"]
         })),
     );
@@ -165,7 +165,7 @@ impl LakeMcp {
             card::ASK => {
                 let Some(schema) = arguments.get("schema").and_then(|v| v.as_str()) else {
                     return Some(CallToolResult::error(vec![ContentBlock::text(
-                        "Say whose questions: `schema` names the source or contract.",
+                        "Say whose questions: `schema` names the source or output.",
                     )]));
                 };
                 match card::open_count(&self.lake, &person, schema).await {

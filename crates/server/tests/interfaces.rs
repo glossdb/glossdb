@@ -27,7 +27,7 @@ fn served() -> Served {
     };
     let catalog = dir.path().join("catalog.ducklake").display().to_string();
     let data = format!("{}/", dir.path().join("warehouse").display());
-    let lake = Arc::new(Lake::open(&catalog, &data, limits).unwrap());
+    let lake = Arc::new(Lake::open(&catalog, &data, limits, &[]).unwrap());
     let skills =
         Arc::new(glossdb_server::skills::catalog(&dir.path().join("skills"), &[]).unwrap());
     Served {
@@ -232,9 +232,9 @@ async fn an_owner_accepts_a_contract_in_the_card_and_it_is_active_under_their_na
         let after = html.split("name=\"token\" value=\"").nth(1);
         after.and_then(|t| t.split('"').next()).map(str::to_string)
     };
-    // a source has nothing to accept
+    // a source has a contract too, and its owner can accept it
     let (_, shown) = s.send(card("s", json!({"method": "GET"}))).await;
-    assert!(token_of(shown["structuredContent"]["html"].as_str().unwrap()).is_none());
+    assert!(token_of(shown["structuredContent"]["html"].as_str().unwrap()).is_some());
     // with no question open the agent's call still puts the contract before its owner
     let (failed, answer) = s.tool("ask", json!({"schema": "c"})).await;
     assert!(!failed);

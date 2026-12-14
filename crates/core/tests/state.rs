@@ -333,6 +333,24 @@ async fn the_reads_on_a_table_measure_whether_two_columns_relate_and_what_could_
     assert!(keys.iter().any(|r| r["column_name"] == "k"), "{keys:?}");
     assert!(l.rows("FROM gloss.key_repeats('s.t', k)").await.is_empty());
     assert!(!l.rows("FROM gloss.text_shape('s.t')").await.is_empty());
+    // by category: s.c has the members a (2 rows), b and z; by a period with a measure: one row per k of s.t
+    let members = l
+        .rows("SELECT member, rows FROM gloss.slices('s.c') ORDER BY ALL")
+        .await;
+    assert_eq!(members.len(), 3);
+    assert_eq!(members[0]["member"], "a");
+    assert_eq!(members[0]["rows"], 2);
+    let by_period = l
+        .rows("SELECT period, rows, total FROM gloss.slices('s.t', per := k, measure := v) WHERE column_name = 'n' ORDER BY period")
+        .await;
+    assert_eq!(by_period.len(), 3);
+    assert_eq!(by_period[0]["period"], 1);
+    assert_eq!(by_period[0]["total"], 0.2);
+    // an empty value is a member
+    let empty = l
+        .rows("SELECT rows FROM gloss.slices('s.t') WHERE column_name = 'v' AND member IS NULL")
+        .await;
+    assert_eq!(empty[0]["rows"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -448,7 +466,8 @@ async fn a_contracts_document_lists_an_output_view_and_its_columns_terms_the_sta
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_reads() {
+async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_for_a_source_where_it_is_read()
+{
     let l = lake();
     l.source().await;
     l.write(
@@ -473,13 +492,37 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_what_it_rea
             )
         })
         .collect();
-    assert_eq!(said, [("", "fact_type"), ("v", "additivity")]);
-    // the table the output reads is listed too; a table nothing reads is not
-    let read = l
-        .rows("SELECT DISTINCT object_name FROM gloss.unspecified('s')")
+    assert_eq!(said, [("", "fact_type"), ("", "key"), ("v", "additivity")]);
+    // a source: its table, whose key the build view states, and the columns the output names; `n` nothing reads
+    let rows = l
+        .rows("SELECT column_name, property FROM gloss.unspecified('s') WHERE object_name = 't' ORDER BY ALL")
         .await;
-    assert_eq!(read.len(), 1);
-    assert_eq!(read[0]["object_name"], "t");
+    let said: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["column_name"].as_str().unwrap(),
+                r["property"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("", "grain"),
+            ("", "role"),
+            ("k", "description"),
+            ("k", "role"),
+            ("v", "description"),
+            ("v", "role")
+        ]
+    );
+    // a key is measured: the lake watches it
+    let watched = l
+        .rows("SELECT property, measured FROM gloss.facts('s') WHERE property = 'key'")
+        .await;
+    assert_eq!(watched.len(), 1);
+    assert_eq!(watched[0]["measured"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]

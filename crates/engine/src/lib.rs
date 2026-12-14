@@ -296,7 +296,15 @@ fn text(value: &str) -> String {
 
 impl Db {
     /// Open the lake; a new lake gets the server's own schema. `catalog`: a `.ducklake` file or `postgres:…`.
-    pub fn open(catalog: &str, data_path: &str, limits: Limits, own: &Own) -> Result<Db, Error> {
+    /// `extensions`: the engine's own extensions this deployment has, loaded before anything else, so that a
+    /// view that uses one binds from the first call and after every start.
+    pub fn open(
+        catalog: &str,
+        data_path: &str,
+        limits: Limits,
+        own: &Own,
+        extensions: &[String],
+    ) -> Result<Db, Error> {
         let env = Environment::new()?;
         let instance = InstanceBuilder::new().build(&env)?;
         instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
@@ -306,6 +314,10 @@ impl Db {
             statements: std::cell::Cell::new(0),
         };
         session.run("LOAD ducklake", &[])?;
+        for extension in extensions {
+            session.run(&format!("INSTALL {}", text(extension)), &[])?;
+            session.run(&format!("LOAD {}", text(extension)), &[])?;
+        }
         // the two places are the operator's configuration, not a caller's value
         session.run(
             &format!(
