@@ -1,5 +1,5 @@
 -- The statements the server runs once at a start, before it attaches the lake (--init, GLOSSDB_INIT).
--- This is the file of the image. It holds no secret: it says where the secrets are.
+-- This is the file of the image. It holds no secret: the secrets are in a folder or in the environment.
 -- The order is DuckDB's, from "Securing DuckDB" (duckdb.org/docs/2.0/operations_manual/securing_duckdb/overview).
 
 -- The secrets: persistent DuckDB secrets in a folder that is filled before the start and mounted read-only
@@ -11,6 +11,10 @@
 -- DuckDB reads a secret's file only where its owner alone may read it (mode 400 or 600, owned by the
 -- server's user); the folder itself takes no writes.
 SET secret_directory = '/secrets';
+-- Where the platform gives environment variables and no folder, nothing is written here: the PostgreSQL
+-- client reads PGHOST, PGUSER and PGPASSWORD itself for the ATTACH below, and a store's keys come from
+-- the AWS variables through  CREATE SECRET (TYPE s3, PROVIDER credential_chain);  (LOAD aws first).
+-- A caller reads no variable: the engine has no getenv, and closed it opens no file under /proc.
 
 -- The extensions were installed when the image was built; a start downloads nothing.
 SET extension_directories = ['/extensions'];

@@ -99,8 +99,10 @@ engine's own extensions, and may close the engine to every place but the ones it
 prescribes (`enable_external_access`, `lock_configuration`; no call turns either back; run on 2.0.1).
 The lake is attached by one statement of that start text, `AS lake`: written by the server from
 `--workspace` or `--catalog` and `--data` after the file's own statements, or by the file itself above
-its closing line, since a closed engine attaches no catalog in PostgreSQL. Every secret is a DuckDB
-secret in that folder, read by the engine and shown to a caller without its value. The engine's memory stays on the
+its closing line, since a closed engine attaches no catalog in PostgreSQL. A secret is a DuckDB
+secret in that folder, read by the engine and shown to a caller without its value, or a variable of the
+environment read by the PostgreSQL client and by DuckDB's credential chain; the engine has no function
+that reads a variable, and closed it opens no file that shows one. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, from the view's text and the columns as they are. The server runs it

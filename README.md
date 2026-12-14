@@ -66,7 +66,8 @@ loads, what a call may reach, in the order DuckDB's own guide gives
 ("Securing DuckDB"). A file that closes the engine attaches the lake
 itself, `AS lake`, and then no flag names it. `docs/init.sql` is the
 file of the image (`Dockerfile`) and says each. A secret is a DuckDB secret, kept in that
-folder; none is in a flag, a variable or the file.
+folder, or it is in the environment where the platform gives no folder (the PostgreSQL client's own
+variables, the store's keys); none is in a flag or the file.
 The log is JSON lines on standard output: one line per call, without
 statement text and without data.
 
