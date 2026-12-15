@@ -12,7 +12,7 @@ use glossdb_server::router;
 
 const USAGE: &str = "usage: glossdb (--workspace <dir> | --init <file.sql>) [--addr <ip:port>] [--skills <dir>]... | --version
 --workspace is one directory for a lake on this machine: its files (warehouse/) and its catalog (catalog.ducklake).
---init names a file of DuckDB statements for a deployment: the extensions it loads, its secrets, the lake attached AS lake, and what a call may reach. Each ${NAME} in it is a variable of the environment; the server puts the value there as a SQL string, and stops where one is not set. docs/init.sql is the one of the image.
+--init names a file of DuckDB statements for a deployment: the extensions it loads, its secrets, the lake attached AS lake, and what a call may reach. Each ${NAME} in it is a variable of the environment; the server puts the value there as a SQL string, and stops where one is not set. init.sql in the repository is the one of the image.
 --addr and --init also read GLOSSDB_ADDR and GLOSSDB_INIT, the flag winning.
 --skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS holds the folders comma-separated.
 GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, unverified.

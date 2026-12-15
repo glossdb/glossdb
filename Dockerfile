@@ -21,7 +21,7 @@ COPY --from=build /src/target/release/glossdb /usr/local/bin/glossdb
 COPY --from=build /src/kits /kits
 # where the engine looks for them by itself
 COPY --from=extensions --chown=nonroot:nonroot /root/.duckdb /home/nonroot/.duckdb
-COPY docs/init.sql /etc/glossdb/init.sql
+COPY init.sql /etc/glossdb/init.sql
 ENV HOME=/home/nonroot GLOSSDB_ADDR=0.0.0.0:8080 GLOSSDB_INIT=/etc/glossdb/init.sql
 WORKDIR /home/nonroot
 EXPOSE 8080

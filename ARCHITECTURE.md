@@ -90,7 +90,7 @@ on depth answers first (measured: 400 branches are read, 800 are refused). Exper
 to take out when polyglot reads deep statements on an ordinary stack.
 
 **How a lake is started.** On one machine by its folder (`--workspace`). A deployment by one file of DuckDB
-statements (`--init`; `docs/init.sql` is the one of the image): what the engine can configure is configured in its
+statements (`--init`; `init.sql` is the one of the image): what the engine can configure is configured in its
 own language, so another store, secret or extension is a line in that file and no code of ours. Each `${NAME}` in it
 is a variable of the environment, put in place as a SQL string before the engine reads the file
 (`crates/engine/src/start.rs`); the engine takes no prepared parameter in `CREATE SECRET` or

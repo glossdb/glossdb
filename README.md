@@ -60,7 +60,7 @@ the lake's catalog and its files.
 ### As a container
 
 The image (`Dockerfile`) runs one file of DuckDB statements at its start, `/etc/glossdb/init.sql`
-([`docs/init.sql`](docs/init.sql)): the extensions it loads, its secrets, the lake attached
+([`init.sql`](init.sql)): the extensions it loads, its secrets, the lake attached
 `AS lake`, and what a call may reach. Each `${NAME}` in the file is a variable of the environment;
 the server puts the value there as a SQL string, and stops where one is not set. So the file
 holds no secret, and it does not matter which platform sets the variables.
@@ -70,15 +70,22 @@ docker build -t glossdb .
 docker run --env-file deployment.env -p 8080:8080 glossdb
 ```
 
-The file of the image is for a catalog in PostgreSQL and files in Cloudflare R2. It needs
-`POSTGRES_HOST`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `R2_BUCKET_NAME`,
-`R2_ACCOUNT_ID`, `R2_KEY_ID` and `R2_SECRET`; the database and the bucket exist. The server itself
-needs `GLOSSDB_INSECURE_OPEN=true` and, in `GLOSSDB_ALLOWED_HOSTS`, the host names agents call it by.
+The file of the image is for a catalog in PostgreSQL and files in a store that speaks S3: Cloudflare R2,
+Amazon S3, Google Cloud Storage with its HMAC keys, SeaweedFS. The database and the bucket exist. It needs:
 
-For another store, replace the file: mounted over it, or copied over it in an image built on this
-one. Only the secret and the address differ (`TYPE gcs` and `gs://`, `TYPE s3` and `s3://`; DuckDB's
-pages name the values of each). An extension that is not in the image is added when it is built:
-`--build-arg EXTENSIONS="ducklake postgres httpfs spatial"`, and loaded in the file.
+| Variable | Value |
+|---|---|
+| `POSTGRES_HOST`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | the catalog |
+| `S3_ENDPOINT` | the store's address: `<account>.r2.cloudflarestorage.com`, `s3.<region>.amazonaws.com`, `storage.googleapis.com`; with `http://` before it for a store without HTTPS |
+| `S3_REGION` | the bucket's region; `auto` for R2 |
+| `S3_BUCKET`, `S3_KEY_ID`, `S3_SECRET` | the bucket and its key |
+
+The server itself needs `GLOSSDB_INSECURE_OPEN=true` and, in `GLOSSDB_ALLOWED_HOSTS`, the host names agents
+call it by.
+
+Where a deployment needs something else, such as Azure's store, give it a file of its own: mounted over this
+one, or copied over it in an image built on this one. An extension that is not in the image is added when it
+is built, `--build-arg EXTENSIONS="ducklake postgres httpfs spatial"`, and loaded in the file.
 
 The log is JSON lines on standard output: one line per call, without
 statement text and without data.
