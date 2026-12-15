@@ -139,8 +139,8 @@ the only way a schema gets it.
 `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`, `gloss.results`,
 `gloss.broken_views`, `gloss.contract`, `gloss.odcs`) are macros in `gloss`, one definition
 each, that take the source or output. A table of the metadata is read like any other,
-`<schema>._gloss.<table>`; where the schema is a value, through DuckLake's change feed
-(`gloss._lib.rows`), which takes the name as a value. After a call the server reads the
+`<schema>._gloss.<table>`; where the schema is a value, through the engine's `query(...)`
+(`gloss._lib.rows`). After a call the server reads the
 facts of the schemas the call concerns with one generated statement that names each.
 
 **The server's model: what DuckLake does not record, in memory.** An in-memory database
