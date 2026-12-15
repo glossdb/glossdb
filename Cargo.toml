@@ -55,7 +55,7 @@ duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bun
 # upstream. A function called by a qualified name is read as a function (a row view calls `gloss._lib.breaks_*`;
 # tobilg/polyglot#612). The joins and filters of a stored view are read where DuckDB puts brackets (#608, #609,
 # #610), and a lateral subquery, which DuckDB prints without the word (#611). And the analysis indexes a query's
-# scopes once: without it a view of 200 `UNION ALL` branches takes 9 seconds to read, with it one (#614).
+# scopes once: without it a view of 200 `UNION ALL` branches takes 9 seconds to read, with it one (#615).
 # Back to the crates.io release once it has them.
 polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "670ed3f15eb0c939f900ff00452ec388b8955831", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
 # The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
