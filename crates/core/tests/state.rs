@@ -1009,3 +1009,31 @@ async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_
     assert_eq!(now[0]["status"], "draft");
     assert!(now[0]["accepted_by"].is_null());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_servers() {
+    let l = lake();
+    l.write("agent:a", "a schema", "CREATE SCHEMA s")
+        .await
+        .unwrap();
+    for said in ["first", "second"] {
+        l.write(
+            "agent:a",
+            "what it is",
+            &format!(
+                "INSERT INTO s._gloss.schema_comment VALUES ('{{\"description\": \"{said}\"}}')"
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    l.write("agent:a", "the catalog's clock is ahead", "UPDATE __ducklake_metadata_lake.ducklake_snapshot
+        SET snapshot_time = snapshot_time + INTERVAL 60 SECOND WHERE snapshot_id = (SELECT max(snapshot_id) FROM __ducklake_metadata_lake.ducklake_snapshot)")
+        .await
+        .unwrap();
+    let rows = l
+        .rows("SELECT value->>'$' AS said FROM gloss.facts('s') WHERE property = 'description'")
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["said"], "second");
+}

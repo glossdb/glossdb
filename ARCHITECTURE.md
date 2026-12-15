@@ -83,18 +83,26 @@ sources looks alike there. Schemas and their parts are read from DuckLake's own 
 (`gloss.schemas`, `gloss.objects`).
 
 **polyglot-sql runs on threads of its own.** It calls itself once for each nested part
-of a statement and not every pass of it grows its stack (tobilg/polyglot#602): on the
-thread of a call, a view over 200 branches of `UNION ALL` ended the process. The door
+of a statement and not every pass of it grows its stack: on a
+thread of 2 MiB, 200 nested subqueries end the process (run on 0.14.8). The door
 runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own guard
 on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
 to take out when polyglot reads deep statements on an ordinary stack.
 
+**How a lake is started.** On one machine by its folder (`--workspace`). A deployment by one file of DuckDB
+statements (`--init`; `init.sql` is the one of the image): what the engine can configure is configured in its
+own language, so another store, secret or extension is a line in that file and no code of ours. Each `${NAME}` in it
+is a variable of the environment, put in place as a SQL string before the engine reads the file
+(`crates/engine/src/start.rs`); the engine takes no prepared parameter in `CREATE SECRET` or
+`ATTACH`, and a secret is not to stand in a variable of the engine. The file attaches the
+lake and then closes the engine to all but the places it names, as DuckDB's guide "Securing DuckDB" prescribes; the
+file of certificate authorities is one of them, since a closed engine cannot check an HTTPS connection without it. A
+caller sees a secret without its value.
+
 **A function of ours inside the engine.** What a read needs and SQL cannot do by itself
 is a function the server registers when it opens the lake (`crates/engine/src/function.rs`;
 the functions are in `crates/core/src/functions`). It is compiled into the server, not a
-loadable extension, and is there for every connection. The engine's own extensions a
-deployment names at the start (`--extensions spatial`) are loaded at the same moment,
-before the lake is attached. The engine's memory stays on the
+loadable extension, and is there for every connection. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, from the view's text and the columns as they are. The server runs it
@@ -109,9 +117,8 @@ Experimental; it may become a function or an extension of its own.
 
 **polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
 in brackets and a named value list inside a query of its own, and that text is what
-lineage on request reads. polyglot's release 0.14.5 lost columns on both forms without an
-error. The product depends on `phas02/polyglot` at a fixed commit: polyglot's main branch
-with tobilg/polyglot#603 on top, and changes of ours. A function called by a qualified
+lineage on request reads. The product depends on `phas02/polyglot` at a fixed commit: polyglot's release 0.14.8
+with changes of ours (`Cargo.toml` names each, with its issue). A function called by a qualified
 name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
 read as a column of a table `gloss` and the star beside it stayed unexpanded. And the columns that decide
 a view's rows are read where DuckDB prints brackets: around each branch of a set operation, around a join
@@ -131,8 +138,8 @@ the only way a schema gets it.
 `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`, `gloss.results`,
 `gloss.broken_views`, `gloss.contract`, `gloss.odcs`) are macros in `gloss`, one definition
 each, that take the source or output. A table of the metadata is read like any other,
-`<schema>._gloss.<table>`; where the schema is a value, through DuckLake's change feed
-(`gloss._lib.rows`), which takes the name as a value. After a call the server reads the
+`<schema>._gloss.<table>`; where the schema is a value, through the engine's `query(...)`
+(`gloss._lib.rows`). After a call the server reads the
 facts of the schemas the call concerns with one generated statement that names each.
 
 **The server's model: what DuckLake does not record, in memory.** An in-memory database

@@ -20,11 +20,13 @@ use tokio_util::task::TaskTracker;
 
 mod error;
 mod function;
+pub mod start;
 pub use function::{Row as FunctionRow, TextFunction};
 
 pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
 pub use error::{Code, Error};
+use start::text;
 pub use tokio_util::sync::CancellationToken as Caller;
 
 pub type Row = Map<String, Value>;
@@ -290,21 +292,10 @@ impl Drop for Stop {
     }
 }
 
-fn text(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
 impl Db {
-    /// Open the lake; a new lake gets the server's own schema. `catalog`: a `.ducklake` file or `postgres:…`.
-    /// `extensions`: the engine's own extensions this deployment has, loaded before anything else, so that a
-    /// view that uses one binds from the first call and after every start.
-    pub fn open(
-        catalog: &str,
-        data_path: &str,
-        limits: Limits,
-        own: &Own,
-        extensions: &[String],
-    ) -> Result<Db, Error> {
+    /// Open the lake; a new lake gets the server's own schema. `init`: the statements the engine starts with, run
+    /// once; they attach the lake `AS lake` ([`start`]).
+    pub fn open(init: &str, limits: Limits, own: &Own) -> Result<Db, Error> {
         let env = Environment::new()?;
         let instance = InstanceBuilder::new().build(&env)?;
         instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
@@ -313,20 +304,7 @@ impl Db {
             stop: CancellationToken::new(),
             statements: std::cell::Cell::new(0),
         };
-        session.run("LOAD ducklake", &[])?;
-        for extension in extensions {
-            session.run(&format!("INSTALL {}", text(extension)), &[])?;
-            session.run(&format!("LOAD {}", text(extension)), &[])?;
-        }
-        // the two places are the operator's configuration, not a caller's value
-        session.run(
-            &format!(
-                "ATTACH {} AS lake (DATA_PATH {})",
-                text(&format!("ducklake:{catalog}")),
-                text(data_path)
-            ),
-            &[],
-        )?;
+        session.script(init)?;
         session.run("USE lake", &[])?;
         for function in own.functions {
             function::register(&session.conn, function)?;

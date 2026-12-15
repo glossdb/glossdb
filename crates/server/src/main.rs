@@ -10,38 +10,27 @@ use glossdb_core::Lake;
 use glossdb_engine::Limits;
 use glossdb_server::router;
 
-const USAGE: &str = "usage: glossdb --workspace <dir> [--catalog <catalog>] [--addr <ip:port>] [--skills <dir>]... [--extensions <name>,<name>] | --version
---workspace is the directory that holds the lake's files (warehouse/) and, without --catalog, its catalog (catalog.ducklake).
---catalog names the lake's catalog where it is not a file in the workspace, as DuckLake takes it: postgres:dbname=... for several processes on one lake.
---addr and --catalog also read GLOSSDB_ADDR and GLOSSDB_CATALOG, the flag winning.
+const USAGE: &str = "usage: glossdb (--workspace <dir> | --init <file.sql>) [--addr <ip:port>] [--skills <dir>]... | --version
+--workspace is one directory for a lake on this machine: its files (warehouse/) and its catalog (catalog.ducklake).
+--init names a file of DuckDB statements for a deployment: the extensions it loads, its secrets, the lake attached AS lake, and what a call may reach. Each ${NAME} in it is a variable of the environment; the server puts the value there as a SQL string, and stops where one is not set. init.sql in the repository is the one of the image.
+--addr and --init also read GLOSSDB_ADDR and GLOSSDB_INIT, the flag winning.
 --skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS holds the folders comma-separated.
---extensions names the engine's own extensions this deployment has, comma-separated (spatial): installed where they are not and loaded before the first call. GLOSSDB_EXTENSIONS holds the same.
 GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, unverified.
 GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.
 GLOSSDB_LOG sets what is logged (default info); the log is JSON lines on standard output.";
 
 struct Flags {
-    workspace: PathBuf,
-    catalog: Option<String>,
+    start: String,
+    /// What of the environment stands in `start`, by name.
+    values: Vec<(String, String)>,
     addr: String,
     skills: Vec<PathBuf>,
-    extensions: Vec<String>,
-}
-
-/// The names of a list given with commas.
-fn listed(names: &str) -> Vec<String> {
-    names
-        .split(',')
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .map(String::from)
-        .collect()
 }
 
 fn flags() -> Result<Flags, String> {
-    let mut workspace = None;
+    let mut workspace: Option<PathBuf> = None;
+    let mut init: Option<PathBuf> = None;
     let mut addr = std::env::var("GLOSSDB_ADDR").ok();
-    let mut catalog = std::env::var("GLOSSDB_CATALOG").ok();
     let mut skills: Vec<PathBuf> = std::env::var("GLOSSDB_SKILLS")
         .map(|folders| {
             folders
@@ -52,35 +41,49 @@ fn flags() -> Result<Flags, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut extensions = std::env::var("GLOSSDB_EXTENSIONS")
-        .map(|names| listed(&names))
-        .unwrap_or_default();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} takes a value"));
         match flag.as_str() {
             "--workspace" => workspace = Some(PathBuf::from(value()?)),
-            "--catalog" => catalog = Some(value()?),
             "--addr" => addr = Some(value()?),
             "--skills" => skills.push(PathBuf::from(value()?)),
-            "--extensions" => extensions.extend(listed(&value()?)),
+            "--init" => init = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    if let Some(name) = extensions
-        .iter()
-        .find(|n| !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-    {
-        return Err(format!(
-            "--extensions takes the names of the engine's extensions, not {name}"
-        ));
+    if workspace.is_none() && init.is_none() {
+        init = std::env::var("GLOSSDB_INIT").ok().map(PathBuf::from);
     }
+    let mut values = Vec::new();
+    let start = match (workspace, init) {
+        (Some(dir), None) => {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            glossdb_engine::start::workspace(&dir)
+        }
+        (None, Some(file)) => {
+            let text =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            glossdb_engine::start::filled(&text, |name| {
+                let value = std::env::var(name).ok().filter(|v| !v.is_empty())?;
+                values.push((name.to_string(), value.clone()));
+                Some(value)
+            })
+            .map_err(|names| {
+                format!(
+                    "{}: not set in the environment: {}",
+                    file.display(),
+                    names.join(", ")
+                )
+            })?
+        }
+        _ => return Err("name --workspace or --init, one of them".into()),
+    };
     Ok(Flags {
-        workspace: workspace.ok_or("--workspace is required")?,
-        catalog,
+        start,
+        values,
         addr: addr.unwrap_or_else(|| "127.0.0.1:8080".to_string()),
         skills,
-        extensions,
     })
 }
 
@@ -126,15 +129,6 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         );
     }
     tracing::warn!("GLOSSDB_INSECURE_OPEN: the interfaces are open, nobody is verified");
-    std::fs::create_dir_all(&flags.workspace)?;
-    let catalog = flags.catalog.unwrap_or_else(|| {
-        flags
-            .workspace
-            .join("catalog.ducklake")
-            .display()
-            .to_string()
-    });
-    let data_path = format!("{}/", flags.workspace.join("warehouse").display());
     let limits = Limits {
         connections: 64,
         wait: Duration::from_secs(30),
@@ -142,7 +136,10 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         answer_rows: 1000,
         answer_chars: 60_000,
     };
-    let lake = Arc::new(Lake::open(&catalog, &data_path, limits, &flags.extensions)?);
+    let lake = Arc::new(
+        Lake::open(&flags.start, limits)
+            .map_err(|e| glossdb_engine::start::without_values(&e.to_string(), &flags.values))?,
+    );
     let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {
         hosts
             .split(',')

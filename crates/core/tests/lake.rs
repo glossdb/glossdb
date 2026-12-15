@@ -1,7 +1,7 @@
 //! The lake as the server opens it, and the two kinds of call.
 
 mod common;
-use common::{lake, lake_with, limits, paths};
+use common::{lake, lake_with, limits};
 use glossdb_engine::Code;
 
 const LAST: &str = "SELECT max(snapshot_id) AS last FROM lake.snapshots()";
@@ -198,7 +198,7 @@ async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
+    let start = glossdb_engine::start::workspace(dir.path());
     // a start whose file fails leaves the schema and nothing in it
     let own = glossdb_engine::Own {
         schema: glossdb_core::OWN,
@@ -207,8 +207,8 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(glossdb_engine::Db::open(&catalog, &data, limits(120), &own, &[]).is_err());
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &[]).unwrap();
+    assert!(glossdb_engine::Db::open(&start, limits(120), &own).is_err());
+    let lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -217,36 +217,6 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         .await
         .unwrap();
     assert!(rows[0][0]["n"].as_i64().unwrap() > 0);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_extension_named_at_the_start_is_there_for_a_view_now_and_after_the_next_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
-    let spatial = ["spatial".to_string()];
-    let columns =
-        "SELECT column_name FROM gloss.columns WHERE schema_name = 's' AND object_name = 'p'";
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
-    lake.write(
-        "a",
-        "a view on a function of the extension",
-        "CREATE SCHEMA s; CREATE VIEW s.p AS SELECT ST_X(ST_Point(1, 2)) AS x",
-    )
-    .await
-    .unwrap();
-    let rows = lake
-        .read(glossdb_engine::Caller::new(), columns)
-        .await
-        .unwrap();
-    assert_eq!(rows[0][0]["column_name"], "x");
-    lake.close().await;
-    drop(lake);
-    let lake = glossdb_core::Lake::open(&catalog, &data, limits(120), &spatial).unwrap();
-    let rows = lake
-        .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
-        .await
-        .unwrap();
-    assert_eq!(rows[0][0]["x"], 1.0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,4 +352,43 @@ async fn a_read_keeps_every_column_and_every_digit() {
     assert_eq!(rows[0]["k"], 1);
     assert_eq!(rows[0]["k_1"], 2);
     assert_eq!(rows[0]["K_2"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_init_file_takes_its_values_from_the_environment_and_closes_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    // a value with a quote in it
+    let root = format!("{}/it's/", dir.path().display());
+    std::fs::create_dir(&root).unwrap();
+    let outside = dir.path().join("f.csv");
+    std::fs::write(&outside, "a\n1\n").unwrap();
+    let file = "LOAD ducklake; ATTACH 'ducklake:' || ${ROOT} || 'c.ducklake' AS lake (DATA_PATH ${ROOT} || 'files/'); \
+                SET allowed_directories = [${ROOT}]; SET enable_external_access = false; SET lock_configuration = true;";
+    let init =
+        glossdb_engine::start::filled(file, |name| (name == "ROOT").then(|| root.clone())).unwrap();
+    let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
+    lake.write(
+        "a",
+        "a table",
+        "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT range AS k FROM range(5000)",
+    )
+    .await
+    .unwrap();
+    let refused = lake
+        .read(
+            glossdb_engine::Caller::new(),
+            &format!("FROM read_csv('{}')", outside.display()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.engine.as_deref(), Some("ConfigurationPermission"));
+    assert!(
+        lake.write("a", "open it again", "SET enable_external_access = true")
+            .await
+            .is_err()
+    );
+    let missing = glossdb_engine::start::filled("${A} ${B} ${A} ${C}", |name| {
+        (name == "B").then(|| "b".to_string())
+    });
+    assert_eq!(missing.unwrap_err(), ["A", "C"]);
 }

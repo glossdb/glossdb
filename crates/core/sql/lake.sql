@@ -91,12 +91,6 @@ FROM u JOIN gloss.objects o USING (object_id) GROUP BY ALL
 UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_object);
 
 -- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
--- that wrote it and its place among the rows written: the same rows as `SELECT snapshot_id, rowid, * FROM
--- <schema>._gloss.<table>`, read through DuckLake's change feed because that takes the table's name as a value.
--- Of each row the last change counts: a deleted row is not among them. The schema is named first, and only its
--- table is read.
+-- that wrote it and its place among the rows written. The schema is named first, and only its table is read.
 CREATE MACRO gloss._lib.rows(of, t) AS TABLE
-SELECT of AS schema_name, * EXCLUDE (change_type) FROM (
-  FROM ducklake_table_changes('lake', gloss._lib.ident(of) || '._gloss', t, TIMESTAMPTZ '1970-01-01', now())
-  QUALIFY row_number() OVER (PARTITION BY rowid ORDER BY snapshot_id DESC, change_type = 'update_preimage') = 1)
-WHERE change_type IN ('insert', 'update_postimage');
+SELECT of AS schema_name, * FROM query('SELECT snapshot_id, rowid, * FROM lake.' || gloss._lib.sql_name(of, '_gloss', t));

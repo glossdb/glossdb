@@ -255,30 +255,34 @@ async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_li
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lineage_that_is_not_whole_says_so() {
+async fn a_column_is_followed_through_every_branch_of_a_wide_union() {
     let l = lake();
     l.source().await;
-    // polyglot follows a column through 64 nested parts and no further: from 65 parts of UNION ALL on it names
-    // a part of the query as the source. The read never answers with less and no word about it
-    let parts = vec!["SELECT k, n FROM s.t"; 65].join(" UNION ALL ");
+    let parts = vec!["SELECT k, n FROM s.t"; 100].join(" UNION ALL ");
     l.write(
         "agent:a",
         "a wide view",
-        &format!("CREATE SCHEMA c; CREATE VIEW c.wide AS {parts}"),
+        &format!("CREATE SCHEMA c; CREATE VIEW c.wide AS {parts} UNION ALL SELECT n, k FROM s.t"),
     )
     .await
     .unwrap();
     let read = l
-        .rows("SELECT column_name, basis, in_object FROM gloss.column_lineage('c', 'wide') ORDER BY ALL")
+        .rows("SELECT column_name, basis, in_object, in_column FROM gloss.column_lineage('c', 'wide') ORDER BY ALL")
         .await;
-    for column in ["k", "n"] {
-        let of: Vec<_> = read.iter().filter(|r| r["column_name"] == column).collect();
-        let whole = of
-            .iter()
-            .any(|r| r["basis"] == "value" && r["in_object"] == "t");
-        let said = of.iter().any(|r| r["basis"] == "not read");
-        assert!(whole || said, "{column} in {read:?}");
-    }
+    let read: Vec<_> = read
+        .iter()
+        .map(|r| ["column_name", "basis", "in_object", "in_column"].map(|k| r[k].as_str().unwrap()))
+        .collect();
+    // the last branch gives the columns the other way round
+    assert_eq!(
+        read,
+        [
+            ["k", "value", "t", "k"],
+            ["k", "value", "t", "n"],
+            ["n", "value", "t", "k"],
+            ["n", "value", "t", "n"]
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

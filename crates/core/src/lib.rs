@@ -19,14 +19,9 @@ macro_rules! sql {
 /// The schema the server keeps in the lake for itself.
 pub const OWN: &str = "gloss";
 
-/// Open the lake. A new lake gets the server's own vocabulary, views and macros.
-pub fn open(
-    catalog: &str,
-    data_path: &str,
-    limits: Limits,
-    mark: &Mark,
-    extensions: &[String],
-) -> Result<Db, Error> {
+/// Open the lake. A new lake gets the server's own vocabulary, views and macros. `init`: the statements the
+/// engine starts with; they attach the lake.
+pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
@@ -34,8 +29,7 @@ pub fn open(
         s.script(sql!("reads"))
     };
     Db::open(
-        catalog,
-        data_path,
+        init,
         limits,
         &Own {
             schema: OWN,
@@ -44,7 +38,6 @@ pub fn open(
             memory: sql!("model/open"),
             ready: &|s| sync(s, mark),
         },
-        extensions,
     )
 }
 
@@ -696,17 +689,12 @@ pub struct Lake {
 }
 
 impl Lake {
-    /// `catalog`: a `.ducklake` file or `postgres:…`; `data_path`: where the lake's files are.
-    /// `extensions`: the engine's own extensions loaded at the start, by name (`spatial`).
-    pub fn open(
-        catalog: &str,
-        data_path: &str,
-        limits: Limits,
-        extensions: &[String],
-    ) -> Result<Lake, Error> {
+    /// `init`: the statements the engine starts with, run once; they attach the lake `AS lake`
+    /// (`glossdb_engine::start`).
+    pub fn open(init: &str, limits: Limits) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {
-            db: open(catalog, data_path, limits, &mark, extensions)?,
+            db: open(init, limits, &mark)?,
             mark,
             calls: 0.into(),
         })
