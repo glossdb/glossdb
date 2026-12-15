@@ -533,8 +533,7 @@ the load says the file.
 **Is the lineage whole?** Rows with `basis` `not read` name a view on the way
 (`in_object`) and a place in its query that is not followed to a table, in
 `in_column`: `filter on f`, `join on d`, the name being the one the query uses there.
-It is mostly a join or filter inside one branch of a `UNION` that names its table by
-an alias. No such row: every source is listed. Otherwise read that place in the
+No such row: every source is listed. Otherwise read that place in the
 view's query and add what it names by hand.
 
 ```sql read
