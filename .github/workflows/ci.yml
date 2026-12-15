@@ -45,5 +45,5 @@ jobs:
       - run: cargo deny check
       - run: cargo machete
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # the first test opens a lake: DuckDB installs its ducklake extension from the network, and one test spatial
+      # the first test opens a lake: DuckDB installs its ducklake extension from the network
       - run: cargo nextest run --workspace --locked

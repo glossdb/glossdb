@@ -55,19 +55,31 @@ GLOSSDB_INSECURE_OPEN=true target/release/glossdb --workspace ./lake
 ```
 
 The server listens on `127.0.0.1:8080`. The workspace directory holds
-the lake's catalog and its files. `--catalog` names a catalog elsewhere,
-as DuckLake takes it (PostgreSQL for several processes on one lake), and
-`--data` the place of the files (a directory, or a store: `s3://bucket/lake/`).
+the lake's catalog and its files.
 
-What else a deployment needs is DuckDB's own configuration, in a file of
-DuckDB statements the server runs once before it attaches the lake
-(`--init <file.sql>`): the extensions it
-loads, its secrets, what a call may reach, in the order DuckDB's own guide gives
-("Securing DuckDB"). A file that closes the engine attaches the lake
-itself, `AS lake`, and then no flag names it. `docs/init.sql` is the
-file of the image (`Dockerfile`) and says each. A secret comes from the environment: each variable of it is a DuckDB
-variable while the file runs (`CREATE SECRET (… PASSWORD getvariable('<NAME>'))`) and is gone after it;
-none is in a flag or the file.
+### As a container
+
+The image (`Dockerfile`) runs one file of DuckDB statements at its start, `/etc/glossdb/init.sql`
+([`docs/init.sql`](docs/init.sql)): the extensions it loads, its secrets, the lake attached
+`AS lake`, and what a call may reach. Each `${NAME}` in the file is a variable of the environment;
+the server puts the value there as a SQL string, and stops where one is not set. So the file
+holds no secret, and it does not matter which platform sets the variables.
+
+```bash
+docker build -t glossdb .
+docker run --env-file deployment.env -p 8080:8080 glossdb
+```
+
+The file of the image is for a catalog in PostgreSQL and files in Cloudflare R2. It needs
+`POSTGRES_HOST`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `R2_BUCKET_NAME`,
+`R2_ACCOUNT_ID`, `R2_KEY_ID` and `R2_SECRET`; the database and the bucket exist. The server itself
+needs `GLOSSDB_INSECURE_OPEN=true` and, in `GLOSSDB_ALLOWED_HOSTS`, the host names agents call it by.
+
+For another store, replace the file: mounted over it, or copied over it in an image built on this
+one. Only the secret and the address differ (`TYPE gcs` and `gs://`, `TYPE s3` and `s3://`; DuckDB's
+pages name the values of each). An extension that is not in the image is added when it is built:
+`--build-arg EXTENSIONS="ducklake postgres httpfs spatial"`, and loaded in the file.
+
 The log is JSON lines on standard output: one line per call, without
 statement text and without data.
 

@@ -22,23 +22,14 @@ pub fn limits(deadline: u64) -> Limits {
     }
 }
 
-/// Where a lake in this folder has its catalog and its data.
-pub fn paths(dir: &tempfile::TempDir) -> (String, String) {
-    (
-        dir.path().join("catalog.ducklake").display().to_string(),
-        dir.path().join("data/").display().to_string(),
-    )
-}
-
 pub fn lake() -> Scratch {
     lake_with(limits(120))
 }
 
 pub fn lake_with(limits: Limits) -> Scratch {
     let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
     Scratch {
-        lake: Lake::open(&glossdb_engine::attach(&catalog, &data), limits).unwrap(),
+        lake: Lake::open(&glossdb_engine::start::workspace(dir.path()), limits).unwrap(),
         dir,
     }
 }

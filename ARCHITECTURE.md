@@ -89,20 +89,20 @@ runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own
 on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
 to take out when polyglot reads deep statements on an ordinary stack.
 
+**How a lake is started.** On one machine by its folder (`--workspace`). A deployment by one file of DuckDB
+statements (`--init`; `docs/init.sql` is the one of the image): what the engine can configure is configured in its
+own language, so another store, secret or extension is a line in that file and no code of ours. Each `${NAME}` in it
+is a variable of the environment, put in place as a SQL string before the engine reads the file
+(`crates/engine/src/start.rs`); the engine takes no prepared parameter in `CREATE SECRET` or
+`ATTACH`, and a secret is not to stand in a variable of the engine. The file attaches the
+lake and then closes the engine to all but the places it names, as DuckDB's guide "Securing DuckDB" prescribes; the
+file of certificate authorities is one of them, since a closed engine cannot check an HTTPS connection without it. A
+caller sees a secret without its value.
+
 **A function of ours inside the engine.** What a read needs and SQL cannot do by itself
 is a function the server registers when it opens the lake (`crates/engine/src/function.rs`;
 the functions are in `crates/core/src/functions`). It is compiled into the server, not a
-loadable extension, and is there for every connection. What a deployment configures is the
-engine's, in the engine's language: a file of statements the server runs once before the lake is
-attached (`--init`; `docs/init.sql`). It loads the
-engine's own extensions, makes the deployment's secrets, and may close the engine to every place but the ones it names, as DuckDB's guide "Securing DuckDB"
-prescribes (`enable_external_access`, `lock_configuration`; no call turns either back; run on 2.0.1).
-The lake is attached by one statement of that start text, `AS lake`: written by the server from
-`--workspace` or `--catalog` and `--data` after the file's own statements, or by the file itself above
-its closing line, since a closed engine attaches no catalog in PostgreSQL. A secret is a variable of the
-environment: the server sets each as a DuckDB variable while the start text runs and resets it after, the
-file makes a DuckDB secret of it (`getvariable`), and a caller sees the secret without its value and no
-variable (the engine has no function that reads the environment, and closed it opens no file that shows it). The engine's memory stays on the
+loadable extension, and is there for every connection. The engine's memory stays on the
 engine's thread: a function gets copies of its rows and hands back owned texts. The first
 is `gloss_lineage(query, tables)`: what a query reads, column by column, each source by its
 place in the lake, from the view's text and the columns as they are. The server runs it

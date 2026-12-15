@@ -20,11 +20,13 @@ use tokio_util::task::TaskTracker;
 
 mod error;
 mod function;
+pub mod start;
 pub use function::{Row as FunctionRow, TextFunction};
 
 pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
 pub use error::{Code, Error};
+use start::text;
 pub use tokio_util::sync::CancellationToken as Caller;
 
 pub type Row = Map<String, Value>;
@@ -290,47 +292,9 @@ impl Drop for Stop {
     }
 }
 
-fn text(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-/// The statements that attach a lake under the name the server uses. `catalog`: a `.ducklake` file or
-/// `postgres:…`, as DuckLake takes it; `data_path`: where the lake's files are.
-pub fn attach(catalog: &str, data_path: &str) -> String {
-    format!(
-        "LOAD ducklake; ATTACH {} AS lake (DATA_PATH {});",
-        text(&format!("ducklake:{catalog}")),
-        text(data_path)
-    )
-}
-
-/// The start text with the process's environment in reach of its statements: each variable of the
-/// environment is a DuckDB variable while the text runs (`getvariable('<NAME>')` in a `CREATE SECRET` or
-/// an `ATTACH`) and is gone after it. This is how a deployment's secrets and places arrive.
-pub fn with_environment(init: &str, environment: impl Iterator<Item = (String, String)>) -> String {
-    let named: Vec<(String, String)> = environment
-        .filter(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-        .collect();
-    let mut out = String::new();
-    for (name, value) in &named {
-        out.push_str(&format!("SET VARIABLE \"{name}\" = {};\n", text(value)));
-    }
-    out.push_str(init);
-    out.push_str("\n;\n");
-    for (name, _) in &named {
-        out.push_str(&format!("RESET VARIABLE \"{name}\";\n"));
-    }
-    out
-}
-
 impl Db {
-    /// Open the lake; a new lake gets the server's own schema. `init`: the statements the engine starts
-    /// with, in its own language, run once: where the extensions are, what it loads, the deployment's secrets,
-    /// the lake attached `AS lake` ([`attach`] writes that statement for a catalog and a place of files), and
-    /// what the engine may reach after. A view that uses an extension loaded there binds from the first call
-    /// and after every start.
+    /// Open the lake; a new lake gets the server's own schema. `init`: the statements the engine starts with, run
+    /// once; they attach the lake `AS lake` ([`start`]).
     pub fn open(init: &str, limits: Limits, own: &Own) -> Result<Db, Error> {
         let env = Environment::new()?;
         let instance = InstanceBuilder::new().build(&env)?;

@@ -15,9 +15,7 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         answer_rows: 1000,
         answer_chars: 60_000,
     };
-    let catalog = dir.path().join("catalog.ducklake").display().to_string();
-    let data = format!("{}/", dir.path().join("warehouse").display());
-    let lake = Lake::open(&glossdb_engine::attach(&catalog, &data), limits).unwrap();
+    let lake = Lake::open(&glossdb_engine::start::workspace(dir.path()), limits).unwrap();
     let file = dir.path().join("t.csv");
     std::fs::write(&file, "k,v\n1,0.2\n2,\n").unwrap();
     let names = [

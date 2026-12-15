@@ -690,7 +690,7 @@ pub struct Lake {
 
 impl Lake {
     /// `init`: the statements the engine starts with, run once; they attach the lake `AS lake`
-    /// (`glossdb_engine::attach` writes that statement).
+    /// (`glossdb_engine::start`).
     pub fn open(init: &str, limits: Limits) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {

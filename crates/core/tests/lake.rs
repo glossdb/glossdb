@@ -1,7 +1,7 @@
 //! The lake as the server opens it, and the two kinds of call.
 
 mod common;
-use common::{lake, lake_with, limits, paths};
+use common::{lake, lake_with, limits};
 use glossdb_engine::Code;
 
 const LAST: &str = "SELECT max(snapshot_id) AS last FROM lake.snapshots()";
@@ -198,7 +198,7 @@ async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
+    let start = glossdb_engine::start::workspace(dir.path());
     // a start whose file fails leaves the schema and nothing in it
     let own = glossdb_engine::Own {
         schema: glossdb_core::OWN,
@@ -207,12 +207,8 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
         memory: "",
         ready: &|_| Ok(()),
     };
-    assert!(
-        glossdb_engine::Db::open(&glossdb_engine::attach(&catalog, &data), limits(120), &own)
-            .is_err()
-    );
-    let lake =
-        glossdb_core::Lake::open(&glossdb_engine::attach(&catalog, &data), limits(120)).unwrap();
+    assert!(glossdb_engine::Db::open(&start, limits(120), &own).is_err());
+    let lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
     let rows = lake
         .read(
             glossdb_engine::Caller::new(),
@@ -359,55 +355,30 @@ async fn a_read_keeps_every_column_and_every_digit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_start_file_loads_attaches_and_closes_the_engine_at_every_start() {
+async fn an_init_file_takes_its_values_from_the_environment_and_closes_the_engine() {
     let dir = tempfile::tempdir().unwrap();
-    let (catalog, data) = paths(&dir);
-    let outside = tempfile::tempdir().unwrap();
-    let file = outside.path().join("f.csv");
-    std::fs::write(&file, "a\n1\n").unwrap();
-    // an extension loaded, then the engine closed to everything but the lake's own folder; a closed engine
-    // loads nothing more and attaches no catalog elsewhere: the file does both before, as the engine's own
-    // guide says, and the server finds the lake attached. The places come from the environment, as a
-    // deployment's secrets do: a variable while the file runs
-    let init = glossdb_engine::with_environment(
-        "LOAD ducklake; INSTALL spatial; LOAD spatial; \
-         ATTACH 'ducklake:' || getvariable('T_CATALOG') AS lake (DATA_PATH getvariable('T_DATA')); \
-         SET allowed_directories = [getvariable('T_ROOT')]; SET enable_external_access = false; \
-         SET lock_configuration = true;",
-        [
-            ("T_CATALOG".to_string(), catalog),
-            ("T_DATA".to_string(), data),
-            ("T_ROOT".to_string(), format!("{}/", dir.path().display())),
-        ]
-        .into_iter(),
-    );
+    // a value with a quote in it
+    let root = format!("{}/it's/", dir.path().display());
+    std::fs::create_dir(&root).unwrap();
+    let outside = dir.path().join("f.csv");
+    std::fs::write(&outside, "a\n1\n").unwrap();
+    let file = "LOAD ducklake; ATTACH 'ducklake:' || ${ROOT} || 'c.ducklake' AS lake (DATA_PATH ${ROOT} || 'files/'); \
+                SET allowed_directories = [${ROOT}]; SET enable_external_access = false; SET lock_configuration = true;";
+    let init =
+        glossdb_engine::start::filled(file, |name| (name == "ROOT").then(|| root.clone())).unwrap();
     let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
     lake.write(
         "a",
-        "a view on a function of the extension",
-        "CREATE SCHEMA s; CREATE VIEW s.p AS SELECT ST_X(ST_Point(1, 2)) AS x",
+        "a table",
+        "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT range AS k FROM range(5000)",
     )
     .await
     .unwrap();
-    lake.close().await;
-    drop(lake);
-    let lake = glossdb_core::Lake::open(&init, limits(120)).unwrap();
-    let rows = lake
-        .read(glossdb_engine::Caller::new(), "SELECT x FROM s.p")
-        .await
-        .unwrap();
-    assert_eq!(rows[0][0]["x"], 1.0);
-    let rows = lake
+    let refused = lake
         .read(
             glossdb_engine::Caller::new(),
-            "SELECT getvariable('T_DATA') AS v",
+            &format!("FROM read_csv('{}')", outside.display()),
         )
-        .await
-        .unwrap();
-    assert!(rows[0][0]["v"].is_null());
-    let read = format!("FROM read_csv('{}')", file.display());
-    let refused = lake
-        .read(glossdb_engine::Caller::new(), &read)
         .await
         .unwrap_err();
     assert_eq!(refused.engine.as_deref(), Some("ConfigurationPermission"));
@@ -416,4 +387,8 @@ async fn a_start_file_loads_attaches_and_closes_the_engine_at_every_start() {
             .await
             .is_err()
     );
+    let missing = glossdb_engine::start::filled("${A} ${B} ${A} ${C}", |name| {
+        (name == "B").then(|| "b".to_string())
+    });
+    assert_eq!(missing.unwrap_err(), ["A", "C"]);
 }

@@ -10,29 +10,27 @@ use glossdb_core::Lake;
 use glossdb_engine::Limits;
 use glossdb_server::router;
 
-const USAGE: &str = "usage: glossdb (--workspace <dir> | --catalog <catalog> --data <path> | --init <file.sql>) [--addr <ip:port>] [--skills <dir>]... | --version
+const USAGE: &str = "usage: glossdb (--workspace <dir> | --init <file.sql>) [--addr <ip:port>] [--skills <dir>]... | --version
 --workspace is one directory for a lake on this machine: its files (warehouse/) and its catalog (catalog.ducklake).
---catalog names the lake's catalog as DuckLake takes it: a file or postgres:dbname=... (its password in a secret, not here). --data names where the lake's files are: a directory or a store (s3://bucket/lake/). Either takes the place of what --workspace would give.
---init names a file of DuckDB statements the server runs once, before it attaches the lake: the extensions to LOAD, the secrets (CREATE SECRET), what the engine may reach. Each variable of the environment is a DuckDB variable while the file runs (getvariable('<NAME>')) and is gone after it: a secret or a place is read from there. The places named by --workspace or --catalog and --data are attached after the file's statements. A file that closes the engine (SET enable_external_access = false) attaches the lake itself above that line (ATTACH 'ducklake:...' AS lake (DATA_PATH '...')) and is started without them. It holds no secret itself.
---addr, --catalog, --data and --init also read GLOSSDB_ADDR, GLOSSDB_CATALOG, GLOSSDB_DATA and GLOSSDB_INIT, the flag winning.
+--init names a file of DuckDB statements for a deployment: the extensions it loads, its secrets, the lake attached AS lake, and what a call may reach. Each ${NAME} in it is a variable of the environment; the server puts the value there as a SQL string, and stops where one is not set. docs/init.sql is the one of the image.
+--addr and --init also read GLOSSDB_ADDR and GLOSSDB_INIT, the flag winning.
 --skills names a folder of skills served to agents beside the server's own: one folder per skill, each with its SKILL.md. It may be given more than once; GLOSSDB_SKILLS holds the folders comma-separated.
 GLOSSDB_INSECURE_OPEN=true serves the interfaces without sign-in. A caller is recorded under the name it sends in the header x-glossdb-actor, unverified.
 GLOSSDB_ALLOWED_HOSTS names the hosts the agent interface answers, comma-separated; unset, loopback only.
 GLOSSDB_LOG sets what is logged (default info); the log is JSON lines on standard output.";
 
 struct Flags {
-    attach: Option<String>,
-    init: Option<PathBuf>,
+    start: String,
+    /// What of the environment stands in `start`, by name.
+    values: Vec<(String, String)>,
     addr: String,
     skills: Vec<PathBuf>,
 }
 
 fn flags() -> Result<Flags, String> {
     let mut workspace: Option<PathBuf> = None;
-    let mut data = std::env::var("GLOSSDB_DATA").ok();
-    let mut init = std::env::var("GLOSSDB_INIT").ok().map(PathBuf::from);
+    let mut init: Option<PathBuf> = None;
     let mut addr = std::env::var("GLOSSDB_ADDR").ok();
-    let mut catalog = std::env::var("GLOSSDB_CATALOG").ok();
     let mut skills: Vec<PathBuf> = std::env::var("GLOSSDB_SKILLS")
         .map(|folders| {
             folders
@@ -48,35 +46,42 @@ fn flags() -> Result<Flags, String> {
         let mut value = || args.next().ok_or_else(|| format!("{flag} takes a value"));
         match flag.as_str() {
             "--workspace" => workspace = Some(PathBuf::from(value()?)),
-            "--catalog" => catalog = Some(value()?),
             "--addr" => addr = Some(value()?),
             "--skills" => skills.push(PathBuf::from(value()?)),
-            "--data" => data = Some(value()?),
             "--init" => init = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    // a workspace gives both places; either may be named elsewhere
-    let within = |part: &str| {
-        workspace
-            .as_ref()
-            .map(|dir| dir.join(part).display().to_string())
-    };
-    // the two places are the operator's configuration: one statement after the file's own. A file that
-    // attaches the lake itself is started without them.
-    let catalog = catalog.or_else(|| within("catalog.ducklake"));
-    let data = data.or_else(|| within("warehouse").map(|dir| format!("{dir}/")));
-    let attach = match (catalog, data) {
-        (Some(catalog), Some(data)) => Some(glossdb_engine::attach(&catalog, &data)),
-        (None, None) if init.is_some() => None,
-        _ => return Err("name --workspace, or --catalog with --data, or --init with a file that attaches the lake".into()),
-    };
-    if let Some(dir) = &workspace {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if workspace.is_none() && init.is_none() {
+        init = std::env::var("GLOSSDB_INIT").ok().map(PathBuf::from);
     }
+    let mut values = Vec::new();
+    let start = match (workspace, init) {
+        (Some(dir), None) => {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            glossdb_engine::start::workspace(&dir)
+        }
+        (None, Some(file)) => {
+            let text =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            glossdb_engine::start::filled(&text, |name| {
+                let value = std::env::var(name).ok().filter(|v| !v.is_empty())?;
+                values.push((name.to_string(), value.clone()));
+                Some(value)
+            })
+            .map_err(|names| {
+                format!(
+                    "{}: not set in the environment: {}",
+                    file.display(),
+                    names.join(", ")
+                )
+            })?
+        }
+        _ => return Err("name --workspace or --init, one of them".into()),
+    };
     Ok(Flags {
-        attach,
-        init,
+        start,
+        values,
         addr: addr.unwrap_or_else(|| "127.0.0.1:8080".to_string()),
         skills,
     })
@@ -124,22 +129,6 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         );
     }
     tracing::warn!("GLOSSDB_INSECURE_OPEN: the interfaces are open, nobody is verified");
-    let mut init = match &flags.init {
-        Some(file) => {
-            std::fs::read_to_string(file).map_err(|e| format!("--init {}: {e}", file.display()))?
-        }
-        None => String::new(),
-    };
-    if let Some(attach) = &flags.attach {
-        init.push_str("\n;\n");
-        init.push_str(attach);
-    }
-    let init = glossdb_engine::with_environment(
-        &init,
-        std::env::vars_os().filter_map(|(name, value)| {
-            Some((name.into_string().ok()?, value.into_string().ok()?))
-        }),
-    );
     let limits = Limits {
         connections: 64,
         wait: Duration::from_secs(30),
@@ -147,7 +136,10 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         answer_rows: 1000,
         answer_chars: 60_000,
     };
-    let lake = Arc::new(Lake::open(&init, limits)?);
+    let lake = Arc::new(
+        Lake::open(&flags.start, limits)
+            .map_err(|e| glossdb_engine::start::without_values(&e.to_string(), &flags.values))?,
+    );
     let allowed_hosts = std::env::var("GLOSSDB_ALLOWED_HOSTS").ok().map(|hosts| {
         hosts
             .split(',')
