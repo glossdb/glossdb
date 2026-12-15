@@ -65,7 +65,7 @@ polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "637603c7d46e
 # The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
 rayon = "1.12"
 axum = "0.8"
-rmcp = { version = "3.12", features = ["transport-streamable-http-server", "skills-fs"] }
+rmcp = { version = "3.14", features = ["transport-streamable-http-server", "skills-fs"] }
 minijinja = { version = "3.1", features = ["fuel", "serde"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
