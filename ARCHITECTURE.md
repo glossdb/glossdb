@@ -83,8 +83,8 @@ sources looks alike there. Schemas and their parts are read from DuckLake's own 
 (`gloss.schemas`, `gloss.objects`).
 
 **polyglot-sql runs on threads of its own.** It calls itself once for each nested part
-of a statement and not every pass of it grows its stack (tobilg/polyglot#602): on the
-thread of a call, a view over 200 branches of `UNION ALL` ended the process. The door
+of a statement and not every pass of it grows its stack: on a
+thread of 2 MiB, 200 nested subqueries end the process (run on 0.14.8). The door
 runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own guard
 on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
 to take out when polyglot reads deep statements on an ordinary stack.
@@ -117,9 +117,8 @@ Experimental; it may become a function or an extension of its own.
 
 **polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
 in brackets and a named value list inside a query of its own, and that text is what
-lineage on request reads. polyglot's release 0.14.5 lost columns on both forms without an
-error. The product depends on `phas02/polyglot` at a fixed commit: polyglot's main branch
-with tobilg/polyglot#603 on top, and changes of ours. A function called by a qualified
+lineage on request reads. The product depends on `phas02/polyglot` at a fixed commit: polyglot's release 0.14.8
+with changes of ours (`Cargo.toml` names each, with its issue). A function called by a qualified
 name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
 read as a column of a table `gloss` and the star beside it stayed unexpanded. And the columns that decide
 a view's rows are read where DuckDB prints brackets: around each branch of a set operation, around a join

@@ -49,19 +49,15 @@ serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet", "bundled-icu"] }
 # Reads a caller's statement at the door, in Rust, right after the engine ran it: the schema it made, and what a
 # view's query reads column by column. The same reading is the function `gloss_lineage` inside the engine.
-# `stacker`: its parser, its generator and one of its passes grow their stack where a thread's own is too small.
-# Other passes do not (tobilg/polyglot#602), so the door runs it on threads with a large stack: see rayon.
-# FIXME: for a few days from our fork: polyglot's main branch (0.14.6, not released on 9 December 2026) with
-# tobilg/polyglot#603 on top (stars over joins in brackets, DuckDB value lists, USING inside brackets), which
-# DuckLake's stored text of a view needs, and a function called by a qualified name read as a function (a row
-# view calls `gloss._lib.breaks_*`), and the analysis indexing a query's scopes once (branch
-# `analysis-shares-one-lineage-context`: a view of 200 `UNION ALL` branches took 27 GB to read, now 1.4 GB).
-# And the joins and filters of a stored view read where DuckDB puts brackets: around a branch of a set
-# operation, around a join with USING or NATURAL, around a set operation in FROM, a lateral subquery, which DuckDB
-# prints without the word, and a named set operation with bracketed branches (branch
-# `bracketed-set-operation-with-a-name`, glossdb#294).
+# `stacker`: its parser, its generator and most of its passes grow their stack where a thread's own is too small.
+# Not all do, so the door runs it on threads with a large stack: see rayon.
+# FIXME: for a while from our fork, branch `on-0.14.8`: the release 0.14.8 with what it does not have, each reported
+# upstream. A function called by a qualified name is read as a function (a row view calls `gloss._lib.breaks_*`;
+# tobilg/polyglot#612). The joins and filters of a stored view are read where DuckDB puts brackets (#608, #609,
+# #610), and a lateral subquery, which DuckDB prints without the word (#611). And the analysis indexes a query's
+# scopes once: without it a view of 200 `UNION ALL` branches takes 9 seconds to read, with it one (#614).
 # Back to the crates.io release once it has them.
-polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "637603c7d46efc20dda890c5f4a883d485df8f68", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
+polyglot-sql = { git = "https://github.com/phas02/polyglot", rev = "670ed3f15eb0c939f900ff00452ec388b8955831", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
 # The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
 rayon = "1.12"
 axum = "0.8"
