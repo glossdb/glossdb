@@ -47,6 +47,7 @@ open, with what would show it.
 | Data drift | the `read` statement in `load_changed` (`gloss.load_change`); a measure by its dimensions and period, now and `AT (VERSION => <snapshot_id>)` | what came against what stood. Nothing in it is marked wrong |
 | Before a change | `gloss.column_impact('<schema>', '<table>', '<column>')`, `gloss.downstream` | which output columns are made from it, whose rows it decides, what watches it |
 | The change | the view, the fact or the rule, in a `write` with its reason | the answer, as above: what your change moved |
+| What is done about a finding | a question with the check in its `subjects` and a `form` with the field `resolution`; then `ask` | `<schema>._gloss.decision`: the person's choice in `value`. The check stays red while it finds rows |
 | An incident kept | a check in `<schema>._checks`; a question; a stated fact for what you assume meanwhile | measured at every delivery from now on |
 
 ## Stop and confirm

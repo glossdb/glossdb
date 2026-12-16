@@ -49,6 +49,7 @@ list, a rule), you do not have it: that part waits for the owner's answer. Build
 |---|---|---|
 | What the sources are | `gloss.contract('<source>')`, `gloss.facts('<source>')`, `gloss.open_questions('<source>')` | what is stated and on what basis; an open question on a source is a term you cannot promise yet |
 | The output | a schema `<output>` with `purpose` and `owner`; a view per table asked for, with `grain` and `key`; on each column `description`, `role`, `unit`, `additivity` | `gloss.unspecified('<output>')`: what is not stated yet |
+| What the output does not cover | `limitations` on the schema, in words that hold after the next delivery; what can be counted is a rule or a check | `gloss.checks('<output>')` and `filters_broken`: the count as it is now |
 | What a view reads | `gloss.column_lineage('<output>', '<view>')` | each column back to its source columns, and the columns that decide its rows |
 | Transformation | views over the sources; `derivation` on the column, a mapping as `codes`, a conversion in `unit` | the lineage, as above |
 | Cleaning without losing the raw data | never in the table: a rule on the source column, and the view reads `<source>._rows.<table>`; `leave_out` names the rules whose owner decided they remove a row | `breaks` and `left_out` per row; what is out, counted by rule |
