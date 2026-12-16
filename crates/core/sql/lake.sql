@@ -12,12 +12,12 @@ CREATE MACRO gloss._lib.sql_name(s, p, o) AS
 CREATE MACRO gloss._lib.lit(x) AS '''' || replace(x, '''', '''''') || '''';
 
 -- Every schema of the lake by its parts: the top-level schema (a source or a contract) and the part (_build,
--- _checks, _gloss, or ''). The engine's catalogs name a part without its schema; DuckLake's record has the parent.
-CREATE VIEW gloss.schemas AS
-SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part
-FROM __ducklake_metadata_lake.ducklake_schema s
-LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id AND p.end_snapshot IS NULL
-WHERE s.end_snapshot IS NULL;
+-- _checks, _gloss, or ''). The engine's catalogs name a part without its schema; DuckLake's record has the parent, also
+-- of a schema that is gone (`gloss._lib.schemas`).
+CREATE VIEW gloss._lib.schemas AS
+SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part, s.end_snapshot
+FROM __ducklake_metadata_lake.ducklake_schema s LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id;
+CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.schemas WHERE end_snapshot IS NULL;
 
 -- Every record DuckLake has of a table, a view or a macro: its name from `begin_snapshot` until `end_snapshot`, also
 -- where its schema is gone (`schema_id` not in gloss.schemas). A replaced one has a new id; a renamed one has a new
@@ -26,8 +26,6 @@ WHERE s.end_snapshot IS NULL;
 CREATE MACRO gloss._lib.thing(s, p, o, k) AS
   {'schema_name': lower(s), 'part': lower(p), 'object_name': lower(o), 'kind': CASE WHEN k LIKE '% macro' THEN k ELSE 'table or view' END};
 CREATE VIEW gloss._lib.named AS
-WITH p AS (SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part
-           FROM __ducklake_metadata_lake.ducklake_schema s LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id)
 SELECT o.object_id, o.kind, o.schema_id, p.schema_name, p.part, o.object_name, gloss._lib.thing(p.schema_name, p.part, o.object_name, o.kind) AS thing, o.begin_snapshot, o.end_snapshot
 FROM (SELECT table_id AS object_id, 'table' AS kind, schema_id, table_name AS object_name, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_table
       UNION ALL
@@ -35,7 +33,7 @@ FROM (SELECT table_id AS object_id, 'table' AS kind, schema_id, table_name AS ob
       UNION ALL
       SELECT macro_id, i.type || ' macro', schema_id, macro_name, begin_snapshot, end_snapshot
       FROM __ducklake_metadata_lake.ducklake_macro JOIN __ducklake_metadata_lake.ducklake_macro_impl i USING (macro_id) WHERE i.impl_id = 0) o
-JOIN p USING (schema_id);
+JOIN gloss._lib.schemas p USING (schema_id);
 
 -- Every table, view and macro of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not
 -- a change of its rows.

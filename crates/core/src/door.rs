@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use polyglot_sql::expressions::{Column, Null, Raw, TableRef};
+use polyglot_sql::expressions::{Column, Null, Raw};
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
 use polyglot_sql::traversal::{ExpressionWalk, get_tables, transform_all};
 use polyglot_sql::validation::ValidationSchema;
@@ -47,14 +47,6 @@ impl Place {
             name: name.to_string(),
         })
     }
-
-    fn named(name: &TableRef) -> Option<Place> {
-        Place::of(
-            name.catalog.as_ref().map(|c| c.name.as_str()),
-            name.schema.as_ref().map(|s| s.name.as_str()),
-            &name.name.name,
-        )
-    }
 }
 
 /// What a statement made, as far as the server acts on it.
@@ -62,14 +54,14 @@ impl Place {
 pub enum Made {
     /// `CREATE SCHEMA <name>`: a source or a contract.
     Schema(String),
-    /// `CREATE VIEW`: the view, and its query as polyglot writes it.
-    View { view: Place, query: String },
+    /// `CREATE VIEW`: its query as polyglot writes it.
+    View(String),
     /// A statement polyglot takes as text without reading it, `CREATE MACRO` among them: the engine has what it made.
     Text,
 }
 
-/// What the statement made. None for every other statement, for a temporary view and for a view outside a source
-/// or contract. `Err`: polyglot does not read the statement, with its words.
+/// What the statement made. None for every other statement and for a temporary view. `Err`: polyglot does not
+/// read the statement, with its words.
 pub fn made(statement: &str) -> Result<Option<Made>, String> {
     // the parsed statement is as deep as the statement is nested: it is used and dropped where it was made
     with_stack(|| of(parse_one(statement, DialectType::DuckDB).map_err(|e| e.to_string())?))?
@@ -351,15 +343,9 @@ fn of(parsed: Expression) -> Result<Option<Made>, String> {
             }
             _ => None,
         },
-        Expression::CreateView(made) if !made.temporary => Some(Made::View {
-            // the engine makes a view named without a schema in `main`
-            view: Place::named(&made.name).unwrap_or(Place {
-                schema: "main".into(),
-                part: String::new(),
-                name: made.name.name.name.clone(),
-            }),
-            query: generate(&made.query, DialectType::DuckDB).map_err(|e| e.to_string())?,
-        }),
+        Expression::CreateView(made) if !made.temporary => Some(Made::View(
+            generate(&made.query, DialectType::DuckDB).map_err(|e| e.to_string())?,
+        )),
         Expression::Raw(_) | Expression::Command(_) => Some(Made::Text),
         _ => None,
     })

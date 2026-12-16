@@ -404,7 +404,7 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
         let read = l
             .rows(&format!(
                 "SELECT DISTINCT basis, coalesce(in_schema || '.' || in_object || '.' || in_column, '') AS source \
-                 FROM gloss.column_lineage('c', '{view}') WHERE basis IN ('rows', 'not read') AND in_column <> '*' ORDER BY ALL"
+                 FROM gloss.column_lineage('c', '{view}') WHERE basis IN ('rows', 'not read') ORDER BY ALL"
             ))
             .await;
         let found: Vec<_> = read
@@ -417,7 +417,14 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
                 )
             })
             .collect();
-        let wanted: Vec<_> = rows.iter().map(|source| format!("rows {source}")).collect();
+        // and the rows of both tables
+        let both = ["r.d.*", "s.t.*"];
+        let mut wanted: Vec<_> = both
+            .iter()
+            .chain(&rows)
+            .map(|source| format!("rows {source}"))
+            .collect();
+        wanted.sort();
         assert_eq!(found, wanted, "{view}");
     }
     // and so a change to a column a branch filters on reaches the view

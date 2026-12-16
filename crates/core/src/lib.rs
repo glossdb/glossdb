@@ -145,16 +145,13 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
             s.run(sql!("metadata/named"), &[])?;
             generated(s, sql!("metadata/parts"))?;
         }
-        door::Made::View { view, query } if view.schema != OWN => {
+        door::Made::View(query) => {
             let names = match door::names(&query) {
                 Ok(names) => names,
                 Err(why) => return Ok(Err(format!("{why}\n{NOT_READ}"))),
             };
             if let Some(why) = incomplete(s, &query, &names)? {
                 return Ok(Err(why));
-            }
-            if view.schema == "main" {
-                return Ok(Ok(()));
             }
             // what the engine knows of each table and view the query names, the call's own among them
             let mut columns = Vec::new();
@@ -201,7 +198,6 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
                 }
             }
         }
-        _ => {}
     }
     Ok(Ok(()))
 }
