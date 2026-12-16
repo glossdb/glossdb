@@ -124,9 +124,10 @@ with both, until nothing repeats. Then try without each column: one that is not 
 happens to differ, such as a measure, makes the rows unique and does not say what they are.
 
 A table that stands needs the column before its key can name it, with a value in each row: the load compares the rows
-that stand by it. Where the old key does not repeat in the delivery, one load with the column in the build view and
-the old key fills it. Where it does, add the column with `ALTER TABLE`. A `full` delivery then replaces the rows; before
-a `patch`, fill the column in the rows that stand, or each stays beside its new version.
+that stand by it. With `full`, where the old key does not repeat in the delivery, one load with the column in the build
+view and the old key fills it; where it does, add the column with `ALTER TABLE`, and the next load replaces the rows.
+With `patch`, a delivery reaches only the rows it holds: add the column and fill it in every row that stands before the
+key names it, or a row without it stays beside its new version.
 
 ## 3. A load
 
