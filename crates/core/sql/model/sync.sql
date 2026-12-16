@@ -28,21 +28,6 @@ FROM (SELECT o.thing, gloss._lib.asked(CASE WHEN json_valid(c.value) THEN c.valu
             WHERE t.key = 'comment' GROUP BY 1) c JOIN gloss._lib.here o USING (thing) WHERE o.kind = 'view')
 WHERE t IS NOT NULL;
 -- The columns of a view, and what each is made from, can change with its own text and with the definition of anything it
--- reads, through everything between. Those views are asked from the engine again, by their names in a variable, so that
--- it binds them and no other; at the first fill, all of them. The engine names a part of a schema by the part alone and says whose it is in duckdb_schemas().
+-- reads, through everything between. All of those are read again (model/again.sql).
 SET VARIABLE model_again = (SELECT coalesce(list(thing), [])
   FROM gloss._lib.reached(list_transform(getvariable('model_defined'), lambda t: {'thing': t, 'by_rows': false, 'by_definition': true}), false));
-SET VARIABLE model_names = (SELECT coalesce(list(object_name), []) FROM gloss._lib.here WHERE kind = 'view' AND thing IN (SELECT unnest(getvariable('model_again'))));
-DELETE FROM gloss_model.column WHERE thing IN (SELECT unnest(getvariable('model_again')));
-INSERT INTO gloss_model.column
-SELECT o.thing, c.column_index, c.column_name, lower(c.data_type)
-FROM duckdb_columns() c JOIN duckdb_schemas() s ON s.oid = c.schema_oid
-JOIN gloss._lib.here o ON o.kind = 'view' AND o.object_name = c.table_name AND o.schema_name = coalesce(s.parent_schema, c.schema_name)
-                      AND o.part = CASE WHEN s.parent_schema IS NULL THEN '' ELSE c.schema_name END
-WHERE c.database_name = 'lake' AND (getvariable('model_at') < 0 OR c.table_name IN getvariable('model_names')) AND o.thing IN (SELECT unnest(getvariable('model_again')));
--- With their columns known, the same views are read by polyglot-sql, each given the columns of what it names.
-DELETE FROM gloss_model.column_edge WHERE thing IN (SELECT unnest(getvariable('model_again')));
-INSERT INTO gloss_model.column_edge FROM gloss._lib.step(getvariable('model_again'));
-DELETE FROM gloss_model.at;
-INSERT INTO gloss_model.at SELECT snapshot_id, schema_version FROM __ducklake_metadata_lake.ducklake_snapshot
-WHERE snapshot_id = getvariable('model_to');

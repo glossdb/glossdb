@@ -592,84 +592,48 @@ async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
+async fn a_view_as_long_or_as_deep_as_the_engine_takes_is_followed_without_ending_the_process() {
     let l = lake();
     l.source().await;
-    // the engine takes this view; polyglot does not read its statement
-    let refused = l
-        .write(
-            "agent:a",
-            "an output",
-            "CREATE SCHEMA c; CREATE VIEW c.u AS SELECT k FROM s.t WHERE k IN (FROM s.t SELECT k)",
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert_eq!(refused.statement, Some(2));
-    assert!(refused.engine.is_none());
-    // nothing of the call is in the lake
-    assert!(
-        l.rows("FROM gloss.schemas WHERE schema_name = 'c'")
-            .await
-            .is_empty()
+    let chain = vec!["SELECT k, n FROM s.t"; 1000].join(" UNION ALL ");
+    // at 900 DuckLake's CREATE VIEW ends the process on macOS, whose threads the engine starts have 512 KiB of stack
+    let sum = vec!["k"; 400].join(" + ");
+    let nested = format!(
+        "{}SELECT k FROM s.t{}",
+        "SELECT * FROM (".repeat(400),
+        ")".repeat(400)
     );
-    // the same holds for a table: what creates something enters only when it is read
-    let refused = l
-        .write(
-            "agent:a",
-            "a table",
-            "CREATE SCHEMA c; CREATE TABLE c.p AS FROM s.t",
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert!(refused.engine.is_none());
-    // written so that it is read, it enters
+    l.write("agent:a", "long and deep", &format!(
+        "CREATE SCHEMA c; CREATE VIEW c.chain AS {chain}; CREATE VIEW c.sum AS SELECT {sum} AS k FROM s.t; CREATE VIEW c.nested AS {nested}"
+    )).await.unwrap();
+    for view in ["chain", "sum", "nested"] {
+        let from = l
+            .rows(&format!(
+                "SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', '{view}') WHERE basis = 'value' AND column_name = 'k'"
+            ))
+            .await;
+        assert_eq!((from.len(), &from[0]["f"]), (1, &"t.k".into()), "{view}");
+    }
+    // so deep that the door does not see its query: the name without a schema is said where the view is followed
     l.write(
         "agent:a",
-        "a table",
-        "CREATE SCHEMA c; CREATE TABLE c.p AS SELECT * FROM s.t",
+        "a short name",
+        &format!(
+            "CREATE TABLE c.u AS SELECT 1 AS k; CREATE VIEW c.short AS SELECT {sum} AS k FROM u"
+        ),
     )
     .await
     .unwrap();
-    // what the engine itself refuses is answered with the engine's error
-    let engine = l
-        .write("agent:a", "a mistake", "CREATE TABLE c.q AS FROM s.nowhere")
-        .await
-        .unwrap_err();
-    assert!(engine.engine.is_some());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_ending_the_process() {
-    let l = lake();
-    l.source().await;
-    let chain = |branches: usize| {
-        format!(
-            "CREATE VIEW c.v{branches} AS {}",
-            vec!["SELECT k, n FROM s.t"; branches].join(" UNION ALL ")
-        )
-    };
-    l.write("agent:a", "a contract", "CREATE SCHEMA c")
-        .await
-        .unwrap();
-    // 200 branches ended the process when polyglot ran on the thread of the call
-    l.write("agent:a", "a long chain", &chain(200))
-        .await
-        .unwrap();
-    let read = l
-        .rows("SELECT count(*) AS columns FROM gloss.columns WHERE (schema_name, object_name) = ('c', 'v200')")
+    let said = l
+        .rows("SELECT in_column FROM gloss.column_lineage('c', 'short') WHERE basis = 'not read'")
         .await;
-    assert_eq!(read[0]["columns"], 2);
-    // deeper than polyglot reads: its own guard answers, and the view does not enter
-    let refused = l
-        .write("agent:a", "too deep", &chain(1000))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert!(refused.engine.is_none());
-    // the process is still there
-    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
+    assert!(
+        said[0]["in_column"]
+            .as_str()
+            .unwrap()
+            .contains("Table with name u does not exist"),
+        "{said:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1167,24 +1131,39 @@ async fn a_thing_in_the_graph_is_a_name_and_its_kind() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_view_or_macro_names_everything_of_the_lake_with_its_schema() {
     let l = lake();
-    l.write("agent:a", "names", "
-        CREATE TABLE main.m AS SELECT 'a' AS k; CREATE SCHEMA c; CREATE TABLE c.t AS SELECT 'a' AS k; CREATE MACRO c.f(x) AS x || '!'").await.unwrap();
+    l.write(
+        "agent:a",
+        "names",
+        "
+        CREATE SCHEMA c; CREATE TABLE c.t AS SELECT 'a' AS k; CREATE MACRO c.f(x) AS x || '!'",
+    )
+    .await
+    .unwrap();
     for refused in [
         "CREATE VIEW c.v AS SELECT k FROM t",
-        "CREATE VIEW c.v AS SELECT k FROM m",
-        "CREATE VIEW v AS SELECT k FROM m",
         "CREATE VIEW c.v AS SELECT f(k) AS k FROM c.t",
         "CREATE VIEW c.v AS SELECT k.f() AS k FROM c.t",
-        "CREATE MACRO c.g() AS TABLE SELECT k FROM m",
+        "CREATE MACRO c.g() AS TABLE SELECT k FROM t",
         "CREATE MACRO c.g(x) AS f(x)",
         // the views beside it that call the engine's function would call the macro
         "CREATE MACRO c.upper(x) AS x",
     ] {
-        assert!(
-            l.write("agent:a", "a name", refused).await.is_err(),
+        let said = l
+            .write("agent:a", "a name", &format!("SELECT 1; {refused}"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (said.code, said.statement),
+            (Code::Statement, Some(2)),
             "{refused}"
         );
     }
+    assert_eq!(
+        l.rows("FROM gloss.objects WHERE (schema_name, part) = ('c', '')")
+            .await
+            .len(),
+        2
+    );
     // names the query gives itself and the engine's functions are no names of the lake
     l.write(
         "agent:a",

@@ -1,34 +1,7 @@
-//! Lineage on request: the server's function inside the engine reads a view's query when it is asked, and
-//! nothing of it is stored.
+//! Lineage: which columns each column of a view is made from and which decide its rows, and the same from the other end.
 
 mod common;
 use common::lake;
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_function_answers_null_an_error_and_many_rows_at_once_without_ending_the_process() {
-    let l = lake();
-    // NULL in, NULL out; a query that cannot be read is an answer, not a failed statement
-    let edge = l
-        .rows("SELECT gloss_lineage(NULL, '[]') IS NULL AS none, gloss_lineage('SELECT (', '[]')::JSON->>'error' IS NOT NULL AS said")
-        .await;
-    assert_eq!(edge[0]["none"], true);
-    assert_eq!(edge[0]["said"], true);
-    // many rows, handed over by several of the engine's threads
-    let many = l
-        .rows("SELECT count(*) AS n, count(DISTINCT a->'columns'->>0) AS names
-               FROM (SELECT gloss_lineage('SELECT ' || i || ' AS c' || i, '[]')::JSON AS a FROM range(5000) t(i))")
-        .await;
-    assert_eq!(many[0]["n"], 5000);
-    assert_eq!(many[0]["names"], 5000);
-    // a chain that ended the process on the engine's own thread
-    let chain = vec!["SELECT 1 AS a"; 150].join(" UNION ALL ");
-    let deep = l
-        .rows(&format!(
-            "SELECT json_array_length(gloss_lineage('{chain}', '[]')::JSON->'columns') AS columns"
-        ))
-        .await;
-    assert_eq!(deep[0]["columns"], 1);
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_on_it() {
@@ -241,7 +214,7 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
     // a row's own value that is no column stays what it is, and is not every column
     let written: Vec<_> = o.iter().filter(|e| e.starts_with("written_in<")).collect();
     assert_eq!(written, ["written_in<value:t.snapshot_id"], "{o:?}");
-    // a column whose sources the reading does not list says so, and is never silently without a source
+    // the fields of a struct, each from what it was made from
     l.write(
         "agent:a",
         "a struct's star",
@@ -249,15 +222,9 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
     )
     .await
     .unwrap();
-    let p = l
-        .rows("SELECT column_name, basis FROM gloss.column_lineage('c', 'p') ORDER BY ALL")
-        .await;
-    for column in ["a", "b"] {
-        assert!(
-            p.iter()
-                .any(|r| r["column_name"] == column && r["basis"] == "not read"),
-            "{column} in {p:?}"
-        );
+    let o = ends("p").await;
+    for end in ["a<value:t.n", "b<value:t.v", "k<value:t.k"] {
+        assert!(o.contains(&end.to_string()), "{end} in {o:?}");
     }
     // what rests on a constant is asked as of any column
     let rests = l.rows("SELECT object_name, column_name, basis FROM gloss.column_impact('c', 'rate', 'factor') ORDER BY ALL").await;
@@ -467,12 +434,12 @@ async fn a_column_is_followed_through_macros_and_through_a_table_an_output_fills
                        FROM gloss.column_lineage('c', 'o'))").await;
     assert_eq!(
         from[0]["f"],
-        " rows c.rate.*,  rows c.rate.n,  rows s.t.*,  rows s.t.v, k value s.t.k, total value c.rate.r, total value s.t.n, total value s.t.v"
+        " rows c.rate.*,  rows c.rate.n,  rows s.t.*,  rows s.t.n,  rows s.t.v, k value s.t.k, total value c.rate.r, total value s.t.v"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_string_is_not_read() {
+async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_string_is_followed() {
     let l = lake();
     l.source().await;
     l.write("agent:a", "a count over a view, and a name in a string", "
@@ -486,7 +453,10 @@ async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_stri
     let rests = l.rows("SELECT object_name, basis FROM gloss.column_impact('s', 't', 'v') WHERE object_name = 'n'").await;
     assert_eq!(rests[0]["basis"], "rows");
     let said = l
-        .rows("SELECT DISTINCT basis FROM gloss.column_lineage('c', 'said')")
+        .rows("SELECT in_object, in_column FROM gloss.column_lineage('c', 'said') WHERE basis = 'value'")
         .await;
-    assert_eq!((said.len(), &said[0]["basis"]), (1, &"not read".into()));
+    assert_eq!(
+        (said.len(), &said[0]["in_object"], &said[0]["in_column"]),
+        (1, &"t".into(), &"k".into())
+    );
 }
