@@ -5,6 +5,8 @@
 ATTACH ':memory:' AS gloss_model;
 -- the snapshot the model was last brought up to, with the lake's version of its definitions then
 CREATE TABLE gloss_model.at (snapshot_id BIGINT, schema_version BIGINT);
+-- the names of the engine's own functions: what is called by another name is a macro of the lake
+CREATE TABLE gloss_model.function AS SELECT DISTINCT lower(function_name) AS name FROM duckdb_functions() WHERE database_name = 'system';
 -- who depends on whom: `thing` reads `needs`, or `thing` is filled by `needs` (lake.sql, the graph)
 CREATE TABLE gloss_model.edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), relationship VARCHAR,
                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR));

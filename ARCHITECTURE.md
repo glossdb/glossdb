@@ -35,7 +35,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | Another view is created, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
 | Anything else is stated | nothing is read for the answer |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
-| A view is created or replaced | in the call, right after the engine ran the statement: binds its query once more by itself, which finds a name without its schema. After the commit the server reads it for its model (its columns and what each is made from) |
+| A view is created or replaced | in the call, right after the engine ran the statement: where its query can name something of the lake without its schema, binds it once more by itself, which finds such a name. After the commit the server reads it for its model (its columns and what each is made from) |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the output's, the check, the row view |
 
@@ -149,7 +149,8 @@ with every replacement, and identifies nothing here. An edge goes from what depe
 An edge follows from one text or one comment, so it does not change when something else comes or goes; a name nothing belongs to is a
 thing that is not there, dropped or not filled yet. That holds because texts have full names. A name without
 its schema the engine looks up each time the view runs, beside the view and then in `main`, and in a macro beside the view that calls it; no setting
-of DuckDB turns that off (`search_path` adds to it). So the door binds a view's query once more by itself, where the engine does not look beside the view: it does not find the name, and its error is the
+of DuckDB turns that off (`search_path` adds to it). So the door binds a view's query once more by itself, where the engine does not look beside the view (not where the parser shows only full names and
+the engine's functions: binding a view over a file opens the file again): it does not find the name, and its error is the
 answer, with the full name (`Did you mean "s.t"?`). A macro's names it looks for like that itself. And no macro has the name of an engine
 function, which would take the function's place in the views beside it. What is left: a table in `main` is found without its schema, which nothing here
 uses; a macro whose text cannot be bound without its arguments is seen when a view calls it; and a table named in a
@@ -158,7 +159,7 @@ Considered and not taken (16 December 2026): a graph library in Rust (petgraph: 
 about 120, for a second copy whose answers go back into SQL) and a loadable extension.
 
 **The server's model: what DuckLake does not record, in memory.** An in-memory database
-attached to the engine, `gloss_model`, seen by every connection, with four tables keyed by
+attached to the engine, `gloss_model`, seen by every connection, with the names of the engine's functions and four tables keyed by
 the thing: `edge` (above), `column` (a view's columns with types, as the engine binds it), `column_edge`
 (each column of a view with the columns its value is made from, and the columns that
 decide its rows, with `*` for each table or view whose rows it reads) and `gone` (the columns a view names that a table no longer has). A column of a table the server fills is the one of the same name of

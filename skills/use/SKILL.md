@@ -49,7 +49,7 @@ is the one thing this work writes.
 
 | What is asked | Here | What the lake answers |
 |---|---|---|
-| What a figure is made from | `gloss.upstream('<output>', '<view>')`; `gloss.column_lineage('<output>', '<view>')` | per output column the source columns in its value (`basis` `value`) and those that decide its rows (`rows`). `not read` names a place the trace ends: read that view's text (`duckdb_views()`, `sql`) |
+| What a figure is made from | `gloss.upstream('<output>', '<view>')`; `gloss.column_lineage('<output>', '<view>')` | per output column the source columns in its value (`basis` `value`) and those that decide its rows (`rows`). `not read` names a view the trace does not follow, and why: read that view's text (`duckdb_views()`, `sql`) |
 | How it is computed | the view's text, for each view on the way | a number or a condition written there and stated nowhere is a rule nobody stated |
 | What is claimed, and on what basis | `gloss.facts('<schema>')` for the output and each schema upstream: `decided`, `measured`, else assumed; `author`, `reason`, `snapshot_id` | who stated each, why, since when |
 | What a person approved | `decision` on a fact, then `<schema>._gloss.decision` with its question; `gloss.contract('<output>')` | what they were asked and answered; who accepted the contract, and `changed_since` |

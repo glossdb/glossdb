@@ -14,11 +14,12 @@ FROM (SELECT thing, unnest(edges) AS e FROM _gloss_read);
 INSERT INTO gloss_model.column_edge
 SELECT e.thing, coalesce(c.column_name, ''), CASE e.basis WHEN 'no plan' THEN 'not read' ELSE e.basis END, CASE e.basis WHEN 'value' THEN coalesce(e.needs, e.thing) ELSE e.needs END, e.in_column
 FROM _gloss_edge e LEFT JOIN gloss_model.column c ON c.thing = e.thing AND c.column_order = e.position
--- the engine writes no plan of a query over a file: where the view names nothing of the lake, its columns end there
-WHERE e.basis <> 'no plan' OR e.thing IN (SELECT thing FROM gloss_model.edge WHERE relationship = 'reads')
-UNION ALL
+-- the engine writes no plan of a query over a file
+WHERE e.basis <> 'no plan' OR e.thing IN (SELECT thing FROM gloss_model.edge WHERE relationship = 'reads');
+-- the columns of a view that names nothing of the lake end there
+INSERT INTO gloss_model.column_edge
 SELECT c.thing, c.column_name, 'value', c.thing, NULL FROM gloss_model.column c
-WHERE c.thing IN (SELECT thing FROM _gloss_edge WHERE basis = 'no plan') AND c.thing NOT IN (SELECT thing FROM gloss_model.edge WHERE relationship = 'reads');
+WHERE c.thing IN (SELECT unnest(getvariable('model_again'))) AND c.thing NOT IN (SELECT thing FROM gloss_model.column_edge);
 INSERT INTO gloss_model.gone
 SELECT r.thing, o.thing, r.g[2] FROM (SELECT thing, unnest(gone) AS g FROM _gloss_read) r
 JOIN gloss._lib.here o ON o.kind = 'table' AND gloss._lib.sql_name(o.thing.schema_name, o.thing.part, o.thing.object_name) = r.g[1];

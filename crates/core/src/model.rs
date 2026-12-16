@@ -27,7 +27,7 @@ struct Thing {
     stands_as: String,
     /// None: it is gone.
     kind: Option<String>,
-    /// A view's text; the statement that makes a macro.
+    /// A view's text, where it can name something of the lake; the statement that makes a macro.
     query: Option<String>,
 }
 impl Thing {
