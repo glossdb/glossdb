@@ -84,7 +84,7 @@ sources looks alike there. Schemas and their parts are read from DuckLake's own 
 
 **polyglot-sql runs on threads of its own.** It calls itself once for each nested part
 of a statement and not every pass of it grows its stack: on a
-thread of 2 MiB, 200 nested subqueries end the process (run on 0.14.8). The door
+thread of 2 MiB, 200 nested subqueries end the process (run on 0.14.9: the copy of the tree). The door
 runs it on a rayon pool whose threads have a 256 MiB stack; there polyglot's own guard
 on depth answers first (measured: 400 branches are read, 800 are refused). Experimental:
 to take out when polyglot reads deep statements on an ordinary stack.
@@ -115,19 +115,10 @@ recursive reads over the model's column edges of the views on the way (`gloss.up
 `gloss.downstream` say which). A view that could not be read is a row of the answer.
 Experimental; it may become a function or an extension of its own.
 
-**polyglot-sql comes from our fork for now.** DuckLake keeps a view's text with every join
-in brackets and a named value list inside a query of its own, and that text is what
-lineage on request reads. The product depends on `phas02/polyglot` at a fixed commit: polyglot's release 0.14.8
-with changes of ours (`Cargo.toml` names each, with its issue). A function called by a qualified
-name (`gloss._lib.breaks_required(...)` in a row view) is read as a function, where it was
-read as a column of a table `gloss` and the star beside it stayed unexpanded. And the columns that decide
-a view's rows are read where DuckDB prints brackets: around each branch of a set operation, around a join
-with `USING` or `NATURAL`, around a set operation in `FROM`, named or not, and in a lateral subquery, which DuckDB prints without
-the word; before, a stored view with a `UNION` listed no join key and no filter column of a branch that names its
-table by an alias (fifty usual
-queries, written and as stored, against sqlglot: 15 lost such columns, now none). On the two retail test lakes every view above the tables
-then gives the engine's columns. It goes back to the crates.io release when that has the
-fixes.
+**What polyglot-sql reads is the text DuckDB prints.** DuckLake keeps a view's text with every join, condition and
+branch of a set operation in brackets, a lateral subquery without the word, and a named value list inside a query of
+its own. polyglot-sql 0.14.9 reads these forms as it reads the written ones: of 99 usual queries, written and as
+stored, none loses a column that decides its rows.
 
 **The metadata follows the schemas there are.** A statement that polyglot-sql reads as
 `CREATE SCHEMA <name>` gets `<name>._gloss` and its tables right after the engine ran

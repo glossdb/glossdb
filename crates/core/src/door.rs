@@ -66,7 +66,7 @@ pub fn made(statement: &str) -> Result<Option<Made>, String> {
 
 /// polyglot-sql calls itself once for each nested part of a statement, with about 10 KiB of stack each time, and
 /// not every pass of it grows its stack. On a thread of 2 MiB a query of 200 nested subqueries ends the process
-/// (run on 0.14.8): a stack that runs out cannot be caught. So polyglot runs on a pool of its own
+/// (run on 0.14.9): a stack that runs out cannot be caught. So polyglot runs on a pool of its own
 /// whose threads have a large stack; there its own guard on depth answers before the stack ends.
 /// FIXME: experimental. To take out when polyglot reads deep statements on an ordinary stack. The library is not
 /// ours: where it panics, the statement is one it cannot read.
