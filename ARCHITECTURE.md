@@ -108,8 +108,9 @@ it. A stand-in lacks what DuckLake gives each row beside its columns (`snapshot_
 
 The views are read side by side, each on one of several connections, on threads whose stack holds a deep plan.
 
-Compared on 45 lakes (16 December 2026): one step at a time and followed through, the same sources as the full plan of each view on the lake for all 20,575 columns of 1,342
-views. Changing the values of a column and looking at what changes (22,000 trials) found none that the plan lacks.
+Compared on 45 lakes (16 December 2026): one step at a time and followed through, the same sources as the full plan of each view on the lake for 20,571 of
+20,575 columns of 1,342 views, and the same columns that decide the rows for all of them. The four come from constants in a view of their own: the server names
+that view, where the full plan has no name for it. Changing the values of a column and looking at what changes (22,000 trials) found no column that the plan lacks.
 
 What it does not do: the engine writes no plan of a query that reads a file, so a column ends at the build view that reads it (#326), and a view that
 reads a file and a table is `not read`. A subquery that aggregates over rows matched to the outer one, `(SELECT max(r) FROM d WHERE d.k = t.k)`, is a join
