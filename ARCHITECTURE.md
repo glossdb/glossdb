@@ -154,17 +154,19 @@ with every replacement, and identifies nothing here. An edge goes from what depe
 | a table | `filled by` | a view | the newest comment on the view, its property `table` |
 
 An edge follows from one text or one comment, so it does not change when something else comes or goes; a name nothing belongs to is a
-thing that is not there, dropped or not filled yet. The exception is a name without its schema: the engine looks beside
-the view, then in `main`, each time the view runs. The server does the same when it reads the text, and again when something of that name
-comes or goes. In a macro's text it looks in `main` only, where the engine also looks beside the view that calls it. The server's own macros are not in the graph.
+thing that is not there, dropped or not filled yet. That holds because texts have full names. A name without
+its schema the engine looks up each time the view runs, beside the view and then in `main`, and in a macro beside the view that calls it; no setting
+of DuckDB turns that off (`search_path` adds to it). So the door takes no view or macro that names something of the lake so, and no macro
+with the name of an engine function, which would take the function's place in the views beside it. What is left: a table named in a
+string (`query_table('…')`, `query('…')`) is in no edge, and the column that comes from it is `not read`. The server's own macros are not in the graph.
 Considered and not taken (16 December 2026): a graph library in Rust (petgraph: a walk under 1 ms where SQL takes 2 to 5 of a call of
 about 120, for a second copy whose answers go back into SQL) and a loadable extension.
 
 **The server's model: what DuckLake does not record, in memory.** An in-memory database
-attached to the engine, `gloss_model`, seen by every connection, with three tables keyed by
+attached to the engine, `gloss_model`, seen by every connection, with the names of the engine's functions and three tables keyed by
 the thing: `edge` (above), `column` (a view's columns with types, as the engine binds it) and `column_edge`
 (each column of a view with the columns its value is made from, and the columns that
-decide its rows, as polyglot-sql reads the text). A column of a table the server fills is the one of the same name of
+decide its rows, as polyglot-sql reads the text, and `*` for each table or view whose rows it reads). A column of a table the server fills is the one of the same name of
 the view that fills it: that follows from these tables and is not kept. A column ends at a table nothing of the lake fills, or at the view
 itself where the view makes it from constants or reads nothing of the lake (a file); a place polyglot-sql follows to no table is
 a row that says so. Nothing DuckLake records
@@ -291,7 +293,8 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    creates something enters the lake only if polyglot-sql can read the statement, and a view
    only if its lineage can be read too; the engine judges the SQL first and its error stands,
    and the call that sends what cannot be read is rolled back with polyglot-sql's words and
-   one fixed sentence. A repeated key is an error
+   one fixed sentence. Widened on 16 December: a view or a macro names each table, view and macro of the lake with its
+   schema, and a macro does not have the name of a function of the engine. A repeated key is an error
    of the load.
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing. DuckLake records a table's columns and

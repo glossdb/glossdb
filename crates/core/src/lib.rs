@@ -82,6 +82,47 @@ const NOT_PARSED: &str = "The engine accepts this statement, but the server coul
 something enters the lake only when it is read. Nothing of the call was stored. Write it in another form and send \
 the call again: SELECT before FROM, the columns by name instead of a star expression.";
 
+/// What a caller reads after the name of a table or macro that a view or a macro names without its schema.
+const INCOMPLETE: &str = "is named without its schema. What the engine takes for such a name depends on what else is \
+there, and changes when something of that name is made. Nothing of the call was stored. Write `<schema>.<name>` and \
+send the call again.";
+
+/// What a caller reads after the name of a macro that has the name of a function of the engine.
+const TAKEN: &str = "is a function of the engine. A macro of that name would change what the views beside it return \
+that call the function. Nothing of the call was stored. Give the macro another name and send the call again.";
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+/// The first table, view or macro of the lake that a query names without its schema.
+fn incomplete(s: &Session, query: &str, tables: &[door::Named]) -> Result<Option<String>, Error> {
+    let said = |name: Name| Some(format!("{} {INCOMPLETE}", name.name));
+    for table in tables.iter().filter(|n| n.place.is_none()) {
+        if let Some(there) = s.read(sql!("metadata/there"), &[&table.written])?.pop() {
+            return Ok(said(there));
+        }
+    }
+    // the query was read already: what could not be read is said where it was
+    let calls = serde_json::json!(door::calls(query).unwrap_or_default()).to_string();
+    // the engine lists functions in 5 ms: only where one is called that is not its own
+    if s.read::<Name>(sql!("metadata/calls"), &[&calls])?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(s.read(sql!("metadata/incomplete"), &[&calls])?
+        .pop()
+        .and_then(said))
+}
+
+#[derive(Deserialize)]
+struct Macro {
+    name: String,
+    query: String,
+    taken: bool,
+}
+
 #[derive(Deserialize)]
 struct Column {
     column_name: String,
@@ -104,11 +145,17 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
             s.run(sql!("metadata/named"), &[])?;
             generated(s, sql!("metadata/parts"))?;
         }
-        door::Made::View { view, query } if ![OWN, "main"].contains(&view.schema.as_str()) => {
+        door::Made::View { view, query } if view.schema != OWN => {
             let names = match door::names(&query) {
                 Ok(names) => names,
                 Err(why) => return Ok(Err(format!("{why}\n{NOT_READ}"))),
             };
+            if let Some(why) = incomplete(s, &query, &names)? {
+                return Ok(Err(why));
+            }
+            if view.schema == "main" {
+                return Ok(Ok(()));
+            }
             // what the engine knows of each table and view the query names, the call's own among them
             let mut columns = Vec::new();
             for named in &names {
@@ -141,9 +188,16 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
         }
         // a macro's text is read with the views that call it
         door::Made::Text => {
-            for text in s.read::<Run>(sql!("metadata/macros"), &[])? {
-                if let Err(why) = door::names(&text.run) {
-                    return Ok(Err(format!("{why}\n{NOT_PARSED}")));
+            for made in s.read::<Macro>(sql!("metadata/macros"), &[])? {
+                let names = match door::names(&made.query) {
+                    Ok(names) => names,
+                    Err(why) => return Ok(Err(format!("{why}\n{NOT_PARSED}"))),
+                };
+                if made.taken {
+                    return Ok(Err(format!("{} {TAKEN}", made.name)));
+                }
+                if let Some(why) = incomplete(s, &made.query, &names)? {
+                    return Ok(Err(why));
                 }
             }
         }

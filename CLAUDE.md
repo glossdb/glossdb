@@ -40,6 +40,8 @@ inside it and the data engineering the product carries, and commits locally.
 
 1. Nothing wrong with the data or with what was stated is refused: it shows red. Only the engine's error stops
    a call, and one rule: a `CREATE` the server cannot read, or a view whose lineage it cannot read, does not enter.
+   To that belongs (16 December): a view or macro names what it reads of the lake with its schema, and a macro has no
+   name of an engine function.
 2. No measurement is stored. State is computed when read, now or `AT (VERSION => n)`. Stored is the outcome of a load.
 3. What DuckLake knows is read from DuckLake. What a statement is, reads and writes comes from the engine, the
    lake's record or polyglot-sql, not from rules on its text.

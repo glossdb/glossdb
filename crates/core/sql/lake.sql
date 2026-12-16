@@ -41,6 +41,8 @@ JOIN p USING (schema_id);
 -- a change of its rows.
 CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
 CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here;
+-- The tables and views among them: what has rows and columns. A macro may have the full name of one.
+CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'view');
 
 -- Their columns with types, in order. A table's are DuckLake's record; a view's are the engine's, kept in memory
 -- by the server (gloss_model.column) since the view or something it reads was last defined. A view the engine no
@@ -58,17 +60,16 @@ FROM gloss_model.column c JOIN gloss._lib.here o USING (thing);
 -- A row follows from one text or one comment alone: what comes or goes elsewhere does not change it, and a name nothing
 -- belongs to is a thing that is not there.
 
--- The names in a query, as the engine's parser reads it. A first part before a schema is a schema with a part
--- (`<schema>._build.<view>`). A name without a schema has the schema '': of the lake, a file or a function of the engine. The
--- names the query itself gives in `WITH` are left out.
+-- The full names in a query, as the engine's parser reads it. A first part before a schema is a schema with a part
+-- (`<schema>._build.<view>`). A table without a schema is a name inside the query or a file, and a function without one is
+-- the engine's: the door takes no view or macro that names something of the lake so.
 CREATE MACRO gloss._lib.names(query) AS TABLE
 SELECT DISTINCT gloss._lib.thing(CASE WHEN c IN ('', 'lake') THEN s ELSE c END, CASE WHEN c IN ('', 'lake') THEN '' ELSE s END, n, k) AS thing
 FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coalesce(value->>'schema_name', value->>'schema', '') AS s,
              coalesce(value->>'table_name', value->>'function_name') AS n,
              CASE WHEN value->>'type' = 'BASE_TABLE' THEN 'table' WHEN key = 'function' THEN 'table macro' ELSE 'scalar macro' END AS k
       FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
-WHERE s <> '' OR k <> 'table'
-   OR lower(n) NOT IN (SELECT lower(value->>'$') FROM json_tree(json_serialize_sql(query)::JSON) WHERE key = 'key' AND path LIKE '%cte_map.map%');
+WHERE s <> '';
 
 -- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.
 CREATE MACRO gloss._lib.asked(stated) AS

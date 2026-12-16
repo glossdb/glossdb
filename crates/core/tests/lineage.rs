@@ -177,6 +177,7 @@ async fn a_column_is_followed_through_every_branch_of_a_wide_union() {
     assert_eq!(
         read,
         [
+            ["", "rows", "t", "*"],
             ["k", "value", "t", "k"],
             ["k", "value", "t", "n"],
             ["n", "value", "t", "k"],
@@ -403,7 +404,7 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
         let read = l
             .rows(&format!(
                 "SELECT DISTINCT basis, coalesce(in_schema || '.' || in_object || '.' || in_column, '') AS source \
-                 FROM gloss.column_lineage('c', '{view}') WHERE basis IN ('rows', 'not read') ORDER BY ALL"
+                 FROM gloss.column_lineage('c', '{view}') WHERE basis IN ('rows', 'not read') AND in_column <> '*' ORDER BY ALL"
             ))
             .await;
         let found: Vec<_> = read
@@ -451,7 +452,7 @@ async fn a_column_is_followed_through_macros_and_through_a_table_an_output_fills
         "
         CREATE MACRO c.of(x) AS (SELECT max(r) FROM c.rate WHERE n = x);
         CREATE MACRO c.over(least) AS TABLE SELECT * FROM c.kept WHERE v > least;
-        CREATE VIEW c.o AS SELECT k, v * of(n) AS total FROM c.over(0)",
+        CREATE VIEW c.o AS SELECT k, v * c.of(n) AS total FROM c.over(0)",
     )
     .await
     .unwrap();
@@ -459,6 +460,26 @@ async fn a_column_is_followed_through_macros_and_through_a_table_an_output_fills
                        FROM gloss.column_lineage('c', 'o'))").await;
     assert_eq!(
         from[0]["f"],
-        " rows c.rate.n,  rows s.t.v, k value s.t.k, total value c.rate.r, total value s.t.n, total value s.t.v"
+        " rows c.rate.*,  rows c.rate.n,  rows s.t.*,  rows s.t.v, k value s.t.k, total value c.rate.r, total value s.t.n, total value s.t.v"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_string_is_not_read() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "a count over a view, and a name in a string", "
+        CREATE SCHEMA c; CREATE VIEW c.kept AS SELECT k FROM s.t WHERE v > 0; CREATE VIEW c.n AS SELECT count(*) AS n FROM c.kept;
+        CREATE VIEW c.said AS SELECT k FROM query_table('s.t')").await.unwrap();
+    let from = l
+        .rows("SELECT in_column FROM gloss.column_lineage('c', 'n') WHERE basis = 'rows' ORDER BY ALL")
+        .await;
+    let from: Vec<_> = from.iter().map(|r| &r["in_column"]).collect();
+    assert_eq!(from, ["*", "v"]);
+    let rests = l.rows("SELECT object_name, basis FROM gloss.column_impact('s', 't', 'v') WHERE object_name = 'n'").await;
+    assert_eq!(rests[0]["basis"], "rows");
+    let said = l
+        .rows("SELECT DISTINCT basis FROM gloss.column_lineage('c', 'said')")
+        .await;
+    assert_eq!((said.len(), &said[0]["basis"]), (1, &"not read".into()));
 }

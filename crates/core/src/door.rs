@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use polyglot_sql::expressions::{Column, Null, Raw, TableRef};
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
-use polyglot_sql::traversal::{get_tables, transform_all};
+use polyglot_sql::traversal::{ExpressionWalk, get_tables, transform_all};
 use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{DialectType, Expression, generate, parse_one};
 use serde::Deserialize;
@@ -121,32 +121,17 @@ pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> V
 pub fn lineage(query: &str, named: &Value) -> Value {
     let read = || -> Result<Value, String> {
         let query = &with_macros(query, named)?;
-        let mut names = names(query)?;
+        let names = names(query)?;
+        let by_string = calls(query)?.iter().any(|c| match c.as_slice() {
+            [name] => same(name, "query_table") || same(name, "query"),
+            _ => false,
+        });
         let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
         let at = |t: &Value| Place {
             schema: text(t, "schema_name"),
             part: text(t, "part"),
             name: text(t, "object_name"),
         };
-        // a name without its schema is the table given of that name which the query does not name in full
-        let given_at: Vec<Place> = named
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|t| t["kind"].is_null())
-            .map(at)
-            .filter(|at| {
-                !names
-                    .iter()
-                    .any(|n| n.place.as_ref().is_some_and(|p| p.is(at)))
-            })
-            .collect();
-        for bare in names.iter_mut().filter(|n| n.place.is_none()) {
-            bare.place = given_at
-                .iter()
-                .find(|at| same(&at.name, &bare.table))
-                .cloned();
-        }
         let given = |place: &Place| {
             let entry = named
                 .as_array()
@@ -196,7 +181,7 @@ pub fn lineage(query: &str, named: &Value) -> Value {
                     vec![edge(basis, made_by.clone(), Value::Null, None)]
                 }
                 // a file, or a function of the engine
-                Some(_) if source["sourceKind"] == "table" => Vec::new(),
+                Some(_) if source["sourceKind"] == "table" && !by_string => Vec::new(),
                 // followed to a name inside the query and not to a table, or to no name at all: not read further
                 inside => {
                     let on = inside.filter(|name| !name.is_empty()).unwrap_or(column);
@@ -224,7 +209,7 @@ pub fn lineage(query: &str, named: &Value) -> Value {
             .iter()
             .map(|p| p["name"].clone())
             .collect();
-        Ok(json!({"columns": columns, "edges": found}))
+        Ok(json!({"columns": columns, "edges": found, "by_string": by_string}))
     };
     read().unwrap_or_else(|why| json!({"error": why}))
 }
@@ -278,16 +263,14 @@ fn in_place(
                 kind: &str,
                 args: &[Expression]|
      -> polyglot_sql::Result<Option<Expression>> {
-        // the macros given are those the query reads: one called without its schema is the one of that name
         let called = macros.iter().find(|m| match call {
-            [name] => same(&m.object_name, name),
             [schema, part @ .., name] => {
                 m.kind == kind
                     && same(&m.schema_name, schema)
                     && same(&m.part, part.first().map_or("", String::as_str))
                     && same(&m.object_name, name)
             }
-            [] => false,
+            _ => false,
         });
         // the form that takes so many arguments, defaults among its parameters
         let form = called.and_then(|m| {
@@ -344,27 +327,17 @@ fn in_place(
     };
     let read = transform_all(query, &|node| match node {
         Expression::Column(c) if is_parameter(&c) => Ok(Expression::Null(Null)),
-        Expression::MethodCall(call) => {
-            // `<schema>.<macro>(…)` in a value is read as a method of a column
-            let Expression::Column(on) = &call.this else {
-                return Ok(Expression::MethodCall(call));
+        node => {
+            let (kind, args) = match &node {
+                Expression::MethodCall(call) => ("scalar macro", &call.args),
+                Expression::Function(call) => ("table macro", &call.args),
+                _ => return Ok(node),
             };
-            let name: Vec<String> = on
-                .table
-                .iter()
-                .chain([&on.name, &call.method])
-                .map(|i| i.name.clone())
-                .collect();
-            Ok(body(&name, "scalar macro", &call.args)?.unwrap_or(Expression::MethodCall(call)))
+            let text = called(&node)
+                .map(|name| body(&name, kind, args))
+                .transpose()?;
+            Ok(text.flatten().unwrap_or(node))
         }
-        Expression::Function(call) => {
-            let name: Vec<String> = match call.qualified_name.is_empty() {
-                true => call.name.split('.').map(str::to_string).collect(),
-                false => call.qualified_name.iter().map(|i| i.name.clone()).collect(),
-            };
-            Ok(body(&name, "table macro", &call.args)?.unwrap_or(Expression::Function(call)))
-        }
-        node => Ok(node),
     })?;
     generate(&read, DialectType::DuckDB)
 }
@@ -378,13 +351,15 @@ fn of(parsed: Expression) -> Result<Option<Made>, String> {
             }
             _ => None,
         },
-        Expression::CreateView(made) if !made.temporary => match Place::named(&made.name) {
-            Some(view) => Some(Made::View {
-                view,
-                query: generate(&made.query, DialectType::DuckDB).map_err(|e| e.to_string())?,
+        Expression::CreateView(made) if !made.temporary => Some(Made::View {
+            // the engine makes a view named without a schema in `main`
+            view: Place::named(&made.name).unwrap_or(Place {
+                schema: "main".into(),
+                part: String::new(),
+                name: made.name.name.name.clone(),
             }),
-            None => None,
-        },
+            query: generate(&made.query, DialectType::DuckDB).map_err(|e| e.to_string())?,
+        }),
         Expression::Raw(_) | Expression::Command(_) => Some(Made::Text),
         _ => None,
     })
@@ -485,6 +460,40 @@ pub fn names(query: &str) -> Result<Vec<Named>, String> {
             })
         })
         .collect())
+}
+
+/// The functions a query calls, each by the parts of its name as written: the engine's own, macros, and `k.f()`.
+pub fn calls(query: &str) -> Result<Vec<Vec<String>>, String> {
+    with_stack(|| {
+        let query = parse_one(query, DialectType::DuckDB).map_err(|e| e.to_string())?;
+        Ok(query.dfs().filter_map(called).collect())
+    })?
+}
+
+/// The name of a call by its parts. polyglot reads `<schema>.<macro>(…)` in a value as a method of a column.
+fn called(node: &Expression) -> Option<Vec<String>> {
+    match node {
+        Expression::MethodCall(call) => {
+            let on = match &call.this {
+                Expression::Column(on) => on.table.iter().chain([&on.name]).collect(),
+                _ => Vec::new(),
+            };
+            Some(
+                on.into_iter()
+                    .chain([&call.method])
+                    .map(|i| i.name.clone())
+                    .collect(),
+            )
+        }
+        Expression::Function(call) if call.qualified_name.is_empty() => {
+            Some(call.name.split('.').map(str::to_string).collect())
+        }
+        Expression::Function(call) => {
+            Some(call.qualified_name.iter().map(|i| i.name.clone()).collect())
+        }
+        Expression::AggregateFunction(call) => Some(vec![call.name.clone()]),
+        _ => None,
+    }
 }
 
 /// What a query reads, as `analyze_query` gives it: per output column the columns its value comes from, and the

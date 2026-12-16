@@ -1127,10 +1127,10 @@ async fn a_dropped_schema_shows_the_views_of_others_above_it_as_broken() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thing_in_the_graph_is_a_name_and_its_kind() {
     let l = lake();
-    // one name three times, each read by a view; and a macro named without its schema
+    // one name three times, each read by a view
     l.write("agent:a", "names", "
         CREATE SCHEMA b; CREATE TABLE b.t AS SELECT 4 AS k; CREATE MACRO b.t() AS 1; CREATE MACRO b.t() AS TABLE SELECT 3 AS k;
-        CREATE VIEW b.of_value AS SELECT t() AS x; CREATE VIEW b.of_macro AS SELECT k FROM b.t(); CREATE VIEW b.of_table AS SELECT k FROM b.t").await.unwrap();
+        CREATE VIEW b.of_value AS SELECT b.t() AS x; CREATE VIEW b.of_macro AS SELECT k FROM b.t(); CREATE VIEW b.of_table AS SELECT k FROM b.t").await.unwrap();
     for (kind, above) in [
         ("scalar macro", "of_value"),
         ("table macro", "of_macro"),
@@ -1165,29 +1165,39 @@ async fn a_thing_in_the_graph_is_a_name_and_its_kind() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_name_without_its_schema_is_the_table_the_engine_takes_now() {
+async fn a_view_or_macro_names_everything_of_the_lake_with_its_schema() {
     let l = lake();
-    l.write("agent:a", "a name in main", "
-        CREATE TABLE main.t AS SELECT 'main' AS k; CREATE SCHEMA c; CREATE TABLE c.s AS SELECT 's' AS k;
-        CREATE VIEW c.v AS SELECT k FROM t; CREATE VIEW c.inside AS WITH t AS (SELECT k FROM c.s) SELECT k FROM t").await.unwrap();
-    let reads = "SELECT (SELECT k FROM c.v) AS k, (SELECT string_agg(in_schema || '.' || in_object || '.' || in_column, ', ') FROM gloss.column_lineage('c', 'v')) AS f";
-    let row = l.rows(reads).await;
-    assert_eq!(
-        (&row[0]["k"], &row[0]["f"]),
-        (&"main".into(), &"main.t.k".into())
-    );
-    // a table of that name beside the view comes first, and goes again
-    l.write("agent:a", "beside", "CREATE TABLE c.t AS SELECT 'c' AS k")
-        .await
-        .unwrap();
-    let row = l.rows(reads).await;
-    assert_eq!((&row[0]["k"], &row[0]["f"]), (&"c".into(), &"c.t.k".into()));
-    let inside = l
-        .rows("SELECT object_name FROM gloss.upstream('c', 'inside')")
+    l.write("agent:a", "names", "
+        CREATE TABLE main.m AS SELECT 'a' AS k; CREATE SCHEMA c; CREATE TABLE c.t AS SELECT 'a' AS k; CREATE MACRO c.f(x) AS x || '!'").await.unwrap();
+    for refused in [
+        "CREATE VIEW c.v AS SELECT k FROM t",
+        "CREATE VIEW c.v AS SELECT k FROM m",
+        "CREATE VIEW v AS SELECT k FROM m",
+        "CREATE VIEW c.v AS SELECT f(k) AS k FROM c.t",
+        "CREATE VIEW c.v AS SELECT k.f() AS k FROM c.t",
+        "CREATE MACRO c.g() AS TABLE SELECT k FROM m",
+        "CREATE MACRO c.g(x) AS f(x)",
+        // the views beside it that call the engine's function would call the macro
+        "CREATE MACRO c.upper(x) AS x",
+    ] {
+        assert!(
+            l.write("agent:a", "a name", refused).await.is_err(),
+            "{refused}"
+        );
+    }
+    // names the query gives itself and the engine's functions are no names of the lake
+    l.write(
+        "agent:a",
+        "full names",
+        "CREATE VIEW c.v AS WITH t AS (SELECT k FROM c.t) SELECT c.f(k.upper()) AS k FROM t",
+    )
+    .await
+    .unwrap();
+    let read = l
+        .rows("SELECT object_name FROM gloss.upstream('c', 'v') ORDER BY ALL")
         .await;
-    assert_eq!((inside.len(), &inside[0]["object_name"]), (1, &"s".into()));
-    l.write("agent:a", "gone", "DROP TABLE c.t").await.unwrap();
-    assert_eq!(l.rows(reads).await[0]["f"], "main.t.k");
+    let read: Vec<_> = read.iter().map(|r| &r["object_name"]).collect();
+    assert_eq!(read, ["f", "t"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

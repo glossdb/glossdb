@@ -5,10 +5,6 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   UNION ALL
   SELECT o.thing FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss._lib.here o ON o.object_id = c.table_id
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
--- The engine looks a name without its schema up each time, so something that came or went can change what others of that
--- name mean: what reads one of that name is read again.
-SET VARIABLE model_defined = (SELECT list_distinct(getvariable('model_defined') || coalesce(list(thing), [])) FROM gloss_model.edge
-  WHERE relationship = 'reads' AND (needs.object_name, needs.kind) IN (SELECT (d.object_name, d.kind) FROM (SELECT unnest(getvariable('model_defined')) AS d)));
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
 -- read, and its macros are no part of the graph, like the engine's functions.
 DELETE FROM gloss_model.edge WHERE relationship = 'filled by' OR thing IN (SELECT unnest(getvariable('model_defined')));
@@ -18,16 +14,10 @@ WITH t AS MATERIALIZED (
                  UNION ALL
                  SELECT o.thing, CASE i.type WHEN 'scalar' THEN 'SELECT ' ELSE '' END || i.sql
                  FROM gloss._lib.here o JOIN __ducklake_metadata_lake.ducklake_macro_impl i ON i.macro_id = o.object_id)
-  WHERE thing.schema_name <> 'gloss' AND thing IN (SELECT unnest(getvariable('model_defined')))),
-n AS MATERIALIZED (SELECT t.thing, n.thing AS needs FROM t, gloss._lib.names(t.sql) n)
-SELECT DISTINCT thing, 'reads', needs FROM n WHERE needs.schema_name <> '' AND NOT (needs.schema_name = 'gloss' AND needs.kind LIKE '% macro')
-UNION ALL
--- Without its schema a name is, as the engine finds it, the one beside the view, else the one in `main`; one that is there
--- before one that went. A macro's text is looked up in `main` only: beside what calls it the engine looks too, and that is not one answer.
-SELECT n.thing, 'reads', arg_min(o.thing, CASE WHEN o.end_snapshot IS NULL THEN 0 ELSE 2 END + CASE WHEN o.thing.schema_name = 'main' THEN 1 ELSE 0 END)
-FROM n JOIN gloss._lib.named o ON o.thing.object_name = n.needs.object_name AND o.thing.kind = n.needs.kind
- AND ((o.thing.schema_name, o.thing.part) = ('main', '') OR (n.thing.kind = 'table or view' AND (o.thing.schema_name, o.thing.part) = (n.thing.schema_name, n.thing.part)))
-WHERE n.needs.schema_name = '' GROUP BY n.thing, n.needs;
+  WHERE thing.schema_name <> 'gloss' AND thing IN (SELECT unnest(getvariable('model_defined'))))
+SELECT DISTINCT t.thing, 'reads', n.thing FROM t, gloss._lib.names(t.sql) n
+-- a call is of a macro where the lake has or had one there: `k.upper()` is the engine's function on a column
+WHERE n.thing.kind = 'table or view' OR (n.thing.schema_name <> 'gloss' AND n.thing IN (SELECT thing FROM gloss._lib.named));
 -- Who is filled by whom: the newest comment on each view, also where it was stated on the view that had the name before.
 INSERT INTO gloss_model.edge
 SELECT gloss._lib.thing(t.schema_name, t.part, t.object_name, 'table'), 'filled by', thing
