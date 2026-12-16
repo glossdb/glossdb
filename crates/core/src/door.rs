@@ -2,13 +2,15 @@
 //! ran it. The engine judges whether a statement is right; this reads what a schema or a view statement made,
 //! and what a view's query reads column by column. `functions/lineage.rs` offers the same reading inside the engine.
 
-use polyglot_sql::expressions::TableRef;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use polyglot_sql::expressions::{Column, Null, Raw, TableRef};
 use polyglot_sql::query_analysis::{AnalyzeQueryOptions, analyze_query};
+use polyglot_sql::traversal::{get_tables, transform_all};
 use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{DialectType, Expression, generate, parse_one};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// A table or view by its place in the lake: the source or contract, the part (`''`, `_build`, `_checks`, `_rows`), its name.
@@ -20,6 +22,13 @@ pub struct Place {
 }
 
 impl Place {
+    /// Whether it is the same place: the engine finds a name in any case.
+    fn is(&self, other: &Place) -> bool {
+        same(&self.schema, &other.schema)
+            && same(&self.part, &other.part)
+            && same(&self.name, &other.name)
+    }
+
     /// A name of up to three parts as the lake reads it: `<schema>.<name>`, `<schema>.<part>.<name>`, or either
     /// after the catalog `lake`. None for a name without a schema: it is in no source or contract.
     fn of(catalog: Option<&str>, schema: Option<&str>, name: &str) -> Option<Place> {
@@ -55,6 +64,8 @@ pub enum Made {
     Schema(String),
     /// `CREATE VIEW`: the view, and its query as polyglot writes it.
     View { view: Place, query: String },
+    /// A statement polyglot takes as text without reading it, `CREATE MACRO` among them: the engine has what it made.
+    Text,
 }
 
 /// What the statement made. None for every other statement, for a temporary view and for a view outside a source
@@ -101,36 +112,47 @@ pub fn each<I: Sync, O: Send>(items: &[I], answer: impl Fn(&I) -> O + Sync) -> V
     }
 }
 
-/// What a query reads, for a caller that knows what the tables and views it may name are: per output column
-/// the columns its value comes from, and the columns that decide its rows, each by its place in the lake.
-/// `tables`: `[{schema_name, part, object_name, columns: [{name, type}]}]`, a table's columns as DuckLake records
-/// them, a view's as the engine binds it. A name the caller gave nothing for is read without columns. An unreadable
-/// query answers `{"error": ...}`.
-pub fn lineage(query: &str, tables: &Value) -> Value {
+/// What a query reads, for a caller that knows what the things it names are: for each output column the columns its
+/// value comes from, and the columns that decide its rows, each by its place in the lake.
+/// `named`: `[{schema_name, part, object_name, columns: [{name, type}]}]`, a table's columns as DuckLake records
+/// them, a view's as the engine binds it; and for a macro in place of the columns its `kind` and `forms`,
+/// `[{parameters, query}]`. A name the caller gave nothing for is read without columns. The answer:
+/// `{columns: [the output columns], edges: [{column_name, basis, made_by, needs, in_column}]}`, or `{error}`.
+pub fn lineage(query: &str, named: &Value) -> Value {
     let read = || -> Result<Value, String> {
+        let query = &with_macros(query, named)?;
         let mut names = names(query)?;
         let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
-        // the engine finds a name in any case: a place is spelled as the lake spells it
-        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-        let entry_of = |place: &Place| {
-            tables.as_array().into_iter().flatten().find(|t| {
-                same(&text(t, "schema_name"), &place.schema)
-                    && same(&text(t, "part"), &place.part)
-                    && same(&text(t, "object_name"), &place.name)
-            })
+        let at = |t: &Value| Place {
+            schema: text(t, "schema_name"),
+            part: text(t, "part"),
+            name: text(t, "object_name"),
         };
-        for named in &mut names {
-            if let Some(place) = named.place.as_mut()
-                && let Some(t) = entry_of(place)
-            {
-                place.schema = text(t, "schema_name");
-                place.part = text(t, "part");
-                place.name = text(t, "object_name");
-            }
+        // a name without its schema is the table given of that name which the query does not name in full
+        let given_at: Vec<Place> = named
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["kind"].is_null())
+            .map(at)
+            .filter(|at| {
+                !names
+                    .iter()
+                    .any(|n| n.place.as_ref().is_some_and(|p| p.is(at)))
+            })
+            .collect();
+        for bare in names.iter_mut().filter(|n| n.place.is_none()) {
+            bare.place = given_at
+                .iter()
+                .find(|at| same(&at.name, &bare.table))
+                .cloned();
         }
-        let names = names;
         let given = |place: &Place| {
-            let entry = entry_of(place);
+            let entry = named
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|t| t["kind"].is_null() && place.is(&at(t)));
             let columns = entry.and_then(|t| t["columns"].as_array());
             columns
                 .into_iter()
@@ -144,81 +166,207 @@ pub fn lineage(query: &str, tables: &Value) -> Value {
             .collect();
         let read = reading(query, &names, &columns)?;
         let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-        // a source as polyglot names it, by its place
-        let placed = |source: &Value| -> Vec<Value> {
+        // one source as polyglot names it: the edges it is, of the output column `name` or with none of its rows
+        let edges = |source: &Value, name: &str, basis: &str, made_by: &Value| -> Vec<Value> {
             let column = source["column"].as_str().unwrap_or_default();
             let table = source["table"].as_str();
-            let at_place = |at: usize, column: &str| {
-                // a column the table has, as the table spells it
-                let column = columns[at]
-                    .iter()
-                    .find(|(name, _)| same(name, column))
-                    .map_or(column, |(name, _)| name.as_str());
-                names[at].place.as_ref().map(|place| {
-                    json!({"schema_name": place.schema, "part": place.part, "object_name": place.name,
-                           "column_name": column})
-                })
-            };
-            let has = |at: usize, column: &str| {
-                columns[at]
-                    .iter()
-                    .any(|(name, _)| name.eq_ignore_ascii_case(column))
-            };
-            let row = |at: usize| -> Vec<Value> {
-                columns[at]
-                    .iter()
-                    .filter_map(|(name, _)| at_place(at, name))
-                    .collect()
-            };
+            let edge = |basis: &str, made_by: Value, needs: Value, in_column: Option<&str>| json!({"column_name": name, "basis": basis, "made_by": made_by, "needs": needs, "in_column": in_column});
             // a table or view of the lake, by the name as written
-            let named = table.and_then(|written| names.iter().position(|n| n.written == written));
-            if let Some(at) = named.filter(|at| names[*at].place.is_some()) {
+            let at = table.and_then(|written| names.iter().position(|n| n.written == written));
+            if let Some((at, place)) = at.and_then(|at| Some((at, names[at].place.as_ref()?))) {
+                let needs = json!({"schema_name": place.schema, "part": place.part, "object_name": place.name});
+                // a column the table has, as the table spells it
+                let has = columns[at].iter().find(|(c, _)| same(c, column));
                 // the table's own name in place of a column, its alias or without one its bare name, is the
                 // table's row (`hash(t)`): every column of it. Any other name stands as it is written
-                let own = match source["sourceAlias"].as_str() {
-                    Some(alias) => alias,
-                    None => names[at].table.as_str(),
+                let own = source["sourceAlias"].as_str().unwrap_or(&names[at].table);
+                let all = has.is_none() && same(own, column);
+                let read: Vec<&str> = match all {
+                    true => columns[at].iter().map(|(c, _)| c.as_str()).collect(),
+                    false => vec![has.map_or(column, |(c, _)| c.as_str())],
                 };
-                return match own.eq_ignore_ascii_case(column) && !has(at, column) {
-                    true => row(at),
-                    false => at_place(at, column).into_iter().collect(),
-                };
+                return read
+                    .into_iter()
+                    .map(|c| edge(basis, made_by.clone(), needs.clone(), Some(c)))
+                    .collect();
             }
             match table {
                 // the name the engine prints for a list of values written into the query: constants
-                Some(written) if written.eq_ignore_ascii_case("valueslist") => {
-                    vec![json!({"constants": true})]
+                Some(written) if same(written, "valueslist") => {
+                    vec![edge(basis, made_by.clone(), Value::Null, None)]
                 }
-                Some(written) if source["sourceKind"] == "table" => {
-                    vec![json!({"written": written, "column_name": column})]
-                }
+                // a file, or a function of the engine
+                Some(_) if source["sourceKind"] == "table" => Vec::new(),
                 // followed to a name inside the query and not to a table, or to no name at all: not read further
-                _ => vec![json!({"inside": table.unwrap_or_default(), "column_name": column})],
+                inside => {
+                    let on = inside.filter(|name| !name.is_empty()).unwrap_or(column);
+                    let what = match basis {
+                        "rows" => format!("{} on {on}", made_by.as_str().unwrap_or_default()),
+                        _ => format!("value from {on}"),
+                    };
+                    vec![edge("not read", what.into(), Value::Null, None)]
+                }
             }
         };
+        let mut found = Vec::new();
+        for p in &list(&read["projections"]) {
+            let name = p["name"].as_str().unwrap_or_default();
+            for source in &list(&p["upstream"]) {
+                found.extend(edges(source, name, "value", &p["transformKind"]));
+            }
+        }
+        for used in &list(&read["columnUses"]) {
+            for source in &list(&used["references"]) {
+                found.extend(edges(source, "", "rows", &used["context"]));
+            }
+        }
         let columns: Vec<Value> = list(&read["projections"])
             .iter()
-            .map(|p| {
-                json!({"name": p["name"], "position": p["index"], "made_by": p["transformKind"],
-                       "from": list(&p["upstream"]).iter().flat_map(placed).collect::<Vec<_>>()})
-            })
+            .map(|p| p["name"].clone())
             .collect();
-        let rows: Vec<Value> = list(&read["columnUses"])
-            .iter()
-            .flat_map(|used| {
-                list(&used["references"])
-                    .iter()
-                    .flat_map(placed)
-                    .map(|mut by| {
-                        by["used_in"] = used["context"].clone();
-                        by
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        Ok(json!({"columns": columns, "rows": rows}))
+        Ok(json!({"columns": columns, "edges": found}))
     };
     read().unwrap_or_else(|why| json!({"error": why}))
+}
+
+/// The engine finds a name in any case.
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+#[derive(Deserialize)]
+struct Macro {
+    schema_name: String,
+    part: String,
+    object_name: String,
+    kind: String,
+    forms: Vec<Form>,
+}
+/// A macro's text for one number of parameters, as a query.
+#[derive(Deserialize)]
+struct Form {
+    parameters: Vec<String>,
+    query: String,
+}
+
+/// The query with the text of each macro in place of its call: polyglot does not follow a call to what it reads.
+/// The text stands there with its parameters as NULL, and the call's arguments beside it, where they count as what
+/// they are: part of a scalar macro's value, and what decides the rows of a table macro.
+fn with_macros(query: &str, named: &Value) -> Result<String, String> {
+    let macros: Vec<Macro> = named
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| !t["kind"].is_null())
+        .map(|t| Macro::deserialize(t).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    match macros.is_empty() {
+        true => Ok(query.to_string()),
+        false => with_stack(|| in_place(query, &[], &macros, &[]).map_err(|e| e.to_string()))?,
+    }
+}
+
+/// `parameters`: those of the macro whose text `query` is. `within`: the macros whose texts it stands in. One that
+/// calls itself is not followed again; the engine refuses such a call.
+fn in_place(
+    query: &str,
+    parameters: &[String],
+    macros: &[Macro],
+    within: &[&Macro],
+) -> polyglot_sql::Result<String> {
+    let body = |call: &[String],
+                kind: &str,
+                args: &[Expression]|
+     -> polyglot_sql::Result<Option<Expression>> {
+        // the macros given are those the query reads: one called without its schema is the one of that name
+        let called = macros.iter().find(|m| match call {
+            [name] => same(&m.object_name, name),
+            [schema, part @ .., name] => {
+                m.kind == kind
+                    && same(&m.schema_name, schema)
+                    && same(&m.part, part.first().map_or("", String::as_str))
+                    && same(&m.object_name, name)
+            }
+            [] => false,
+        });
+        // the form that takes so many arguments, defaults among its parameters
+        let form = called.and_then(|m| {
+            m.forms
+                .iter()
+                .filter(|f| f.parameters.len() >= args.len())
+                .min_by_key(|f| f.parameters.len())
+        });
+        let (Some(called), Some(form)) = (called, form) else {
+            return Ok(None);
+        };
+        if within.iter().any(|m| std::ptr::eq(*m, called)) {
+            return Ok(None);
+        }
+        let text = in_place(
+            &form.query,
+            &form.parameters,
+            macros,
+            &[within, &[called]].concat(),
+        )?;
+        let args = args.iter().map(|arg| match arg {
+            Expression::NamedArgument(named) => generate(&named.value, DialectType::DuckDB),
+            arg => generate(arg, DialectType::DuckDB),
+        });
+        let args = args.collect::<Result<Vec<_>, _>>()?;
+        let sql = match (called.kind.as_str(), args.is_empty()) {
+            ("scalar macro", _) => format!(
+                "coalesce({})",
+                [vec![format!("({text})")], args].concat().join(", ")
+            ),
+            (_, true) => format!("({text})"),
+            (_, false) => format!(
+                "(SELECT * FROM ({text}) WHERE ({}) IS NOT NULL)",
+                args.join(", ")
+            ),
+        };
+        Ok(Some(Expression::Raw(Raw { sql })))
+    };
+    let query = parse_one(query, DialectType::DuckDB)?;
+    // a parameter, or a field of one: before a point, the name of a table in the text comes first
+    let tables: Vec<String> = get_tables(&query)
+        .into_iter()
+        .filter_map(|t| match t {
+            Expression::Table(t) => Some(t.alias.as_ref().unwrap_or(&t.name).name.clone()),
+            _ => None,
+        })
+        .collect();
+    let is_parameter = |c: &Column| match &c.table {
+        Some(of) => {
+            parameters.iter().any(|p| same(p, &of.name))
+                && !tables.iter().any(|t| same(t, &of.name))
+        }
+        None => parameters.iter().any(|p| same(p, &c.name.name)),
+    };
+    let read = transform_all(query, &|node| match node {
+        Expression::Column(c) if is_parameter(&c) => Ok(Expression::Null(Null)),
+        Expression::MethodCall(call) => {
+            // `<schema>.<macro>(…)` in a value is read as a method of a column
+            let Expression::Column(on) = &call.this else {
+                return Ok(Expression::MethodCall(call));
+            };
+            let name: Vec<String> = on
+                .table
+                .iter()
+                .chain([&on.name, &call.method])
+                .map(|i| i.name.clone())
+                .collect();
+            Ok(body(&name, "scalar macro", &call.args)?.unwrap_or(Expression::MethodCall(call)))
+        }
+        Expression::Function(call) => {
+            let name: Vec<String> = match call.qualified_name.is_empty() {
+                true => call.name.split('.').map(str::to_string).collect(),
+                false => call.qualified_name.iter().map(|i| i.name.clone()).collect(),
+            };
+            Ok(body(&name, "table macro", &call.args)?.unwrap_or(Expression::Function(call)))
+        }
+        node => Ok(node),
+    })?;
+    generate(&read, DialectType::DuckDB)
 }
 
 fn of(parsed: Expression) -> Result<Option<Made>, String> {
@@ -237,6 +385,7 @@ fn of(parsed: Expression) -> Result<Option<Made>, String> {
             }),
             None => None,
         },
+        Expression::Raw(_) | Expression::Command(_) => Some(Made::Text),
         _ => None,
     })
 }

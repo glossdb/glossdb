@@ -71,7 +71,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         lake,
         person,
         &format!(
-            "SELECT 1 AS there FROM gloss.objects WHERE part = '' AND schema_name = {} AND object_name = {}",
+            "SELECT 1 AS there FROM gloss.objects WHERE kind IN ('table', 'view') AND part = '' AND schema_name = {} AND object_name = {}",
             quoted(schema),
             quoted(name)
         ),

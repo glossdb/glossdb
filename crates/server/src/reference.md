@@ -368,7 +368,7 @@ parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). 
 | Read | Columns |
 |---|---|
 | `gloss.schemas`: every schema by its parts: a source or output has `part` `''` | `schema_id, schema_name, part` |
-| `gloss.objects`: every table and view of the lake, by schema and part | `object_id, kind, schema_name, part, object_name, snapshot_id` |
+| `gloss.objects`: every table, view and macro of the lake, by schema and part; `kind` is `table`, `view`, `table macro` or `scalar macro` | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
 | `gloss.facts('<schema>')`: every fact of a source or output as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the lake watches it at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
 | `gloss.checks('<schema>')`: every check of a source or output and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
@@ -378,11 +378,11 @@ parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). 
 | `gloss.open_questions('<schema>')`: the questions of a source or output nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
 | `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or output; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
 | `gloss.rejected('<source>')`: the lines of its files the newest load of each build view left out, as they stood in the file, with the engine's reason. Every load's lines are in `<source>._gloss.rejected`, by `built_snapshot_id` | `schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id` |
-| `gloss.upstream('<schema>', '<view>')`: everything a view reads, through every view between, down to the tables; `distance` 1 is what its text names. For a view in a part add `of_part := '_checks'` | `schema_name, part, object_name, kind, distance, object_id` |
-| `gloss.downstream('<schema>', '<table or view>')`: everything that reads it, through every view between | `schema_name, part, object_name, kind, distance, object_id` |
+| `gloss.upstream('<schema>', '<view>')`: everything a view, a macro or a table the server fills depends on, through everything between, down to the build views that read a source's files; `distance` 1 is what its text names, or for a table the view that fills it. A name the lake no longer has is there without a `kind`. For a view in a part add `of_part := '_checks'`; where a table and a macro share the name, `of_kind := 'table macro'` | `schema_name, part, object_name, kind, distance` |
+| `gloss.downstream('<schema>', '<table, view or macro>')`: everything that depends on it, the same way | `schema_name, part, object_name, kind, distance` |
 | `gloss.unspecified('<schema>')`: what of the model nobody stated yet | `schema_name, object_name, column_name, property` |
-| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from. Per output column the table columns its value is made from, through every view between and across schemas (`basis` `value`); with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row that names a view with an empty `in_column` ends there: at constants written into that view, or at a build view that reads a file. A row with `basis` `not read` names a view on the way with a place in its query that is not followed to a table, the place in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, distance` |
-| `gloss.column_impact('<schema>', '<table>', '<column>')`: what rests on a column of a table, or of a view of constants: the view columns made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`); `basis` `not read`, once per view: a view above with a place not followed to a table | `schema_name, part, object_name, column_name, basis, distance` |
+| `gloss.column_lineage('<schema>', '<view>')`: where a view's columns come from. Per output column the table columns its value is made from, through every view, macro and table an output fills, and across schemas (`basis` `value`); it ends at a source's table; with an empty `column_name`, the table columns that decide which rows the view has, by its joins, filters and groups and those of the views it reads (`basis` `rows`). A row that names a view with an empty `in_column` ends there: at constants written into that view, or at a build view that reads a file. A row with `basis` `not read` names a view on the way with a place in its query that is not followed to a table, the place in `in_column`: the lineage is not whole there. For a view in a part add `of_part := '_checks'` | `column_name, basis, in_schema, in_part, in_object, in_column, distance` |
+| `gloss.column_impact('<schema>', '<table>', '<column>')`: what rests on a column of a table, or of a view of constants: the columns of views, and of the tables they fill, made from it (`basis` `value`) and, with an empty `column_name`, the views whose rows it decides (`basis` `rows`); `basis` `not read`, once per view: a view above with a place not followed to a table | `schema_name, part, object_name, column_name, basis, distance` |
 | `lake.snapshots()`: every change | `snapshot_id, snapshot_time, author, commit_message, changes` |
 
 Reads on a table, for measuring before you assume. Each takes a table by its name in
@@ -552,7 +552,7 @@ One row is one place an output column ends at: a column of a table, or a view th
   a code mapping). A source like any other, without a table: read it in the view's
   query, and ask who keeps it current. Or a build view that reads a file, where an
   output reads the build view and not its table: the column comes from the file.
-- `distance`: 1 for a table the output names itself, one more for each view between; the same count as in `gloss.upstream`.
+- `distance`: 1 for a table the output names itself or through a macro, one more for each view and each filled table between.
 
 For one figure, name the column: `WHERE column_name = '<column>'`. From the table on,
 the load says the file.
@@ -579,7 +579,7 @@ SELECT schema_name, part, object_name, column_name, basis, distance
 FROM gloss.column_impact('<source>', '<table>', '<column>') WHERE basis <> 'not read' ORDER BY distance;
 ```
 
-One row is one view above the table: with `basis` `value` the column of it that is
+One row is one view, or one table a view fills, above the table: with `basis` `value` the column of it that is
 made from yours; with `basis` `rows` and no column, a view whose rows yours decides,
 and with it everything that view feeds. `part` `_checks` are checks, `part` `_rows` row views:
 those rows say what watches the column. No row for an output means it does not

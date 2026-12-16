@@ -107,7 +107,7 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
         door::Made::View { view, query } if ![OWN, "main"].contains(&view.schema.as_str()) => {
             let names = match door::names(&query) {
                 Ok(names) => names,
-                Err(why) => return Ok(Err(why)),
+                Err(why) => return Ok(Err(format!("{why}\n{NOT_READ}"))),
             };
             // what the engine knows of each table and view the query names, the call's own among them
             let mut columns = Vec::new();
@@ -136,7 +136,15 @@ fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Erro
                 "view read at the door"
             );
             if let Err(why) = read {
-                return Ok(Err(why));
+                return Ok(Err(format!("{why}\n{NOT_READ}")));
+            }
+        }
+        // a macro's text is read with the views that call it
+        door::Made::Text => {
+            for text in s.read::<Run>(sql!("metadata/macros"), &[])? {
+                if let Err(why) = door::names(&text.run) {
+                    return Ok(Err(format!("{why}\n{NOT_PARSED}")));
+                }
             }
         }
         _ => {}
@@ -241,10 +249,7 @@ fn sync(s: &Session, mark: &Mark) -> Result<(), Error> {
     s.set("model_at", &moved.at)?;
     s.set("model_to", &moved.snapshot_id)?;
     s.run("BEGIN", &[])?;
-    let filled = s
-        .script(sql!("model/sync"))
-        .and_then(|()| generated(s, sql!("model/columns")));
-    or_rolled_back(s, filled)?;
+    or_rolled_back(s, s.script(sql!("model/sync")))?;
     s.run("COMMIT", &[])?;
     note(t, "-- the model, brought up to the lake");
     Ok(())
@@ -273,10 +278,7 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
         let read = statement.creates.then(|| door::made(&statement.text));
         rows.push(s.run(&statement.text, &[]).map_err(at)?);
         let not_read = match read {
-            Some(Ok(Some(made))) => at_the_door(s, made)
-                .map_err(at)?
-                .err()
-                .map(|why| format!("{why}\n{NOT_READ}")),
+            Some(Ok(Some(made))) => at_the_door(s, made).map_err(at)?.err(),
             Some(Err(why)) if statement.creates => Some(format!("{why}\n{NOT_PARSED}")),
             _ => None,
         };
@@ -527,7 +529,9 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 /// in their order, then the row views to write. False: the call concerns no source and no contract, and there is
 /// nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
 fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
+    s.set("planned", &true)?;
     s.script(sql!("plan/touched"))?;
+    s.script(sql!("plan/concerned"))?;
     if generated(s, sql!("plan/facts"))? == 0 {
         return Ok(false);
     }
@@ -579,6 +583,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     store_outcomes(s, "could not be brought up to date", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
         sync(s, mark)?;
+        s.set("planned", &false)?;
         s.script(sql!("plan/touched"))?;
     }
     use std::sync::atomic::Ordering::SeqCst;
