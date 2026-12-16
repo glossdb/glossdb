@@ -99,7 +99,8 @@ words. None of these is softened by a default or a special path.
 3. A view over a dropped or renamed column fails for everyone who reads it, and is in
    `views_broken` of the call that dropped the column.
 4. A load the engine stops leaves the table as it was and is in `failed_after_call`. So does drift between a
-   delivery and its table: a value that does not fit the column's type, a stated key the table no longer has.
+   delivery and its table: a value that does not fit the column's type, a stated key with a column the table does not have
+   (the engine's `Binder Error`). Everything refused after one call is stored in one snapshot.
    A call is committed once its own transaction is: what the server could not do after it (stopped by the
    deadline, or by the engine) is in `failed_after_call` too, under the kind `after the
    call`, and the next writing call finds that work due.

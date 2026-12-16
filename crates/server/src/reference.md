@@ -148,8 +148,10 @@ What DuckDB's reader takes: `types = {'<column>': 'VARCHAR'}` to keep digits as 
 with `coalesce`. A value that does not convert stops the load; the table stays as it
 was and the engine's message is in `failed_after_call`. The same holds for drift
 between a delivery and its table: a value that does not fit the type the column has
-since its first delivery (1.5 into a whole number), or a stated key the table no
-longer has. Cast in the build view to the type the table has, or change the table.
+since its first delivery (1.5 into a whole number), or a stated key with a column the
+table does not have. Cast in the build view to the type the table has, or change the table.
+A key gets a column more in two loads: first the column in the build view with the key as it
+was, which fills it in the rows that stand; then the key with the column.
 
 With `store_rejects = true` the reader leaves a line out that does not fit (a value
 that does not convert, too few or too many columns) and loads the others:

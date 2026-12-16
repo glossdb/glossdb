@@ -103,7 +103,8 @@ After each `write`, before the next call:
 - `load_changed`, `tables`: the tables whose rows changed, and each view above them read to the end.
 - `filters_broken`, `checks`: a rule and the rows that break it. Look at them beside rows that hold.
 - `facts_not_understood`: a property or value the vocabulary does not know. Nothing watches that fact.
-- `failed_after_call`: a load the engine stopped; the table stands as before.
+- `failed_after_call`: a load the engine stopped; the table stands as before. A table that does not have a column
+  of the key: load once with the column in the build view and the old key, then state the new key.
 
 A red rule is the lake working. Never change a rule, a limit or the rows to make it green.
 

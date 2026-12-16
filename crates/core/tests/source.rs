@@ -353,6 +353,65 @@ async fn a_key_the_table_no_longer_has_stops_the_load_and_leaves_the_table() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_key_takes_a_new_column_once_the_table_has_it_and_a_refusal_ends_with_its_cause() {
+    let l = lake();
+    l.source().await;
+    let key = async |key: &str| {
+        let stated = format!(
+            "COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": {key}}}'"
+        );
+        l.write("agent:a", "a key", &stated).await.unwrap()
+    };
+    let delivery = "k,n,v,w\n1,a,0.2,x\n2,b,,y\n3,c,0.1,x\n";
+    // the table does not have the column: the load stops, and so does the row view that watches the key
+    key("[\"k\", \"w\"]").await;
+    assert_eq!(l.load(delivery).await.failed_after_call.len(), 2);
+    assert_eq!(l.rows("FROM s.t").await.len(), 3);
+    // the key as it was: the row view stands with that text already, and nothing is reported any more
+    assert!(
+        key("[\"k\"]")
+            .await
+            .failed_after_call
+            .iter()
+            .all(|f| f["kind"] == "build")
+    );
+    assert!(l.load(delivery).await.failed_after_call.is_empty());
+    let stands = "FROM gloss.results('s') WHERE error IS NOT NULL OR kind = 'filters'";
+    assert!(l.rows(stands).await.is_empty());
+    // the table has the column now, filled in each row
+    key("[\"k\", \"w\"]").await;
+    assert!(l.load(delivery).await.failed_after_call.is_empty());
+    assert_eq!(l.rows("FROM s.t WHERE w IS NOT NULL").await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_engine_refuses_after_a_call_is_one_snapshot_and_the_rest_is_done() {
+    let l = lake();
+    let mut made = "CREATE SCHEMA s; CREATE SCHEMA s._build; INSERT INTO s._gloss.schema_comment
+         VALUES ('{\"source\": {\"delivery\": \"full\"}}'); INSERT INTO s._gloss.load VALUES ('first');"
+        .to_string();
+    // b and d repeat their key
+    for (table, second) in [("a", 2), ("b", 1), ("c", 2), ("d", 1), ("e", 2)] {
+        let file = l.file(&format!("{table}.csv"), &format!("k\n1\n{second}\n"));
+        made += &format!(
+            "CREATE VIEW s._build.{table} AS FROM read_csv('{file}');
+             COMMENT ON VIEW s._build.{table} IS '{{\"table\": [\"s\", \"{table}\"], \"key\": [\"k\"]}}';"
+        );
+    }
+    let said = l.write("agent:a", "five tables", &made).await.unwrap();
+    let failed: Vec<_> = said.failed_after_call.iter().map(|f| &f["name"]).collect();
+    assert_eq!(failed, ["s._build.b", "s._build.d"]);
+    let filled =
+        "SELECT object_name FROM gloss.objects WHERE schema_name = 's' AND part = '' ORDER BY ALL";
+    let filled = l.rows(filled).await;
+    let filled: Vec<_> = filled.iter().map(|r| &r["object_name"]).collect();
+    assert_eq!(filled, ["a", "c", "e"]);
+    let refusals =
+        "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
+    assert_eq!(l.rows(refusals).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_sources_that_reference_each_other_each_have_their_row_view_and_still_load() {
     let l = lake();
     l.source().await;
