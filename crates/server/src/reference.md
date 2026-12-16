@@ -475,6 +475,18 @@ SELECT question_id, q.subjects, q.question, d.answer, d.value, d.note
 FROM <output>._gloss.decision d JOIN <output>._gloss.question q USING (question_id);
 ```
 
+What is done about rows a rule or a check finds is such a choice: a `form` with the field `resolution` (`fixed at
+source`, `expected`, `false positive`, `accepted`, `rows left out`, `value corrected`), the check in `subjects`. It
+records the person's word and changes no state: the check stays red as long as it finds rows. Each check with what
+was decided about it:
+
+```sql read
+SELECT c.object_name, c.rule, c.severity, c.sql, d.value->>'resolution' AS resolution, d.note
+FROM gloss.checks('<output>') c
+LEFT JOIN <output>._gloss.question q ON list_contains(q.subjects, [c.schema_name, c.part, c.object_name])
+LEFT JOIN <output>._gloss.decision d USING (question_id);
+```
+
 A question is asked in the source or output it is about, and is decided there. What
 concerns two of them is two questions, one in each: each has its own owner.
 
