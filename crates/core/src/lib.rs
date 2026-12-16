@@ -536,7 +536,8 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY after, delivered",
         &[],
     )?;
-    let mut wrote = each_or_its_refusal(s, &builds, &|build| {
+    let mut refused = Vec::new();
+    let mut wrote = each_or_its_refusal(s, &builds, &mut refused, &|build| {
         // what the view delivers is read first: the statements after it depend on its columns
         s.set("delivered", &build.run.as_str())?;
         generated(s, sql!("plan/build_in"))?;
@@ -549,7 +550,33 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     // a table that came is in the model before its row view is written
     sync(s, mark)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
-    wrote += each_or_its_refusal(s, &views, &|view| s.run(&view.run, &[]))?;
+    wrote += each_or_its_refusal(s, &views, &mut refused, &|view| s.run(&view.run, &[]))?;
+    // a row view is tried whenever its text is not the one its rules give: refused before and not now, it is over
+    let before = s.read::<Step>(
+        "SELECT 'filters' AS kind, schema_name, part, object_name, '' AS run FROM _gloss_refused",
+        &[],
+    )?;
+    let place = |step: &Step| {
+        (
+            step.schema_name.clone(),
+            step.part.clone(),
+            step.object_name.clone(),
+        )
+    };
+    let over: Vec<_> = before
+        .iter()
+        .filter(|b| !refused.iter().any(|(r, _)| place(r) == place(b)))
+        .map(|b| (b, None))
+        .collect();
+    store_outcomes(s, "brought up to date", &over)?;
+    let refused: Vec<_> = refused
+        .into_iter()
+        .map(|(step, e)| {
+            let words = format!("{}: {}", e.engine.unwrap_or_default(), e.message);
+            (step, Some(words))
+        })
+        .collect();
+    store_outcomes(s, "could not be brought up to date", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
         sync(s, mark)?;
         s.script(sql!("plan/touched"))?;
@@ -564,22 +591,65 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// Steps of the server in one transaction: the rows they wrote. A step the engine refuses is stored as that thing's
-/// result with the engine's words, in a commit of its own, and the others are run again without it.
-fn each_or_its_refusal(
+/// Steps of the server, in their order: the rows they wrote. They are one transaction. The engine's error ends it,
+/// so where it refuses a step, those before it run once more and are committed without it, and the work goes on
+/// after it: a step runs twice at most. What was refused is added to `refused`.
+fn each_or_its_refusal<'a>(
+    s: &Session,
+    steps: &'a [Step],
+    refused: &mut Vec<(&'a Step, Error)>,
+    run: &dyn Fn(&Step) -> Result<usize, Error>,
+) -> Result<usize, Error> {
+    let mut wrote = 0;
+    let mut rest = steps;
+    while !rest.is_empty() {
+        let (rows, stopped) = up_to_a_refusal(s, rest, run)?;
+        wrote += rows;
+        let Some((at, e)) = stopped else { break };
+        refused.push((&rest[at], e));
+        rest = &rest[at + 1..];
+    }
+    Ok(wrote)
+}
+
+/// Outcomes of steps, stored in one commit: the engine's words where it refused one, no error where an earlier
+/// refusal is over.
+fn store_outcomes(
+    s: &Session,
+    why: &str,
+    outcomes: &[(&Step, Option<String>)],
+) -> Result<(), Error> {
+    if outcomes.is_empty() {
+        return Ok(());
+    }
+    begin(s, "server", why, "")?;
+    for (step, error) in outcomes {
+        s.set("kind", &step.kind.as_str())?;
+        s.set("schema_name", &step.schema_name.as_str())?;
+        s.set("part", &step.part.as_str())?;
+        s.set("object_name", &step.object_name.as_str())?;
+        s.set("error", &error.as_deref())?;
+        generated(s, sql!("plan/outcome"))?;
+    }
+    s.run("COMMIT", &[]).map(|_| ())
+}
+
+/// The steps up to the first one the engine refuses, committed: the rows they wrote, and which was refused, why.
+fn up_to_a_refusal(
     s: &Session,
     steps: &[Step],
     run: &dyn Fn(&Step) -> Result<usize, Error>,
-) -> Result<usize, Error> {
-    let mut refused = Vec::new();
-    while refused.len() < steps.len() {
+) -> Result<(usize, Option<(usize, Error)>), Error> {
+    let mut stopped: Option<(usize, Error)> = None;
+    loop {
+        let before = stopped.as_ref().map_or(steps.len(), |(at, _)| *at);
+        if before == 0 {
+            return Ok((0, stopped));
+        }
         begin(s, "server", "brought up to date", "")?;
         let mut wrote = 0;
-        let mut stopped = None;
-        for (i, step) in steps.iter().enumerate() {
-            if refused.contains(&i) {
-                continue;
-            }
+        let mut refusal = None;
+        for (at, step) in steps[..before].iter().enumerate() {
             let t = std::time::Instant::now();
             let ran = run(step);
             note(
@@ -589,32 +659,19 @@ fn each_or_its_refusal(
             match ran {
                 Ok(rows) => wrote += rows,
                 Err(e) if e.code == Code::Statement => {
-                    stopped = Some((i, e));
+                    refusal = Some((at, e));
                     break;
                 }
                 Err(e) => return or_rolled_back(s, Err(e)),
             }
         }
-        let Some((i, e)) = stopped else {
+        if refusal.is_none() {
             s.run("COMMIT", &[])?;
-            return Ok(wrote);
-        };
-        // an error ends the transaction: what could not run is stored on its own
+            return Ok((wrote, stopped));
+        }
         let _ = s.run("ROLLBACK", &[]);
-        begin(s, "server", "could not be brought up to date", "")?;
-        s.set("kind", &steps[i].kind.as_str())?;
-        s.set("schema_name", &steps[i].schema_name.as_str())?;
-        s.set("part", &steps[i].part.as_str())?;
-        s.set("object_name", &steps[i].object_name.as_str())?;
-        s.set(
-            "error",
-            &format!("{}: {}", e.engine.unwrap_or_default(), e.message).as_str(),
-        )?;
-        generated(s, sql!("plan/failed"))?;
-        s.run("COMMIT", &[])?;
-        refused.push(i);
+        stopped = refusal;
     }
-    Ok(0)
 }
 
 /// A step, logged with its time.

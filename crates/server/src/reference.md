@@ -117,6 +117,18 @@ about. It is a fact you state, and it can be wrong. A `full` or `patch` file tha
 a key twice is not loaded, the first time as later: either the file has a duplicate or
 the key names too few columns.
 
+**A key of several columns.** Where no column alone says which thing a row is, the key is the fewest columns that
+say it together. Start with the column the thing is known by. `gloss.key_repeats` lists the values several rows
+share: look at what differs between those rows, add the column that says why they are different things, and ask again
+with both, until nothing repeats. Then try without each column: one that is not needed goes. A column that only
+happens to differ, such as a measure, makes the rows unique and does not say what they are.
+
+A table that stands needs the column before its key can name it, with a value in each row: the load compares the rows
+that stand by it. With `full`, where the old key does not repeat in the delivery, one load with the column in the build
+view and the old key fills it; where it does, add the column with `ALTER TABLE`, and the next load replaces the rows.
+With `patch`, a delivery reaches only the rows it holds: add the column and fill it in every row that stands before the
+key names it, or a row without it stays beside its new version.
+
 ## 3. A load
 
 A source's files are read into its tables when a load is asked for, and when you change
@@ -148,8 +160,8 @@ What DuckDB's reader takes: `types = {'<column>': 'VARCHAR'}` to keep digits as 
 with `coalesce`. A value that does not convert stops the load; the table stays as it
 was and the engine's message is in `failed_after_call`. The same holds for drift
 between a delivery and its table: a value that does not fit the type the column has
-since its first delivery (1.5 into a whole number), or a stated key the table no
-longer has. Cast in the build view to the type the table has, or change the table.
+since its first delivery (1.5 into a whole number), or a stated key with a column the
+table does not have. Cast in the build view to the type the table has, or change the table.
 
 With `store_rejects = true` the reader leaves a line out that does not fit (a value
 that does not convert, too few or too many columns) and loads the others:

@@ -1,32 +1,30 @@
 -- Generates the statements that bring one due table up to date from what its view delivered: a column that
 -- is new is added, then the rows are merged by the key (`full`, `patch`) or inserted (`append`). Only `full` removes
 -- the rows its delivery does not hold.
+-- A column of the key the rows are merged by is not added: no row that stands has a value for it, so none would
+-- match. The engine's error on the `MERGE` is the load's outcome, and it names the table and the column.
 WITH b AS (
   SELECT d.*, gloss._lib.sql_name(schema_name, part, object_name) AS v, gloss._lib.sql_name(target[1], target[2], target[3]) AS t,
          EXISTS (FROM gloss.objects o WHERE [o.schema_name, o.part, o.object_name] = d.target) AS there,
          -- an empty part of a key is a value: such a row is matched, not added again at each delivery
-         list_transform(key, lambda k: 't.' || gloss._lib.ident(k) || ' IS NOT DISTINCT FROM s.' || gloss._lib.ident(k)).list_aggr('string_agg', ' AND ') AS match,
+         list_transform(key, lambda k: gloss._lib.ident(target[3]) || '.' || gloss._lib.ident(k) || ' IS NOT DISTINCT FROM _gloss_in.' || gloss._lib.ident(k)).list_aggr('string_agg', ' AND ') AS match,
          -- the delivery's columns beside the key, and those of them the table does not have yet
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
-          WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND NOT list_contains(coalesce(d.key, []), c.column_name)) AS others,
+          WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND NOT list_contains(list_transform(coalesce(d.key, []), lambda k: lower(k)), lower(c.column_name))) AS others,
          (SELECT list('ADD COLUMN ' || gloss._lib.ident(c.column_name) || ' ' || c.data_type ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
+            AND (d.delivery = 'append' OR NOT list_contains(list_transform(coalesce(d.key, []), lambda k: lower(k)), lower(c.column_name)))
             AND NOT EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
-         -- the delivery's columns the table has already, and the parts of the stated key the table does not have
+         -- the delivery's columns the table has already
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
-            AND EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared,
-         (SELECT coalesce(list(n.column_name), []) FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target) AS has
+            AND EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared
   FROM _gloss_build d WHERE d.delivered = getvariable('delivered'))
 SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time
   CASE WHEN there THEN list_transform(coalesce(added, []), lambda a: 'ALTER TABLE ' || t || ' ' || a) ELSE [] END, [
-  -- Drift between a delivery and the table it fills stops the load and leaves the table: the engine would
-  -- round a value into the column's type without a word, and would take a key the table no longer has for a
-  -- new column, so that no row matches.
-  CASE WHEN there AND delivery <> 'append' AND len(list_filter(coalesce(key, []), lambda k: NOT list_contains(has, k))) > 0 THEN
-       'SELECT error(' || gloss._lib.lit('the stated key is not in the table: ' || t || ' has no column ' || list_transform(list_filter(coalesce(key, []), lambda k: NOT list_contains(has, k)), lambda k: gloss._lib.ident(k)).list_aggr('string_agg', ', ')
-            || '. A column was renamed or dropped: state the key the table has, or name the column in the build view as the table does') || ')' END,
+  -- A value that does not fit its column stops the load and leaves the table: the engine would round it into the
+  -- column's type without a word.
   CASE WHEN there AND len(shared) > 0 THEN
        'SELECT error(' || gloss._lib.lit('a delivered value does not fit the type of its column in ' || t || ', in one of: ')
        || ' || (SELECT string_agg(column_name || '' '' || column_type, '', '') FROM (DESCRIBE ' || t || ') WHERE list_contains(' || gloss._lib.lit(shared::VARCHAR) || '::VARCHAR[], column_name))'
@@ -46,13 +44,13 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
        WHEN NOT there THEN 'CREATE TABLE ' || t || ' AS FROM ' || delivered
        WHEN delivery = 'append' THEN 'INSERT INTO ' || t || ' BY NAME FROM ' || delivered
        WHEN key IS NULL THEN 'SELECT error(''no key is stated on '' || ' || gloss._lib.lit(v) || ' || '': its table cannot be re-imported'')'
-       ELSE 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match
+       ELSE 'MERGE INTO ' || t || ' USING ' || delivered || ' _gloss_in ON ' || match
             -- a table of its key alone has nothing to update
             || CASE WHEN len(coalesce(others, [])) = 0 THEN '' ELSE
-               ' WHEN MATCHED AND (' || list_transform(others, lambda c: 't.' || gloss._lib.ident(c) || ' IS DISTINCT FROM s.' || gloss._lib.ident(c)).list_aggr('string_agg', ' OR ')
-            || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss._lib.ident(c) || ' = s.' || gloss._lib.ident(c)).list_aggr('string_agg', ', ') END
+               ' WHEN MATCHED AND (' || list_transform(others, lambda c: gloss._lib.ident(target[3]) || '.' || gloss._lib.ident(c) || ' IS DISTINCT FROM _gloss_in.' || gloss._lib.ident(c)).list_aggr('string_agg', ' OR ')
+            || ') THEN UPDATE SET ' || list_transform(others, lambda c: gloss._lib.ident(c) || ' = _gloss_in.' || gloss._lib.ident(c)).list_aggr('string_agg', ', ') END
             || ' WHEN NOT MATCHED THEN INSERT BY NAME' END,
-  CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' t USING ' || delivered || ' s ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
+  CASE WHEN there AND delivery = 'full' THEN 'MERGE INTO ' || t || ' USING ' || delivered || ' _gloss_in ON ' || match || ' WHEN NOT MATCHED BY SOURCE THEN DELETE' END,
   'INSERT INTO ' || gloss._lib.sql_name(schema_name, '_gloss', 'result') || ' VALUES (''build'', ' || gloss._lib.lit(part) || ', ' || gloss._lib.lit(object_name)
      || ', '''', ''rows'', (SELECT count(*) FROM ' || delivered || '), NULL, getvariable(''base''))',
   -- the lines the reader left out of this delivery, kept with the outcome of the load: only where a read on this

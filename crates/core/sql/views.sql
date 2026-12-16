@@ -274,16 +274,12 @@ WHERE NOT EXISTS (FROM gloss._lib.rows(of, 'decision') d WHERE d.question_id = q
 ORDER BY q.snapshot_id, q.rowid;
 
 -- The newest outcome of each thing the server did for a source or contract that the lake does not show by itself:
--- a load, a row view. A row view the engine refused has no later outcome of its own: its failure ends when the view
--- was written after it, or when what it watches is gone. The lake shows both.
+-- a load, a row view the engine refused. An outcome without an error ends a row view's refusal, and the lake shows
+-- the view: such a row is not listed.
 CREATE MACRO gloss.results(of) AS TABLE
-SELECT r.* FROM (
-  SELECT schema_name, kind, part, object_name, column_name, measure,
-         arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
-  FROM gloss._lib.rows(of, 'result') GROUP BY ALL) r
-WHERE NOT (r.kind = 'filters' AND (
-  EXISTS (FROM gloss.objects v WHERE v.snapshot_id > r.built_snapshot_id AND (v.schema_name, v.part, v.object_name) = (r.schema_name, r.part, r.object_name))
-  OR NOT EXISTS (FROM gloss.objects w WHERE (w.schema_name, w.part, w.object_name) = (r.schema_name, '', r.object_name))));
+SELECT schema_name, kind, part, object_name, column_name, measure,
+       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
+FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
 -- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
 -- the line as it stood in the file. Only of a build view that reads with `store_rejects = true`; without it a

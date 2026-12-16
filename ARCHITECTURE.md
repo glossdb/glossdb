@@ -20,7 +20,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
    and the data of snapshot n, run). The answer to a call carries the fresh state of
    what the call changed. Stored is only what the lake does not show by itself: the
    outcome of a load (rows delivered, the lines of a file its reader left out, or the
-   engine's error).
+   engine's error), and that the engine refused a row view, until it no longer does.
 
 ## What happens when
 
@@ -49,8 +49,12 @@ output's when its build view came or reads something the call reached; a view wi
 something stated on it and no table yet counts as come), ordered so that a
 table is filled after the tables its view reads; then the row views to write, where a
 table has none or its stated filters give another text. The tables are one
-transaction, the row views a second. A step the engine refuses is stored as that
-thing's result with the engine's words, and the others run again without it. Nothing
+transaction, the row views a second. The engine's
+error ends a transaction, so where it refuses a step, those before it run once more and
+are committed, and the work goes on after it: a step runs twice at most. What was refused
+is stored in one snapshot at the end, each as that thing's result with the engine's words.
+A refused row view is tried again after each call that concerns its source or output; when
+it is no longer refused, that is stored as its outcome. Nothing
 looks for work a call did not cause: there is no record of runs and no pass that asks
 whether something is current. The metadata of a source the call does not concern is not read.
 
@@ -216,10 +220,11 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    `MERGE` in 2.0.1 on purpose, for speed (duckdb/duckdb#28701: "trades correctness for
    performance", a proper fix planned for 2.1; our report is #29861). Until then one
    generated statement before the `MERGE` raises the error.
-   **Drift between a delivery and its table stops the load the same way**: a value that
-   does not fit the type the column has (the engine would round it without a word), or a
-   stated key the table no longer has (the engine would take it for a new column, and no
-   row would match). The table stays as it was; the reason is the load's outcome.
+   **A value that does not fit the type its column has stops the load the same way**: the
+   engine would round it without a word. **A stated key with a column the table does not have**,
+   new, renamed or misspelled, is the engine's own error on the `MERGE`: a new column of a
+   delivery is added to the table, one of the key is not, since no row that stands has a value
+   for it. The table stays as it was; the reason is the load's outcome.
 3. **A build view that names its columns does not see a new column of its file.** That
    is what the agent wrote.
 4. **What is not designed gets the engine's error or a red result**, no special path.
