@@ -450,8 +450,14 @@ async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_stri
         .await;
     let from: Vec<_> = from.iter().map(|r| &r["in_column"]).collect();
     assert_eq!(from, ["*", "v"]);
-    let rests = l.rows("SELECT object_name, basis FROM gloss.column_impact('s', 't', 'v') WHERE object_name = 'n'").await;
-    assert_eq!(rests[0]["basis"], "rows");
+    let counted = l
+        .rows("SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', 'n') WHERE column_name = 'n' ORDER BY 1")
+        .await;
+    let counted: Vec<_> = counted.iter().map(|r| &r["f"]).collect();
+    assert_eq!(counted, ["t.*", "t.v"]);
+    let rests = l.rows("SELECT basis FROM gloss.column_impact('s', 't', 'v') WHERE object_name = 'n' ORDER BY 1").await;
+    let rests: Vec<_> = rests.iter().map(|r| &r["basis"]).collect();
+    assert_eq!(rests, ["rows", "value"]);
     let said = l
         .rows("SELECT in_object, in_column FROM gloss.column_lineage('c', 'said') WHERE basis = 'value'")
         .await;

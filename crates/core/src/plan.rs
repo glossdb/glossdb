@@ -290,7 +290,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
         "AGGREGATE_AND_GROUP_BY" => {
             let mut given = op.groups.each_over(&under)?;
             let groups = union(&given);
-            given.extend(op.expressions.each_over(&under)?);
+            given.extend(made_of(op.expressions.each_over(&under)?, &rows));
             given.extend(op.grouping_functions.iter().map(|_| groups.clone()));
             rows.extend(groups);
             done(given, rows)
@@ -319,7 +319,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
         }
         "CROSS_PRODUCT" | "POSITIONAL_JOIN" | "SAMPLE" => done(columns, rows),
         "WINDOW" => {
-            let made = op.expressions.each_over(&under)?;
+            let made = made_of(op.expressions.each_over(&under)?, &rows);
             done([columns, made].concat(), rows)
         }
         "UNNEST" => {
@@ -343,6 +343,14 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
             "the plan has a step the server does not know: {kind}"
         )),
     }
+}
+
+/// What is worked out over many rows and refers to no column (`count(*)`) is made from what decides those rows.
+fn made_of(mut made: Vec<Sources>, rows: &Sources) -> Vec<Sources> {
+    for column in made.iter_mut().filter(|c| c.is_empty()) {
+        column.clone_from(rows);
+    }
+    made
 }
 
 /// A `WITH`: what it gives is read once and stands where it is named. A recursive one adds to itself until nothing new comes.

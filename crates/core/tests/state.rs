@@ -140,7 +140,9 @@ async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
          CREATE SCHEMA c;
          CREATE VIEW c.two AS SELECT t.k, t.v AS tv, u.v AS uv FROM s.t t JOIN s.u u ON u.k = t.k;
          CREATE VIEW c.other AS SELECT t.k, u.v FROM s.t t JOIN s.u u ON u.k = t.k;
-         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0",
+         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0;
+         CREATE MACRO c.over(x) AS TABLE SELECT k FROM s.t WHERE v > x; CREATE VIEW c.through AS FROM c.over(0);
+         CREATE VIEW c.above AS FROM c.two",
     )
     .await
     .unwrap();
@@ -157,8 +159,9 @@ async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
         .iter()
         .map(|r| r["object_name"].as_str().unwrap().to_string())
         .collect();
-    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is
-    assert_eq!(named, ["filtered", "two"]);
+    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is, also in a macro;
+    // `above` reads a view that is broken and names nothing that is gone
+    assert_eq!(named, ["filtered", "through", "two"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

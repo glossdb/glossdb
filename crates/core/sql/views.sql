@@ -235,16 +235,15 @@ FROM gloss._lib.rows(of, 'rejected') j
 JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name, r.built_snapshot_id) = (j.part, j.object_name, j.built_snapshot_id)
 ORDER BY j.part, j.object_name, j.file, j.line, j.column_name;
 
--- The views of a source or contract that read a column a table no longer has (dropped, or renamed), and that were
--- not changed since. From DuckLake's record of columns, the graph and the server's reading of the view: each view
--- over such a table is read with the table's columns as they were, so the column is matched by its table and not
--- by its name alone. No data is read. Only views that name the table; the views above them the engine refuses.
+-- The views of a source or contract that name a column a table no longer has (dropped, or renamed), from the server's
+-- model (gloss_model.gone), with who took the column away and why. Only views that name it; those above them the engine
+-- refuses.
 CREATE MACRO gloss.broken_views(of) AS TABLE
 SELECT v.schema_name, v.part, v.object_name, t.schema_name AS in_schema, t.part AS in_part, t.object_name AS in_object, g.column_name,
-       (SELECT n.column_name FROM __ducklake_metadata_lake.ducklake_column n WHERE (n.table_id, n.column_id, n.begin_snapshot) = (c.table_id, c.was.column_id, c.snapshot_id)) AS renamed_to,
+       (SELECT n.column_name FROM __ducklake_metadata_lake.ducklake_column n WHERE (n.table_id, n.column_id, n.begin_snapshot) = (c.table_id, c.column_id, c.snapshot_id)) AS renamed_to,
        c.snapshot_id, n.author, n.commit_message AS reason
 FROM gloss_model.gone g JOIN gloss._lib.here v USING (thing) JOIN gloss._lib.here t ON t.thing = g.needs
-JOIN (SELECT table_id, column_name, max(end_snapshot) AS snapshot_id, arg_max({'column_id': column_id}, end_snapshot) AS was
+JOIN (SELECT table_id, column_name, max(end_snapshot) AS snapshot_id, arg_max(column_id, end_snapshot) AS column_id
       FROM __ducklake_metadata_lake.ducklake_column WHERE end_snapshot IS NOT NULL AND parent_column IS NULL GROUP BY 1, 2) c
   ON c.table_id = t.object_id AND c.column_name = g.column_name
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = c.snapshot_id
