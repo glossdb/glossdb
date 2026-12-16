@@ -195,7 +195,7 @@ State how you read a table, so that the next agent and every check can build on 
 | | `additivity` | `additive`: adds up over everything. `semi-additive`: a level at a point in time (stock, headcount), adds across members and not across periods. `ratio`: divide again from its parts. `non-additive`: a distinct count, a median |
 | a column of codes | `codes` | what each code means: `{"<code>": "<meaning>"}` |
 | any column | `empty_means` | what an empty value says: `unknown`, `not applicable`, `zero` or `not yet` |
-| | `derivation` | how the value is made from what was delivered: a conversion, a mapping, a formula |
+| | `derivation` | how the value is made from what was delivered: a conversion, a mapping, a formula. No counts |
 | | `classification` | how sensitive it is: `public`, `internal`, `confidential` or `personal` |
 
 A measure is read by its dimensions and over time. This one read shows most of what a
@@ -350,7 +350,8 @@ made or a fact stated, so no data is read:
 - `views_broken`: each view the call made or changed, and each view above something it
   changed, that the engine no longer accepts, with the engine's error.
 
-Read the rest when you need it. The columns of each read:
+Read the rest when you need it. A read with brackets is a table macro: `DESCRIBE` does not know it, and its
+parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). The columns of each read:
 
 | Read | Columns |
 |---|---|
