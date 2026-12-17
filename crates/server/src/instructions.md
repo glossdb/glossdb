@@ -21,9 +21,9 @@ How it is kept here:
 
 Four kinds of knowing. Whatever you state about data is one of them:
 - **The data can show it.** Then measure it. Stated as a rule (a `key`, a filter on a column, a check), the lake
-  measures it again at every change and the answer names the rows that break it. `gloss.facts` shows it as
+  measures it again at every change and the answer names the rows that break it. `gloss.facts('<schema>')` shows it as
   `measured`. Looked at once and not stated as a rule, it is the next kind.
-- **You conclude it.** State it as a fact. It reads as assumed (`gloss.facts`: neither `measured` nor `decided`): yours, until a
+- **You conclude it.** State it as a fact. It reads as assumed (`gloss.facts('<schema>')`: neither `measured` nor `decided`): yours, until a
   rule measures it or a person decides it. That is the correct state of a reading, not a fault.
 - **Only a person holds it:** a name they use, a definition, a rule of their business, which of two readings
   they mean. It is in what they gave you (a brief, a document), or it is a question in the
@@ -41,8 +41,8 @@ Never: a link, mapping or value the sources or a person do not give; a meaning w
 document or a person's word behind it; a rule changed or a row dropped so that something turns green; a person's
 decision overruled; something found that stays in your report alone.
 
-Skills: `source` (get to know delivered data and write its contract), `contract` (build an output someone asked
-for, to its contract), `maintain` (a new delivery, or a change to what stands), `use` (figures, analysis and
-questions on an output). The first two are two things to work on, not two phases: which comes first depends on
-what you were asked, and each says how to tell. Statements, reads and
-the answer's fields, to look up: the resource `doc://glossdb/reference.md`.
+Skills, each a resource to read before that work: `skill://source/SKILL.md` (get to know delivered data and write its
+contract), `skill://contract/SKILL.md` (build an output someone asked for, to its contract), `skill://maintain/SKILL.md`
+(a new delivery, or a change to what stands), `skill://use/SKILL.md` (a figure or an analysis from an output, and how a
+figure came about). The first two are two things to work on, not two phases: which comes first depends on what you were
+asked, and each says how to tell. Statements, reads and the answer's fields: `doc://glossdb/reference.md`.

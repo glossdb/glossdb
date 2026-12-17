@@ -38,7 +38,8 @@ is the one thing this work writes.
 | Part of the work | Here | What the lake answers |
 |---|---|---|
 | What the output is | `gloss.facts('<output>')`: `grain`, `key`, per column `description`, `role`, `unit`, `additivity`, `codes` | what one row is, what can be summed and how |
-| How it stands | `gloss.contract('<output>')`, `gloss.checks('<output>')`, `gloss.open_questions('<output>')` | accepted or draft, changed since, what each rule finds now, what waits for a person |
+| How it stands | `gloss.contract('<output>')`, `gloss.open_questions('<output>')` | accepted or draft, changed since, what waits for a person |
+| What finds rows now | `gloss.checks('<output>')`: run each check's `sql`; per table `SELECT unnest(breaks), count(*) FROM <schema>._rows.<table> GROUP BY 1` | the rows each check finds, and per filter the rows that break it |
 | What was left out | `SELECT unnest(left_out), count(*) FROM <source>._rows.<table> GROUP BY 1` | the rows not in the output, by rule |
 | The figure | your SQL over `<output>.<view>` in a `read` | nothing is stored |
 | By category and over time | `gloss.slices('<output>.<view>', per := <period>, measure := <measure>)` | each category's members by period, with rows and the measure's sum |
@@ -53,7 +54,7 @@ is the one thing this work writes.
 | How it is computed | the view's text, for each view on the way | a number or a condition written there and stated nowhere is a rule nobody stated |
 | What is claimed, and on what basis | `gloss.facts('<schema>')` for the output and each schema upstream: `decided`, `measured`, else assumed; `author`, `reason`, `snapshot_id` | who stated each, why, since when |
 | What a person approved | `decision` on a fact, then `<schema>._gloss.decision` with its question; `gloss.contract('<output>')` | what they were asked and answered; who accepted the contract, and `changed_since` |
-| What watches it | `gloss.checks('<output>')` with each check's `sql`; the row views `<schema>._rows.<table>`: `breaks`, `left_out` | what each rule finds now; what was left out by which rule |
+| What watches it | `gloss.checks('<output>')`: each check's rule, and the `sql` that counts what it finds; the row views `<schema>._rows.<table>`: `breaks`, `left_out` | the rules there are; run, what each finds now and what was left out by which rule |
 | What is open | `gloss.open_questions('<schema>')` for each schema on the way; `gloss.unspecified`, `gloss.broken_views` | what waits for a person, what nobody stated |
 | Who changed what | `lake.snapshots()`: author, message, what changed | the history |
 | How it stood then | `AT (VERSION => <snapshot_id>)` on a table, an output, a check or a row view | the figure, its rules and their results as of that snapshot |

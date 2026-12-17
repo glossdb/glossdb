@@ -1,7 +1,7 @@
 # The lake, to look up
 
-What each call takes and answers, where things go, the vocabulary and every read with its columns. Not to be read
-through: a skill names the section it needs. Names in `<…>` are yours to fill in.
+What each call takes and answers, where things go, the vocabulary and every read with its columns. How a piece of
+work goes is in its skill. Names in `<…>` are yours to fill in.
 
 ## 1. Two kinds of call
 
@@ -91,9 +91,9 @@ A source, with one file that fills one table by its key:
 ```sql
 CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._checks;
 INSERT INTO <source>._gloss.schema_comment VALUES
-  ('{"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}');
+  ($${"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}$$);
 CREATE VIEW <source>._build.<table> AS FROM read_csv('<file>');
-COMMENT ON VIEW <source>._build.<table> IS '{"table": ["<source>", "<table>"], "key": ["<key>"]}';
+COMMENT ON VIEW <source>._build.<table> IS $${"table": ["<source>", "<table>"], "key": ["<key>"]}$$;
 INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
@@ -182,7 +182,7 @@ state everything that holds. A fact holds by name: a view you replace keeps its 
 and a fact on a column ends when the view no longer has that column.
 
 ```sql
-COMMENT ON COLUMN <source>.<table>.<column> IS '{"description": "<what it means>", "required": true}';
+COMMENT ON COLUMN <source>.<table>.<column> IS $${"description": "<what it means>", "required": true}$$;
 ```
 
 ### The model: what a table and a column are
@@ -256,12 +256,6 @@ table or view goes.
 
 ```sql read
 SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
-```
-
-### The row view of a table
-
-```sql read
-SELECT unnest(breaks) AS filter, count(*) AS rows FROM <source>._rows.<table> GROUP BY 1;
 FROM <source>._rows.<table> WHERE len(breaks) > 0 LIMIT 20;
 ```
 
@@ -282,7 +276,7 @@ breaks, and nobody can tell from it which.
 
 ```sql
 CREATE VIEW <source>._checks.<check> AS SELECT <key> FROM <source>.<table> WHERE <column> IS NULL;
-COMMENT ON VIEW <source>._checks.<check> IS '{"check": {"rule": "<the rule in words>", "severity": "major", "dimension": "completeness"}}';
+COMMENT ON VIEW <source>._checks.<check> IS $${"check": {"rule": "<the rule in words>", "severity": "major", "dimension": "completeness"}}$$;
 ```
 
 `dimension` is what the check measures: `uniqueness`, `completeness`, `conformity`,
@@ -293,10 +287,10 @@ a contract's quality can be read dimension by dimension.
 
 ```sql
 CREATE SCHEMA <output>; CREATE SCHEMA <output>._checks;
-INSERT INTO <output>._gloss.schema_comment VALUES ('{"purpose": "<what it is for>", "owner": "<owner>"}');
+INSERT INTO <output>._gloss.schema_comment VALUES ($${"purpose": "<what it is for>", "owner": "<owner>"}$$);
 CREATE VIEW <output>.<view> AS SELECT <key>, <column> FROM <source>.<table>;
-COMMENT ON VIEW <output>.<view> IS '{"grain": "<what one row is>", "key": ["<key>"]}';
-COMMENT ON COLUMN <output>.<view>.<column> IS '{"description": "<what it means>", "required": true}';
+COMMENT ON VIEW <output>.<view> IS $${"grain": "<what one row is>", "key": ["<key>"]}$$;
+COMMENT ON COLUMN <output>.<view>.<column> IS $${"description": "<what it means>", "required": true}$$;
 ```
 
 A view that leaves out what was decided to be left out reads the row view,
@@ -471,7 +465,7 @@ INSERT INTO <output>._gloss.question (question_id, subjects, question, proposal)
 VALUES ('<question id> output', [['<output>', '<view>']], '<Is this the output you need?>', '<output>.<view>');
 INSERT INTO <output>._gloss.question (question_id, subjects, question, evidence, form)
 VALUES ('<question id> term', [['<output>', '<view>', '<column>']], '<Which reading is meant?>', '<what you saw, with counts>',
-  '{"type": "object", "properties": {"reading": {"type": "string", "enum": ["<one>", "<other>"], "title": "<the term>", "default": "<one>"}}, "required": ["reading"]}');
+  $${"type": "object", "properties": {"reading": {"type": "string", "enum": ["<one>", "<other>"], "title": "<the term>", "default": "<one>"}}, "required": ["reading"]}$$);
 ```
 
 In a decision, `answer` is what they chose, `value` holds the fields of the form or what they changed in the
