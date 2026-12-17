@@ -57,36 +57,12 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
 | a name that does not exist | 8 | the engine's error, `statement` (walk 7 and 11) |
 | a call without a reason | 8 | open, see decisions |
 
-## 4. The served context: what one page tells an agent
+## 4. The served context
 
-1. A source and a contract are each a schema. `_build` holds the views that fill tables,
-   `_checks` the checks, `_gloss` what the lake keeps about this schema (its comment,
-   loads, questions); the server adds `_gloss` with the schema. Tables are where a
-   source's files land; a contract is a view.
-2. A call reads or writes. A writing call is SQL with who and why, one transaction;
-   an engine error stops all of it. A reading call cannot change the lake.
-3. What you know about a table or column is a JSON comment on it. The properties and
-   the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
-   `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row
-   view, `<schema>._rows.<table>`, with the filters each row breaks.
-4. A check is a view in `_checks`; its rows are what is wrong.
-   Run its query before you add it.
-5. A load is asked for with `INSERT INTO <source>._gloss.load`. Changing a build view rebuilds its
-   table at once.
-6. Nothing about the data is cached. The state is the query: now, or as of a snapshot
-   (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
-   writing call shows the state of what you touched; read the rest when you need it.
-7. The reads. Each takes the source or output it is about: `gloss.facts('<schema>')`
-   (facts with who and why, what each rests on, and a `problem` where one is not
-   understood), `gloss.checks('<schema>')` (each check and its query),
-   `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
-   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`.
-   By object: `gloss.upstream`, `gloss.downstream`,
-   `gloss.column_lineage`, `gloss.column_impact`. Over the lake: `gloss.schemas`,
-   `gloss.objects`, `gloss.columns`, `lake.snapshots()`.
-8. What only a person knows is a question (`<schema>._gloss.question`), asked in the
-   source or output it is about; their answer a decision there.
-9. After you connect again, read this page again.
+The instructions (`crates/server/src/instructions.md`) are loaded in every session. One page says how each thing is written and
+what a call answers (`crates/server/src/reference.md`), the table `gloss.reads` what there is to read, the table
+`gloss.vocabulary` what a fact may say. A second agent looks over what was left:
+`skills/grill-the-lake/SKILL.md`.
 
 ## By design: fail fast and loud
 

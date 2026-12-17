@@ -1,5 +1,5 @@
 //! The agent's interface: two tools, `read` and `write`, one page that says how the lake works, and the
-//! skills, each saying how to do one job in it. Everything else an agent reads through SQL.
+//! a skill, the second agent who looks over what was left. Everything else an agent reads through SQL.
 
 use std::sync::Arc;
 
@@ -41,16 +41,12 @@ impl LakeMcp {
 fn sql_tools() -> Vec<Tool> {
     let statements = serde_json::json!({
         "type": "string",
-        "description": "DuckDB SQL statements, `;`-separated. Name tables as `<schema>.<table>`."
+        "description": "DuckDB SQL, no other dialect. Statements `;`-separated, tables as `<schema>.<table>`."
     });
     let read = Tool::new(
         "read",
-        "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
-         temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
-         The answer is `{results}`: all rows of each statement. A result that is too big is an \
-         error: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less. A table, a view or a check as of an \
-         earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
-         answers `{code, engine_error_kind, message, statement_number}`.",
+        "Run DuckDB SQL that reads the lake, in one read-only transaction. Answers `{results}`: the \
+         rows of each statement.",
         object(serde_json::json!({
             "type": "object",
             "properties": { "statements": statements },
@@ -59,19 +55,8 @@ fn sql_tools() -> Vec<Tool> {
     );
     let write = Tool::new(
         "write",
-        "Run DuckDB SQL that changes the lake. The call is one transaction, stored whole or not at \
-         all, with who called and `reason` in the lake's history. The answer is `{snapshot_id, \
-         rows_changed, state_after_call, failed_after_call}`. `state_after_call` is the state, \
-         computed now, of what the call touched: `load_changed` (per table of a loaded source the \
-         rows that came, went and changed, the lines its reader rejected, and the read that sets what \
-         came against what stood), `tables` (the rows of each table and each view above it, and \
-         how many filters are stated on it), `checks` (rows each check finds, or the engine's \
-         error), `filters_broken` (rows that break a stated filter, and whether it leaves them out of a \
-         view; a table with filters stated and none here holds them all), `facts_not_understood` (a \
-         comment's property or value the vocabulary does not know), `views_broken` (views the \
-         engine no longer accepts). `failed_after_call`: a load the engine stopped. A failed call \
-         answers `{code, engine_error_kind, message, statement_number}` and stored nothing; code \
-         `statement`: change the statement; `busy`: send it again.",
+        "Run DuckDB SQL that changes the lake, in one transaction. Answers `{snapshot_id, \
+         rows_changed, state_after_call, failed_after_call}`: how what it touched stands now.",
         object(serde_json::json!({
             "type": "object",
             "properties": {
@@ -101,25 +86,9 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions of one source or output before its owner, as a card in the \
-         conversation. Write the questions into `<schema>._gloss.question` first, then call this \
-         with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
-         its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
-         MCP describes the form of an elicitation, `{\"properties\": {\"<field>\": {\"type\": \
-         \"string\", \"title\": \"…\", \"enum\": [\"…\"], \"default\": \"…\"}}, \"required\": \
-         [\"<field>\"]}`, with `string`, `number`, `integer`, `boolean`, a choice (`enum`) or \
-         several (`array` of `enum`); a field's `default` is what you would assume. One choice \
-         field, or one `boolean` for a yes/no, is answered with one click. (2) `proposal`: the \
-         name of a table or of an output view, `<schema>.<name>`. The card shows it column by column \
-         with what you stated about each, and the person keeps, leaves out, renames or remarks \
-         on each column and says what is missing. Use it for an output and its columns; it needs \
-         no form. (3) Neither: the person answers in their own words. Every question lets the \
-         person write a remark or say that they do not know, so add no field for that. Write \
-         for a person: no ids. Each answer is their decision in `<schema>._gloss.decision`: `value` \
-         holds the fields as JSON, or for a proposal what they changed (`drop`, `rename`, \
-         `notes`, `missing`); `note` what they wrote beside or in place of that. After the \
-         call, end your turn: the person's next message says that they answered. Then read \
-         `<schema>._gloss.decision` and go on.",
+        "Show the open questions of one source or output to its owner, as a card. They are the rows \
+         of `<schema>._gloss.question`; the answers arrive in `<schema>._gloss.decision`. End your \
+         turn after the call.",
         object(serde_json::json!({
             "type": "object",
             "properties": { "schema": { "type": "string", "description": "The source or output whose open questions are shown." } },
@@ -258,7 +227,7 @@ impl ServerHandler for LakeMcp {
         let mut resources = vec![
             Resource::new(REFERENCE_URI, "reference")
                 .with_description(
-                    "To look up: each call and its answer, the layout, the vocabulary, every read with its columns.",
+                    "How a source, a fact, an output, a check and a question are written, and what each call answers.",
                 )
                 .with_mime_type("text/markdown")
                 .with_size(REFERENCE.len() as u64),
