@@ -5,18 +5,25 @@ use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
-/// The core's skills, each by its name.
-const CORE: [(&str, &str); 4] = [
-    ("source", include_str!("../../../skills/source/SKILL.md")),
+/// The core's skills, each file by its path.
+const CORE: [(&str, &str); 5] = [
     (
-        "contract",
+        "source/SKILL.md",
+        include_str!("../../../skills/source/SKILL.md"),
+    ),
+    (
+        "contract/SKILL.md",
         include_str!("../../../skills/contract/SKILL.md"),
     ),
     (
-        "maintain",
+        "contract/second-reader.md",
+        include_str!("../../../skills/contract/second-reader.md"),
+    ),
+    (
+        "maintain/SKILL.md",
         include_str!("../../../skills/maintain/SKILL.md"),
     ),
-    ("use", include_str!("../../../skills/use/SKILL.md")),
+    ("use/SKILL.md", include_str!("../../../skills/use/SKILL.md")),
 ];
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -44,10 +51,10 @@ pub fn catalog(
     if root.exists() {
         std::fs::remove_dir_all(root)?;
     }
-    for (name, text) in CORE {
-        let folder = root.join(name);
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join("SKILL.md"), text)?;
+    for (file, text) in CORE {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap_or(root))?;
+        std::fs::write(file, text)?;
     }
     for folder in added {
         copy(folder, root).map_err(|e| {

@@ -32,7 +32,8 @@ assumption, or a source that changed. Which it is decides who settles it. A deli
 it should have is a finding too.
 
 **Turn an incident into something that watches.** What the data can show becomes a check, measured from now on
-and readable at any earlier snapshot. What a person settles becomes a question. What nobody can know yet stays
+and readable at any earlier snapshot. A comparison the next delivery needs again becomes a view with a description.
+What a person settles becomes a question. What nobody can know yet stays
 open, with what would show it.
 
 ## Where it goes here
@@ -58,6 +59,8 @@ open, with what would show it.
 - Every check and filter of the source and of the output: holds, or breaks with the rows you looked at.
 - Each view above the changed tables was read to the end without an `error`.
 - The measures the owner reads, by period: against the delivery before.
+- A second reader has looked at each table that changed and at what the owner reads, before the delivery and now
+  (`skill://contract/second-reader.md`), and everything it returned is in the lake.
 
 **Before you change what a person relies on**
 - What reads the thing you change: `gloss.column_impact` or `gloss.downstream`.
@@ -73,17 +76,6 @@ A person's: the owner of the source says what it recorded; the owner of the outp
 is and whether to go on relying on it. Never yours: a rule changed so that it turns green, a decision overruled,
 rows dropped so that a delivery fits, a build view loosened to get a file in. A contract stays accepted while its
 checks are red; that is its use.
-
-## A second agent, where your client can start one
-
-For the comparison nobody wrote a rule for. It speaks for the data:
-
-> Describe, through the lake's `read` tool only, how `<source>.<table>` differs between
-> `AT (VERSION => <before>)` and now: rows by each dimension and period, how each column is filled and
-> distributed, how the measures moved. Per difference the query and the number of rows. Do not say what it means or
-> whether it is expected. Return the list.
-
-You know how the source delivers, so you interpret: expected, a fact to state, a check to add, or a question.
 
 ## What you leave
 

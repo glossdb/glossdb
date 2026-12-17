@@ -80,10 +80,8 @@ Each item is answered with the read you ran and what it returned.
   the source. Each difference is one you intended.
 - The view's rows and totals against the sources', as a check: what the build lost or doubled.
 - Everything still open is a question in the lake, or is watched by a check, and is named in your report.
-- A second reader has looked at the view as it now stands (below), and you went through what it returned item
-  by item: each one changed the view, or became a fact, a check or a question, and your report says which. An
-  item is not closed because the view passes your checks: it read the data without your intentions, which is
-  what you can no longer do. Where your client can start no agent, your report says that nobody but you looked.
+- A second reader has looked at the view as it now stands (`skill://contract/second-reader.md`), and everything it
+  returned changed the view or is in the lake.
 
 ## Asking
 
@@ -107,19 +105,6 @@ After each `write`, before the next call:
 - `facts_not_understood`: a property or value the vocabulary does not know. Nothing watches that fact.
 
 A red rule is the lake working. Never change a rule, a limit or the rows to make it green.
-
-## The second reader
-
-You built the view, so you see what you meant. Give it to an agent that has not seen how it was built. It
-speaks for the data:
-
-> Describe `<output>.<view>` through the lake's `read` tool only, as the data shows itself: what one row
-> looks like, how each column is filled and distributed, how the measures move by each dimension and over time,
-> and everything that is not uniform (`gloss.slices` gives a table or view by category and period). Then the same for the rows of `<source>.<table>` that are not in it. Per
-> item the query and the number of rows. Do not say what it means or whether it matters. Return the list.
-
-You hold the specification, so you interpret: each item is covered by a stated term, or it becomes a fact, a
-check or a question.
 
 ## What you leave
 

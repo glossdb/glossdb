@@ -95,6 +95,8 @@ Each item is answered with the read you ran and what it returned.
 - Each question is one no read can answer. For each, the read you tried.
 - What you assumed is stated as a fact, so it shows as assumed.
 - What is not described is said: the tables at table level only, the columns left out.
+- A second reader has looked at each table you described (`skill://contract/second-reader.md`), and everything it
+  returned is in the lake.
 
 ## What the answer tells you
 
@@ -106,19 +108,6 @@ After each `write`, before the next call:
 - `failed_after_call`: a load the engine stopped; the table stands as before.
 
 A red rule is the lake working. Never change a rule, a limit or the rows to make it green.
-
-## A second agent, where your client can start one
-
-Looking widely at a table produces a lot that leads nowhere. Give that look to an agent that has not seen your
-reasoning. It speaks for the data; the interpretation is yours.
-
-> Describe `<source>.<table>` through the lake's `read` tool only, as the data shows itself: what one row looks
-> like, how each column is filled and distributed, how the columns move with each other and over time, and
-> everything that is not uniform: a break, a gap, a group that behaves unlike the rest. Per item the query that
-> shows it and how many rows it concerns. Do not say what it means, whether it is an error or whether it matters,
-> and leave nothing out because it is probably fine. Return the list, nothing else.
-
-Each item is then covered by a stated fact, or it becomes a fact, a rule, a check or a question.
 
 ## What you leave
 
