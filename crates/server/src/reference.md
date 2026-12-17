@@ -35,7 +35,7 @@ things fail with a syntax error that points beside the cause and does not name i
 `unnest(...)` in a select list cannot be grouped with `GROUP BY ALL` ("Cannot group on
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
-An answer to `read` holds up to 1,000 rows of one statement and about 60,000
+An answer to `read` holds up to 1,000 rows of one statement and about 45,000
 characters in all. Where a statement returns more, the rest is not fetched and `cut`
 in the answer names the statement and the rows it answered: nothing is hidden without
 a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One

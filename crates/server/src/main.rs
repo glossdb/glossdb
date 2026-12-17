@@ -134,7 +134,7 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         wait: Duration::from_secs(30),
         deadline: Duration::from_secs(600),
         answer_rows: 1000,
-        answer_chars: 60_000,
+        answer_chars: 45_000, // a client hides a longer one: Claude Code puts a result over 50,000 characters into a file
     };
     let lake = Arc::new(
         Lake::open(&flags.start, limits)
