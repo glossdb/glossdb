@@ -64,6 +64,9 @@ A reading call answers with `results`: per statement, its rows.
    source's files land; a contract is a view.
 2. A call reads or writes. A writing call is SQL with who and why, one transaction;
    an engine error stops all of it. A reading call cannot change the lake.
+   An answer longer than a client shows ends early: `cut` has the rows there are and, in `rest`, the
+   statement that reads on. A result kept is gone after 50 newer ones and when the server stops:
+   `gloss_kept.r<number>` does not exist then; send your statement again.
 3. What you know about a table or column is a JSON comment on it. The properties and
    the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
    `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row
@@ -76,8 +79,8 @@ A reading call answers with `results`: per statement, its rows.
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
 7. The reads. Each takes the source or output it is about: `gloss.facts('<schema>')`
-   (facts with who and why, what each rests on, and a `problem` where one is not
-   understood), `gloss.checks('<schema>')` (each check and its query),
+   (per table and column what is stated, with who and why, what it rests on, and a `problem` where
+   something is not understood), `gloss.checks('<schema>')` (each check and its query),
    `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
    `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`,
    `gloss.odcs('<output>')`. By object: `gloss.upstream`, `gloss.downstream`,

@@ -98,35 +98,30 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         lake,
         person,
         &format!(
-            "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
-               property AS key, value::VARCHAR AS value FROM gloss.facts({}) \
-             WHERE part = '' AND object_name = {} ORDER BY 1, 2",
+            "SELECT column_name, facts FROM gloss.facts({}) WHERE part = '' AND object_name = {}",
             quoted(schema),
             quoted(name)
         ),
     )
     .await?;
-    let facts_of = |subject: &str| -> Map<String, Value> {
-        stated
+    let facts_of = |column: &str| -> Map<String, Value> {
+        let row = stated
             .iter()
-            .filter(|row| row["subject"].as_str() == Some(subject))
-            .filter_map(|row| {
-                let value = serde_json::from_str(row["value"].as_str()?).ok()?;
-                Some((row["key"].as_str()?.to_string(), value))
-            })
-            .collect()
+            .find(|row| row["column_name"].as_str() == Some(column));
+        row.and_then(|row| serde_json::from_str(row["facts"].as_str()?).ok())
+            .unwrap_or_default()
     };
     let last = answered(lake, person, schema, table).await?;
     Ok(Some(Proposal {
         last,
         table: table.to_string(),
-        facts: facts_of(table),
+        facts: facts_of(""),
         columns: declared
             .iter()
             .filter_map(|row| {
                 let name = row["column_name"].as_str()?.to_string();
                 let data_type = row["data_type"].as_str()?.to_string();
-                let mut facts = facts_of(&format!("{table}.{name}"));
+                let mut facts = facts_of(&name);
                 facts.remove("reason");
                 Some(Column {
                     facts,

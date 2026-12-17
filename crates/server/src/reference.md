@@ -36,11 +36,12 @@ things fail with a syntax error that points beside the cause and does not name i
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
 An answer to `read` holds up to 1,000 rows of one statement and about 45,000
-characters in all. Where a statement returns more, the rest is not fetched and `cut`
-in the answer names the statement and the rows it answered: nothing is hidden without
-a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
-row that is larger by itself (a whole file from `read_text`) is cut the same way:
-read a part of it with `substr`.
+characters in all. Where a statement returns more, `cut` stands before the results and
+says for it `rows`, `rows_answered` and `rest`: the statement that goes on where the
+answer ends. The whole result is kept as that table (`gloss_kept.r<number>`), as it was when you
+asked, so it can also be filtered, sorted and counted. The newest 50 results are kept until
+the server stops, each up to 10,000 rows; a longer one says so in `more`, and so does a row
+that alone is longer than an answer.
 
 A row is an object by column name, in the statement's order. A name the result has twice
 keeps both columns, the second as `<name>_1`, as the engine names it where the
@@ -230,8 +231,8 @@ FROM gloss.unspecified('<source>') ORDER BY ALL;
 What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT object_name, column_name, value->>'$' AS role FROM gloss.facts('<source>')
-WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
+SELECT object_name, column_name, facts->>'role' AS role FROM gloss.facts('<source>')
+WHERE role IS NOT NULL AND column_name <> '';
 ```
 
 Six properties are filters on a column's values: `required`, `allowed_values`,
@@ -359,7 +360,7 @@ parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). 
 | `gloss.schemas`: every schema by its parts: a source or output has `part` `''` | `schema_id, schema_name, part` |
 | `gloss.objects`: every table, view and macro of the lake, by schema and part; `kind` is `table`, `view`, `table macro` or `scalar macro` | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
-| `gloss.facts('<schema>')`: every fact of a source or output as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the lake watches it at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
+| `gloss.facts('<schema>')`: what is stated on a source or output as it stands, one row for the schema, each table or view and each column that has something stated. `facts` is the comment as JSON: `facts->>'role'` is a text, `facts->'key'` a list. What it rests on is two things side by side. `decided`: a person stated it, or it names under `decision` a question about this very table, view or column that a person answered (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the properties the lake watches at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. What is neither is your assumption. `problem` names each property that is not understood: the vocabulary does not know it, or its value has the wrong JSON type | `schema_name, part, object_name, column_name, facts, decided, measured, problem, snapshot_id, author, reason` |
 | `gloss.checks('<schema>')`: every check of a source or output and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or output that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<schema>')`: how the contract of a source or an output stands. `status` is `active` where a person stated `"status": "active"` on the schema and it still stands, else `draft`; what an agent states there does not count, and a delivery never changes it. `accepted_by` is that person. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
@@ -425,7 +426,7 @@ facts there. The reads that take a name read only that source or output; the nam
 written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.facts('<source>'); FROM gloss.facts('<output>') WHERE NOT decided AND NOT measured; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
+FROM gloss.facts('<source>'); FROM gloss.facts('<output>') WHERE NOT decided; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
 FROM gloss.contract('<output>'); FROM gloss.odcs('<output>');
 FROM gloss.checks('<output>'); FROM gloss.broken_views('<output>'); FROM gloss.unspecified('<output>');
 FROM gloss.upstream('<output>', '<view>'); FROM gloss.downstream('<source>', '<table>');
@@ -584,7 +585,7 @@ The checks that watch it, and the facts stated on what is made from it:
 SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
 FROM gloss.checks('<output>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
-SELECT f.object_name, f.column_name, f.property, f.value, f.decided, f.measured
+SELECT f.object_name, f.column_name, f.facts, f.decided, f.measured
 FROM gloss.facts('<output>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
 WHERE i.basis = 'value';

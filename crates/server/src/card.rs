@@ -351,8 +351,8 @@ async fn accept(
     }
     // what is stated on the schema as it stands, and the status beside it
     let stated = format!(
-        "INSERT INTO \"{}\"._gloss.schema_comment SELECT json_merge_patch(coalesce(json_group_object(property, value), '{{}}'), \
-         '{{\"status\": \"active\"}}') FROM gloss.facts({}) WHERE object_name = ''",
+        "INSERT INTO \"{}\"._gloss.schema_comment SELECT json_merge_patch(coalesce((SELECT facts FROM gloss.facts({}) WHERE object_name = ''), '{{}}'), \
+         '{{\"status\": \"active\"}}')",
         schema.replace('"', "\"\""),
         quoted(schema)
     );

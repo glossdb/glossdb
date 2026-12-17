@@ -101,6 +101,6 @@ additivity or its attribution rule is a fact to state. Change nothing the owner
 decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<output>') WHERE part = '';
+SELECT object_name, column_name, facts, decided, measured FROM gloss.facts('<output>') WHERE part = '';
 SELECT object_name, rule, severity, dimension FROM gloss.checks('<output>');
 ```

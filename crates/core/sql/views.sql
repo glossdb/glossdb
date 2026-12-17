@@ -14,7 +14,7 @@
 -- `measured`: the lake watches it at every change: a stated filter or a key, whose breaking rows the row view
 -- marks (stated on the table or view, or on the build view that fills the table), or a check, whose rows are what it finds. Neither: an agent stated it and nothing watches it. `leave_out` names rules stated on the same table or column. `problem`: the vocabulary does not know the property (a misspelt name, or one
 -- to declare with a row in gloss.vocabulary), or the value is not of a JSON type the vocabulary gives it.
-CREATE MACRO gloss.facts(of) AS TABLE
+CREATE MACRO gloss._lib.fact(of) AS TABLE
 WITH n AS (SELECT object_id, any_value(part) AS part, arg_max(object_name, begin_snapshot) AS object_name
            FROM gloss._lib.named WHERE schema_name = of AND schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1),
 c AS (
@@ -67,6 +67,14 @@ LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
                    AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '') GROUP BY ALL) b
        ON f.property = 'leave_out' AND (b.part, b.object_name, b.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property;
+
+-- The same for an agent or a person: one row per schema, table, view or column, with all that is stated on it. Who, why
+-- and whether a person decided it belong to the whole comment; `measured` names the properties the lake watches.
+CREATE MACRO gloss.facts(of) AS TABLE
+SELECT schema_name, part, object_name, column_name, json_group_object(property, value) AS facts, any_value(decided) AS decided,
+       list(property) FILTER (measured) AS measured, list(property || ': ' || problem) FILTER (problem IS NOT NULL) AS problem,
+       any_value(snapshot_id) AS snapshot_id, any_value(author) AS author, any_value(reason) AS reason
+FROM gloss._lib.fact(of) GROUP BY ALL ORDER BY part, object_name, column_name;
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
@@ -158,7 +166,7 @@ SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table has the key of the view that fills it.
 CREATE MACRO gloss._lib.keys(of) AS TABLE
-WITH f AS (FROM gloss.facts(of) WHERE column_name = '' AND object_name <> '' AND json_type(value) = 'ARRAY')
+WITH f AS (FROM gloss._lib.fact(of) WHERE column_name = '' AND object_name <> '' AND json_type(value) = 'ARRAY')
 SELECT object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM f WHERE part = '' AND property = 'key'
 UNION
 SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FROM f t JOIN f k USING (part, object_name)
@@ -170,7 +178,7 @@ WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
        'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(f.schema_name, f.part, f.object_name) AS sql
-FROM gloss.facts(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
+FROM gloss._lib.fact(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
 
 -- What of the model of a source or an output nobody stated yet. For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
@@ -181,7 +189,7 @@ FROM gloss.facts(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.o
 -- someone who builds on it or reads it cannot know yet.
 CREATE MACRO gloss.unspecified(of) AS TABLE
 WITH o AS (SELECT object_name, kind FROM gloss._lib.tables WHERE schema_name = of AND part = ''),
-f AS (SELECT object_name, column_name, property, value->>'$' AS said FROM gloss.facts(of) WHERE part = ''),
+f AS (SELECT object_name, column_name, property, value->>'$' AS said FROM gloss._lib.fact(of) WHERE part = ''),
 named AS (SELECT DISTINCT o.object_name, e.in_column FROM gloss_model.column_edge e JOIN gloss._lib.here o ON o.thing = e.needs
           WHERE o.schema_name = of AND o.part = '' AND e.thing.part <> '_rows' AND e.in_column <> ''),
 c AS (SELECT n.object_name, n.column_name, n.kind,
@@ -267,7 +275,7 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- `changed_since`: the tables, views and columns of it on which something was stated, and the views that were
 -- written, after its owner accepted it. The status stays; the owner sees what is new.
 CREATE MACRO gloss.contract(of) AS TABLE
-WITH f AS MATERIALIZED (FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason', 'status') AND (part = '' OR property = 'check')),
+WITH f AS MATERIALIZED (FROM gloss._lib.fact(of) WHERE property NOT IN ('decision', 'reason', 'status') AND (part = '' OR property = 'check')),
 a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
 terms AS (
   SELECT count(*) FILTER (part = '' AND decided) AS terms_decided, count(*) FILTER (part = '' AND measured) AS terms_measured,
@@ -284,7 +292,7 @@ FROM terms, a;
 CREATE MACRO gloss.odcs(of) AS TABLE
 WITH said AS (
   SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s
-  FROM gloss.facts(of) WHERE part = '' AND property NOT IN ('decision', 'reason', 'status') GROUP BY ALL),
+  FROM gloss._lib.fact(of) WHERE part = '' AND property NOT IN ('decision', 'reason', 'status') GROUP BY ALL),
 typed AS (
   SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
                  WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'

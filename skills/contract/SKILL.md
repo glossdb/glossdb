@@ -126,7 +126,7 @@ check or a question.
 ```sql read
 FROM gloss.contract('<output>'); FROM gloss.checks('<output>'); FROM gloss.unspecified('<output>');
 FROM gloss.open_questions('<output>'); FROM gloss.open_questions('<source>'); FROM gloss.broken_views('<output>');
-SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<output>') WHERE part = '';
+SELECT object_name, column_name, facts, decided, measured FROM gloss.facts('<output>') WHERE part = '';
 ```
 
 Your report, from these reads, by kind: what was built; what is measured and what the rules find; what the owner

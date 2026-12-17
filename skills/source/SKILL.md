@@ -124,7 +124,7 @@ Each item is then covered by a stated fact, or it becomes a fact, a rule, a chec
 
 ```sql read
 FROM gloss.contract('<source>'); FROM gloss.open_questions('<source>');
-SELECT object_name, column_name, property, value, decided, measured FROM gloss.facts('<source>') WHERE part = '';
+SELECT object_name, column_name, facts, decided, measured FROM gloss.facts('<source>') WHERE part = '';
 FROM gloss.unspecified('<source>');
 ```
 

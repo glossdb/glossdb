@@ -51,9 +51,9 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT property, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
+    let fact = l.rows("SELECT facts->>'required' AS required, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
     assert_eq!(fact.len(), 1);
-    assert_eq!(fact[0]["property"], "required");
+    assert_eq!(fact[0]["required"], "true");
     assert_eq!(fact[0]["author"], "agent:a");
 }
 
@@ -171,28 +171,46 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_it_cut() {
+async fn the_rest_of_a_long_answer_is_read_on_where_it_ended() {
     let l = lake();
-    let sql = "SELECT range AS k FROM range(5000); SELECT 1 AS one; SELECT repeat('x', 30000) AS t FROM range(5)";
-    let read = l
-        .lake
-        .read_for_caller(glossdb_engine::Caller::new(), sql)
-        .await
-        .unwrap();
-    assert_eq!(read.results[0].len(), 1000);
-    assert_eq!(read.results[1].len(), 1);
-    assert_eq!(read.results[2].len(), 1);
-    let cut: Vec<i64> = read
-        .cut
-        .iter()
-        .map(|c| c["statement"].as_i64().unwrap())
-        .collect();
-    assert_eq!(cut, [1, 3]);
+    l.write(
+        "agent:a",
+        "rows",
+        "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT (range * 7919) % 5000 AS k FROM range(100000)",
+    )
+    .await
+    .unwrap();
+    let read = async |sql: &str| {
+        let caller = glossdb_engine::Caller::new();
+        l.lake.read_for_caller(caller, sql).await.unwrap()
+    };
+    // a grouping that names no order, and the lake changes between the pages
+    let mut page = read("SELECT k, count(*) AS n FROM s.t GROUP BY k; SELECT 1 AS one").await;
+    assert_eq!(page.results[1].len(), 1);
+    assert_eq!(page.cut[0]["statement"], 1);
+    assert_eq!(page.cut[0]["rows"], 5000);
+    l.write("agent:a", "gone", "DELETE FROM s.t").await.unwrap();
+    let mut keys = Vec::new();
+    loop {
+        keys.extend(page.results[0].iter().map(|r| r["k"].as_i64().unwrap()));
+        let Some(cut) = page.cut.first() else { break };
+        page = read(cut["rest"].as_str().unwrap()).await;
+    }
+    keys.sort_unstable();
+    assert_eq!(keys, (0..5000).collect::<Vec<i64>>());
+    // a later statement finds no room left, and one row alone is longer than an answer
+    let page = read("SELECT repeat('x', 59000) AS t; SELECT repeat('y', 30000) AS t FROM range(3); SELECT repeat('z', 90000) AS t").await;
+    let answered: Vec<usize> = page.results.iter().map(Vec::len).collect();
+    assert_eq!(answered, [1, 0, 0]);
+    let alone = read(page.cut[1]["rest"].as_str().unwrap()).await;
+    assert!(alone.cut[0].contains_key("more"));
+    // more than anyone reads to its end is not kept
+    let page = read("SELECT range AS k FROM range(20000)").await;
+    assert_eq!(page.results[0].len(), 1000);
+    assert!(!page.cut[0].contains_key("rest"));
     // the server's own reads take every row
-    assert_eq!(
-        l.rows("SELECT range AS k FROM range(5000)").await.len(),
-        5000
-    );
+    let all = l.rows("SELECT range AS k FROM range(5000)").await;
+    assert_eq!(all.len(), 5000);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -237,12 +255,12 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.facts('b.c')")
+        .rows("SELECT facts->>'purpose' AS value, decided, measured FROM gloss.facts('b.c')")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
     assert_eq!(b[0]["decided"], false);
-    assert_eq!(b[0]["measured"], false);
+    assert_eq!(b[0]["measured"], serde_json::Value::Null);
     // a part of a schema is no source or contract: it gets none
     l.write("agent:a", "a part", "CREATE SCHEMA a._checks")
         .await

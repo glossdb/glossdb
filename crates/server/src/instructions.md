@@ -23,7 +23,7 @@ Four kinds of knowing. Whatever you state about data is one of them:
 - **The data can show it.** Then measure it. Stated as a rule (a `key`, a filter on a column, a check), the lake
   measures it again at every change and the answer names the rows that break it. `gloss.facts('<schema>')` shows it as
   `measured`. Looked at once and not stated as a rule, it is the next kind.
-- **You conclude it.** State it as a fact. It reads as assumed (`gloss.facts('<schema>')`: neither `measured` nor `decided`): yours, until a
+- **You conclude it.** State it as a fact. It reads as assumed (`gloss.facts('<schema>')`: not `decided`, and not named in `measured`): yours, until a
   rule measures it or a person decides it. That is the correct state of a reading, not a fault.
 - **Only a person holds it:** a name they use, a definition, a rule of their business, which of two readings
   they mean. It is in what they gave you (a brief, a document), or it is a question in the

@@ -48,7 +48,8 @@ fn sql_tools() -> Vec<Tool> {
         "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
          temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
          The answer is `{results}`: the rows of each statement, up to 1,000 rows of one statement \
-         and a size a client takes; `cut` then names the statement that had more. A table, a view or a check as of an \
+         and a size a client takes. Where there is more, `cut` says how many rows there are and in `rest` the statement \
+         that reads on. A table, a view or a check as of an \
          earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
          answers `{code, engine_error_kind, message, statement_number}`.",
         object(serde_json::json!({

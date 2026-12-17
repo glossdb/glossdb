@@ -177,8 +177,8 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         .await
         .unwrap();
     assert!(words.state_after_call.facts_not_understood.is_empty());
-    let fact = l.rows("SELECT property FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
-    assert_eq!(fact[0]["property"], "description");
+    let fact = l.rows("SELECT facts->>'description' AS said FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
+    assert_eq!(fact[0]["said"], "what it is, in plain words");
     let wrong = l
         .write(
             "agent:a",
@@ -254,7 +254,7 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
             .await[0]["n"],
         1
     );
-    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND facts->>'description' IS NOT NULL").await[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -523,10 +523,9 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_for_a_sourc
     );
     // a key is measured: the lake watches it
     let watched = l
-        .rows("SELECT property, measured FROM gloss.facts('s') WHERE property = 'key'")
+        .rows("SELECT measured FROM gloss.facts('s') WHERE list_contains(measured, 'key')")
         .await;
     assert_eq!(watched.len(), 1);
-    assert_eq!(watched[0]["measured"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -873,7 +872,7 @@ async fn a_decision_reaches_only_what_its_question_asked() {
             )
             .await
             .unwrap();
-            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE property = 'description'")
+            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE facts->>'description' IS NOT NULL")
                 .await
         }
     };
@@ -1000,7 +999,7 @@ async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_server
         .await
         .unwrap();
     let rows = l
-        .rows("SELECT value->>'$' AS said FROM gloss.facts('s') WHERE property = 'description'")
+        .rows("SELECT facts->>'description' AS said FROM gloss.facts('s') WHERE facts->>'description' IS NOT NULL")
         .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["said"], "second");
