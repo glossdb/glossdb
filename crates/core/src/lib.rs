@@ -147,14 +147,15 @@ pub struct Answer {
     pub rows_changed: Vec<Row>,
     /// The state, computed now and not stored, of what this call touched.
     pub state_after_call: State,
-    /// What the server could not do after the call: a load the engine stopped, a row view it refused.
+    /// What the server could not do after the call: a load the engine stopped or that had nothing to read, a row view
+    /// it refused.
     pub failed_after_call: Vec<Row>,
     /// Milliseconds: the caller's transaction, and the server's work after it with the answer.
     pub ms: (f64, f64),
 }
 #[derive(Debug, Default)]
 pub struct State {
-    /// Each table of a source the call asked a load for: the rows that came, went and changed (DuckLake's change
+    /// Each table the server filled after the call: the rows that came, went and changed (DuckLake's change
     /// feed), the columns of the changed rows, and the read that sets what came against what stood.
     pub load_changed: Vec<Row>,
     /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
@@ -164,7 +165,7 @@ pub struct State {
     pub checks: Vec<Row>,
     /// Per table the call touched and stated filter: the rows that break it.
     pub filters_broken: Vec<Row>,
-    /// A fact on what the call touched whose property or value the vocabulary does not know.
+    /// A fact on what the call touched, the schema itself among it, whose property or value the vocabulary does not know.
     pub facts_not_understood: Vec<Row>,
     /// Every view above what the call touched that the engine no longer accepts.
     pub views_broken: Vec<Row>,

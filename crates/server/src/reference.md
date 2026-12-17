@@ -1,7 +1,6 @@
 # How it is written, and what comes back
 
-Names in `<…>` are yours. What can be read is in `gloss.reads`, what a fact may say in `gloss.vocabulary`. A view or a
-macro names every table, view and macro of the lake with its schema.
+Names in `<…>` are yours. What can be read is in `gloss.reads`, what a fact may say in `gloss.vocabulary`.
 
 ## A source and its loads
 
@@ -23,9 +22,8 @@ view loads too. A column that is new in the file is added to the table. `_gloss`
 | `patch` | only new and changed rows | changed where the file has them, the others kept; it cannot say that a row is gone |
 | `append` | new rows, as in a log | never touched; no `key` is used |
 
-A `full` or `patch` file that holds a key twice is not loaded: the file has a duplicate, or the key names too few columns.
-A value that does not convert stops the load of that table, which stays as it was. With `store_rejects = true` in the build
-view's reader the line is left out instead, and listed by `gloss.rejected`; a cast written in the view still stops the load.
+A value that does not convert stops the load of that table. With `store_rejects = true` in the build view's reader the line
+is left out instead, and listed by `gloss.rejected`.
 
 A key of several columns is the fewest that say together which thing a row is. Start with the column the thing is known by;
 `gloss.key_repeats` lists the values several rows share; add the column that says why they are different things, until
@@ -40,8 +38,8 @@ COMMENT ON COLUMN <source>.<table>.<column> IS $${"description": "<what it means
 ```
 
 A comment replaces the one before: state everything that holds. A fact holds by name and stays when a view is replaced. On
-a schema it is a row in `<schema>._gloss.schema_comment`, the latest holds. On a macro there is none: what needs a
-description is a view. A fact that rests on a person's answer names it: `"decision": "<question id>"`.
+a schema it is a row in `<schema>._gloss.schema_comment`, the latest holds. A fact that rests on a person's answer names it:
+`"decision": "<question id>"`.
 
 `key` and the filters (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`) are watched. The row view
 `<schema>._rows.<table>` has every row with the rules it breaks in `breaks`. Such a row is marked and passes on. Where the
@@ -105,13 +103,13 @@ positive`, `accepted`, `rows left out`, `value corrected`) and the check in `sub
 | `snapshot_id` | the state this call left. Any table, view or check as of it: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` |
 | `rows_changed` | per statement the rows it changed |
 | `state_after_call` | how what the call touched stands now: |
-| `.load_changed` | per table of a source the rows that came, went and changed, the lines left out, and in `read` the statement that sets what came against what stood. Empty after a load: no file was read, the schema is no source or has no build view |
+| `.load_changed` | per table that was filled, the rows that came, went and changed, the lines left out, and in `read` the statement that sets what came against what stood |
 | `.tables` | each table whose rows changed and each view above it, read to the end |
 | `.checks` | the rows each check finds, of those that read what changed |
 | `.filters_broken` | per rule the rows that break it. A table with rules and no entry holds them all |
 | `.facts_not_understood` | a property or a value `gloss.vocabulary` does not know: nothing watches it |
 | `.views_broken` | each view the engine no longer accepts |
-| `failed_after_call` | a load the engine stopped: the table stands as before. The call itself is stored |
+| `failed_after_call` | a load that was stopped or had nothing to read: the table stands as before. The call itself is stored |
 
 A failed call: `{code, engine_error_kind, message, statement_number}`, nothing is stored. `statement`: change it. `busy`:
 send it again. `deadline`: make it smaller. `internal`: report it. Without a `code` the call is stored: do not send it again.

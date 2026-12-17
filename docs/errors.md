@@ -35,13 +35,13 @@ is a field beside the code.
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
 | `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
-| `.load_changed` | each table of a source the call asked a load for, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
+| `.load_changed` | each table the server filled, because a load was asked for or its view came, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
 | `.tables` | each table whose rows the call changed, a load's tables among them, and each view above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
-| `.facts_not_understood` | a stated fact whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
+| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
-| `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
+| `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a load with nothing to read, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
 A reading call answers with `results`: per statement, all its rows. A result that is too big is an
 error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less.
