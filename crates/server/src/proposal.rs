@@ -58,7 +58,8 @@ async fn answered(
     .await?;
     Ok(decided
         .first()
-        .and_then(|row| serde_json::from_str(row["value"].as_str()?).ok()))
+        .map(|row| row["value"].clone())
+        .filter(|value| !value.is_null()))
 }
 
 /// The table as it stands in the lake, or none where no such table is.
@@ -99,7 +100,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         person,
         &format!(
             "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
-               property AS key, value::VARCHAR AS value FROM gloss.facts({}) \
+               property AS key, value FROM gloss.facts({}) \
              WHERE part = '' AND object_name = {} ORDER BY 1, 2",
             quoted(schema),
             quoted(name)
@@ -110,10 +111,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         stated
             .iter()
             .filter(|row| row["subject"].as_str() == Some(subject))
-            .filter_map(|row| {
-                let value = serde_json::from_str(row["value"].as_str()?).ok()?;
-                Some((row["key"].as_str()?.to_string(), value))
-            })
+            .filter_map(|row| Some((row["key"].as_str()?.to_string(), row["value"].clone())))
             .collect()
     };
     let last = answered(lake, person, schema, table).await?;

@@ -13,6 +13,8 @@ use duckdb_neo::instance::{AttachBuilder, Instance, InstanceBuilder};
 use duckdb_neo::vector::Unknown;
 use duckdb_neo::{Parameters, QueryParameter};
 use serde::de::DeserializeOwned;
+use serde::ser::{Error as _, Serialize, Serializer};
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -63,66 +65,82 @@ fn distinct(names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// One engine value as JSON, by the engine's type. What JSON has no type for is the engine's text.
-fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
-    if v.is_null()? {
-        return Ok(Value::Null);
+/// A row of a result as a JSON object by column name.
+struct Cells<'a>(&'a [String], Vec<duckdb_neo::value::Value>);
+
+impl Serialize for Cells<'_> {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_map(self.0.iter().zip(self.1.iter().map(Cell)))
     }
-    let kind = v.logical_type()?;
-    let missing = || Error::new(Code::Internal, "the engine returned no value");
-    Ok(match kind.id()? {
-        T::Boolean => Value::Bool(v.get::<bool>()?.ok_or_else(missing)?),
-        T::BigInt => Value::from(v.get::<i64>()?.ok_or_else(missing)?),
-        T::Integer => Value::from(v.get::<i32>()?.ok_or_else(missing)?),
-        // a number that is none (nan, inf) is the engine's text: JSON has no number for it
-        T::Double => {
-            let number = v.get::<f64>()?.ok_or_else(missing)?;
-            match serde_json::Number::from_f64(number) {
-                Some(number) => Value::Number(number),
-                None => Value::String(v.dbg_string()?),
+}
+
+/// One engine value as JSON, by the engine's type. JSON is passed on as it stands. What JSON has no type for is the
+/// engine's text.
+struct Cell<'a>(&'a duckdb_neo::value::Value);
+
+impl Serialize for Cell<'_> {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let v = self.0;
+        let no = |e: duckdb_neo::Error| S::Error::custom(e.message);
+        if v.is_null().map_err(no)? {
+            return to.serialize_none();
+        }
+        let kind = v.logical_type().map_err(no)?;
+        let text = || v.dbg_string().map_err(no);
+        match kind.id().map_err(no)? {
+            T::Boolean => v.get::<bool>().map_err(no)?.serialize(to),
+            T::BigInt => v.get::<i64>().map_err(no)?.serialize(to),
+            T::Integer => v.get::<i32>().map_err(no)?.serialize(to),
+            // a number that is none (nan, inf) is the engine's text: JSON has no number for it
+            T::Double => match v.get::<f64>().map_err(no)?.filter(|n| n.is_finite()) {
+                Some(number) => number.serialize(to),
+                None => text()?.serialize(to),
+            },
+            T::Varchar if kind.name().map_err(no)? == "JSON" => {
+                let stored = v.get::<String>().map_err(no)?.unwrap_or_default();
+                RawValue::from_string(stored)
+                    .map_err(S::Error::custom)?
+                    .serialize(to)
             }
+            T::Varchar => v.get::<String>().map_err(no)?.serialize(to),
+            T::List | T::Array => to.collect_seq(v.children().map_err(no)?.iter().map(Cell)),
+            T::Struct => {
+                let names = kind.get_params().map_err(no)?;
+                let names: Vec<String> = names.into_iter().map(|(name, _)| name).collect();
+                Cells(&names, v.children().map_err(no)?).serialize(to)
+            }
+            // the other numbers: a JSON number where it holds the value, as a sum over whole numbers does
+            id @ (T::TinyInt
+            | T::SmallInt
+            | T::HugeInt
+            | T::UTinyInt
+            | T::USmallInt
+            | T::UInteger
+            | T::UBigInt
+            | T::UHugeInt
+            | T::Float) => {
+                let text = text()?;
+                let whole = matches!(id, T::HugeInt | T::UHugeInt);
+                if let Ok(number) = text.parse::<i64>() {
+                    number.serialize(to)
+                } else if let Ok(number) = text.parse::<u64>() {
+                    number.serialize(to)
+                } else {
+                    match text.parse::<f64>().ok().filter(|n| !whole && n.is_finite()) {
+                        Some(number) => number.serialize(to),
+                        None => text.serialize(to),
+                    }
+                }
+            }
+            // a decimal too, digit for digit: a float would change the figure
+            _ => text()?.serialize(to),
         }
-        // a decimal is the engine's text, digit for digit: a float would change the figure
-        T::Decimal => Value::String(v.dbg_string()?),
-        T::Varchar => Value::String(v.get::<String>()?.ok_or_else(missing)?),
-        T::List | T::Array => {
-            Value::Array(v.children()?.iter().map(json).collect::<Result<_, _>>()?)
-        }
-        T::Struct => {
-            let fields = kind.get_params()?.into_iter().zip(v.children()?);
-            Value::Object(
-                fields
-                    .map(|((name, _), field)| Ok((name, json(&field)?)))
-                    .collect::<Result<_, Error>>()?,
-            )
-        }
-        // the other numbers: a JSON number where it holds the value, as a sum over whole numbers does
-        T::TinyInt
-        | T::SmallInt
-        | T::HugeInt
-        | T::UTinyInt
-        | T::USmallInt
-        | T::UInteger
-        | T::UBigInt
-        | T::UHugeInt
-        | T::Float => {
-            let text = v.dbg_string()?;
-            let number = text
-                .parse::<i64>()
-                .map(Value::from)
-                .or_else(|_| text.parse::<u64>().map(Value::from))
-                .ok()
-                .or_else(|| {
-                    let whole = matches!(kind.id(), Ok(T::HugeInt | T::UHugeInt));
-                    text.parse::<f64>()
-                        .ok()
-                        .filter(|_| !whole)
-                        .and_then(|f| serde_json::Number::from_f64(f).map(Value::Number))
-                });
-            number.unwrap_or(Value::String(text))
-        }
-        _ => Value::String(v.dbg_string()?),
-    })
+    }
+}
+
+/// A value the engine gave and JSON could not be written from.
+fn unwritten(e: serde_json::Error) -> Error {
+    Error::new(Code::Internal, e.to_string())
 }
 
 impl Session {
@@ -175,21 +193,40 @@ impl Session {
 
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
-        let mut all = usize::MAX;
-        Ok(self.rows_within(sql, params, usize::MAX, &mut all)?.0)
+        let mut rows = Vec::new();
+        self.each_row(sql, params, |row| {
+            if let Value::Object(row) = serde_json::to_value(row).map_err(unwritten)? {
+                rows.push(row);
+            }
+            Ok(())
+        })?;
+        Ok(rows)
     }
 
-    /// A statement's rows up to `most` rows and `room` characters of JSON; `room` is what is left of it after.
-    /// True: there were more rows. They are not fetched.
-    pub fn rows_within(
+    /// As `rows`, each as the text that is sent. `room`: the characters there are for it, and what is left after.
+    /// It stops at the first row that does not fit.
+    pub fn texts(&self, sql: &str, room: &mut usize) -> Result<Vec<Box<RawValue>>, Error> {
+        let mut rows = Vec::new();
+        self.each_row(sql, &[], |row| {
+            let text = to_raw_value(&row).map_err(unwritten)?;
+            // with the comma after it
+            let size = text.get().chars().count() + 1;
+            *room = room
+                .checked_sub(size)
+                .ok_or_else(|| Error::new(Code::Statement, TOO_BIG))?;
+            rows.push(text);
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    fn each_row(
         &self,
         sql: &str,
         params: Params,
-        most: usize,
-        room: &mut usize,
-    ) -> Result<(Vec<Row>, bool), Error> {
+        mut take: impl FnMut(Cells) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut result = self.query(sql, params)?;
-        let mut rows = Vec::new();
         while let Some(chunk) = result.next_chunk()? {
             let names: Vec<String> = result
                 .schema()?
@@ -202,21 +239,11 @@ impl Session {
                 .map(|i| chunk.get_vector_at::<Unknown>(i))
                 .collect::<Result<Vec<_>, _>>()?;
             for row in 0..chunk.row_count()? {
-                let cells = names.iter().zip(&columns);
-                let row = cells
-                    .map(|(n, c)| Ok((n.clone(), json(&c.get_value_slow(row)?)?)))
-                    .collect::<Result<Row, Error>>()?;
-                if most < usize::MAX || *room < usize::MAX {
-                    let size = serde_json::to_string(&row).map_or(0, |s| s.len());
-                    if rows.len() >= most || size > *room {
-                        return Ok((rows, true));
-                    }
-                    *room -= size;
-                }
-                rows.push(row);
+                let cells = columns.iter().map(|c| c.get_value_slow(row));
+                take(Cells(&names, cells.collect::<Result<_, _>>()?))?;
             }
         }
-        Ok((rows, false))
+        Ok(())
     }
 
     /// The one typed read: every row into `T` by column name. A row that does not fit is an error.
@@ -247,6 +274,8 @@ impl Session {
     }
 }
 
+const TOO_BIG: &str = "the result is too big: paginate with ORDER BY, LIMIT and OFFSET, or read less: filter, aggregate, name fewer columns, take a part of a long text with substr()";
+
 /// How much the process takes on.
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -255,9 +284,7 @@ pub struct Limits {
     /// How long a call waits for a connection before it is answered `busy`.
     pub wait: Duration,
     pub deadline: Duration,
-    /// The most a reading call answers to its caller: rows of one statement, and characters of all its rows
-    /// as JSON. What is beyond is not fetched, and the answer says so.
-    pub answer_rows: usize,
+    /// The characters of all rows a reading call sends to its caller. A bigger result is an error.
     pub answer_chars: usize,
 }
 

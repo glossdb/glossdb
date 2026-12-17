@@ -47,8 +47,8 @@ fn sql_tools() -> Vec<Tool> {
         "read",
         "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
          temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
-         The answer is `{results}`: the rows of each statement, up to 1,000 rows of one statement \
-         and a size a client takes; `cut` then names the statement that had more. A table, a view or a check as of an \
+         The answer is `{results}`: all rows of each statement. A result that is too big is an \
+         error: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less. A table, a view or a check as of an \
          earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
          answers `{code, engine_error_kind, message, statement_number}`.",
         object(serde_json::json!({
@@ -101,7 +101,7 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions of one source or output before its owner, and its contract to accept, as a card in the \
+        "Put the open questions of one source or output before its owner, as a card in the \
          conversation. Write the questions into `<schema>._gloss.question` first, then call this \
          with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
@@ -169,19 +169,9 @@ impl LakeMcp {
                     )]));
                 };
                 match card::open_count(&self.lake, &person, schema).await {
-                    // nothing to answer: a contract its owner has not accepted as it stands is shown to accept
-                    Ok(0) => match card::contract(&self.lake, &person, schema).await {
-                        Ok(Some(c)) if c["status"] != "active" || c["changed_since"] != 0 => {
-                            CallToolResult::success(vec![ContentBlock::text(format!(
-                                "No question is open in {schema}. The contract is before its owner in a card, to \
-                                 accept as it stands. End your turn and wait for their message; `gloss.contract` \
-                                 then says whether it is active."
-                            ))])
-                        }
-                        _ => CallToolResult::success(vec![ContentBlock::text(format!(
-                            "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
-                        ))]),
-                    },
+                    Ok(0) => CallToolResult::success(vec![ContentBlock::text(format!(
+                        "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
+                    ))]),
                     Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
                         Ok(unreadable) if !unreadable.is_empty() => {
                             CallToolResult::error(vec![ContentBlock::text(format!(
@@ -366,7 +356,9 @@ impl ServerHandler for LakeMcp {
                 .read_for_caller(glossdb_engine::Caller::new(), statements)
                 .await
             {
-                Ok(read) => done(crate::wire::read(read)),
+                Ok(results) => {
+                    CallToolResult::success(vec![ContentBlock::json(wire::Read { results })?])
+                }
                 Err(e) => failed(&e),
             },
             "write" => {

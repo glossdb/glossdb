@@ -108,8 +108,8 @@ fn kind(of: &Value) -> Kind {
 }
 
 /// The form an agent wrote, or what is wrong with it.
-pub fn parse(written: &str) -> Result<Form, String> {
-    let Ok(Value::Object(mut schema)) = serde_json::from_str::<Value>(written) else {
+pub fn parse(written: &Value) -> Result<Form, String> {
+    let Value::Object(mut schema) = written.clone() else {
         return Err("`form` is not a JSON object".to_string());
     };
     schema

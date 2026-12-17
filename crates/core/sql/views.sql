@@ -66,7 +66,8 @@ LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
                  WHERE t.column_name = '' AND t.property = 'table' AND k.property = 'key'
                    AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '') GROUP BY ALL) b
        ON f.property = 'leave_out' AND (b.part, b.object_name, b.column_name) = (f.part, f.object_name, f.column_name)
-LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property;
+LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property
+ORDER BY f.part, f.object_name, f.column_name, f.property;
 
 -- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
@@ -132,7 +133,8 @@ SELECT w.column_name, w.basis, o.schema_name AS in_schema, o.part AS in_part, o.
 FROM w JOIN gloss._lib.here o ON o.thing = w.needs
 WHERE w.in_column IS NULL OR (o.kind = 'table' AND NOT EXISTS (FROM h WHERE h.thing = w.needs AND h.column_name = CASE w.in_column WHEN '*' THEN '' ELSE w.in_column END))
 UNION ALL
-SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.in_column, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read';
+SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.in_column, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
+ORDER BY column_name, basis, distance, in_schema, in_part, in_object, in_column;
 
 -- What rests on a column of a table: the columns of views, and of the tables they fill, whose value is made from it,
 -- through everything between and across schemas (`basis` 'value'); and, with no column name, those whose rows it decides (`basis` 'rows').
@@ -153,7 +155,8 @@ w(thing, column_name, basis, distance) USING KEY (thing, column_name, basis) AS 
   LEFT JOIN recurring.w r ON (r.thing, r.column_name, r.basis) = (n.thing, n.column_name, n.basis) WHERE r.distance IS NULL)
 SELECT o.schema_name, o.part, o.object_name, w.column_name, w.basis, w.distance FROM w JOIN gloss._lib.here o USING (thing)
 UNION ALL
-SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read';
+SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
+ORDER BY distance, schema_name, part, object_name, column_name, basis;
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table has the key of the view that fills it.
@@ -205,7 +208,8 @@ SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL
 SELECT of, c.object_name, c.column_name, p.property FROM c, (SELECT unnest(['unit', 'additivity']) AS property) p
 WHERE c.role = 'measure'
-  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property));
+  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property))
+ORDER BY object_name, column_name, property;
 
 -- The questions of a source or contract nobody has decided yet: every column of its row, with who asked and when,
 -- and what was said on it since without deciding it.
@@ -247,7 +251,8 @@ JOIN (SELECT table_id, column_name, max(end_snapshot) AS snapshot_id, arg_max(co
       FROM __ducklake_metadata_lake.ducklake_column WHERE end_snapshot IS NOT NULL AND parent_column IS NULL GROUP BY 1, 2) c
   ON c.table_id = t.object_id AND c.column_name = g.column_name
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = c.snapshot_id
-WHERE v.schema_name = of;
+WHERE v.schema_name = of
+ORDER BY v.part, v.object_name, in_schema, in_part, in_object, g.column_name;
 
 -- 4. The contract.
 -- Whether its owner accepted a contract: `active` where a person stated `status` `active` on the schema and it still
@@ -279,54 +284,3 @@ SELECT of AS schema_name, a.status, a.accepted_by, a.accepted_snapshot,
          + (SELECT count(*) FROM gloss._lib.tables o WHERE o.schema_name = of AND o.part = '' AND o.snapshot_id > a.accepted_snapshot) AS changed_since,
        terms.*, (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
 FROM terms, a;
-
--- A contract as a document of the Open Data Contract Standard 3.2. Its status is its owner's act (gloss._lib.accepted).
-CREATE MACRO gloss.odcs(of) AS TABLE
-WITH said AS (
-  SELECT schema_name, object_name, column_name, json_group_object(property, value) AS s
-  FROM gloss.facts(of) WHERE part = '' AND property NOT IN ('decision', 'reason', 'status') GROUP BY ALL),
-typed AS (
-  SELECT *, CASE WHEN column_type LIKE '%[]' THEN 'array' WHEN column_type LIKE 'struct%' THEN 'object' WHEN column_type LIKE 'map%' THEN 'map'
-                 WHEN column_type LIKE 'bool%' THEN 'boolean' WHEN column_type LIKE 'timestamp%' THEN 'timestamp'
-                 WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
-                 WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
-                 WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
-  FROM gloss.columns WHERE schema_name = of),
--- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
-col AS (
-  SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(
-           'name', c.column_name, 'physicalType', c.column_type, 'logicalType', c.logical, 'description', s.s->>'description',
-           'required', CASE WHEN json_type(s.s->'required') = 'BOOLEAN' THEN (s.s->>'required')::BOOLEAN ELSE false END,
-           'primaryKey', CASE WHEN list_contains((t.s->'key')::VARCHAR[], c.column_name) THEN true END,
-           'primaryKeyPosition', list_position((t.s->'key')::VARCHAR[], c.column_name),
-           'enum', to_json(list_transform(from_json(s.s->'allowed_values', '["JSON"]'),
-                                          lambda v: json_merge_patch('{}', json_object('value', v, 'label', s.s->'codes'->>(v->>'$'))))),
-           'classification', s.s->>'classification', 'transformLogic', s.s->>'derivation',
-           -- what the standard has no place for: the unit and how the column is read
-           'customProperties', nullif(to_json(list_filter(list_transform(['unit', 'role', 'additivity', 'empty_means'],
-               lambda p: CASE WHEN s.s->>p IS NOT NULL THEN json_object('property', p, 'value', s.s->>p) END), lambda x: x IS NOT NULL))::VARCHAR, '[]')::JSON,
-           'logicalTypeOptions', nullif(json_merge_patch('{}', CASE
-               WHEN c.logical = 'string' THEN json_object('pattern', s.s->>'pattern')
-               WHEN c.logical IN ('integer', 'number') THEN json_object('minimum', TRY_CAST(s.s->>'minimum' AS DOUBLE), 'maximum', TRY_CAST(s.s->>'maximum' AS DOUBLE))
-               WHEN c.logical IN ('date', 'timestamp', 'time') THEN json_object('minimum', CASE WHEN json_type(s.s->'minimum') <> 'OBJECT' THEN s.s->>'minimum' END,
-                                                                    'maximum', CASE WHEN json_type(s.s->'maximum') <> 'OBJECT' THEN s.s->>'maximum' END)
-               ELSE '{}' END)::VARCHAR, '{}')::JSON))
-         ORDER BY c.column_order) AS properties,
-         any_value(c.kind) AS kind
-  FROM typed c LEFT JOIN said s USING (schema_name, object_name, column_name)
-  LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (c.schema_name, c.object_name, '')
-  WHERE c.part = '' GROUP BY ALL),
-tbl AS (
-  SELECT col.schema_name, list(json_merge_patch('{}', json_object('name', col.object_name, 'physicalType', col.kind, 'logicalType', 'object',
-           'dataGranularityDescription', t.s->>'grain', 'properties', col.properties,
-           'quality', (SELECT json_group_array(json_merge_patch('{}', json_object('type', 'sql', 'description', k.rule, 'severity', k.severity, 'dimension', k.dimension, 'query', k.sql, 'mustBe', 0)))
-                       FROM gloss.checks(of) k WHERE EXISTS (FROM gloss.upstream(k.schema_name, k.object_name, of_part := k.part) r
-                         WHERE (r.schema_name, r.part, r.object_name) = (col.schema_name, '', col.object_name))))) ORDER BY col.object_name) AS schema
-  FROM col LEFT JOIN said t ON (t.schema_name, t.object_name, t.column_name) = (col.schema_name, col.object_name, '') GROUP BY ALL)
-SELECT c.schema_name, json_merge_patch('{}', json_object(
-         'apiVersion', 'v3.2.0', 'kind', 'DataContract', 'id', c.schema_name, 'name', c.schema_name, 'version', '1.0.0',
-         'status', (SELECT status FROM gloss._lib.accepted(of)),
-         'description', json_object('purpose', c.s->>'purpose', 'usage', c.s->>'usage', 'limitations', c.s->>'limitations'),
-         'team', json_object('members', json_array(json_object('username', c.s->>'owner', 'role', 'owner'))),
-         'slaProperties', c.s->'sla', 'schema', tbl.schema)) AS document
-FROM said c LEFT JOIN tbl USING (schema_name) WHERE c.object_name = '';

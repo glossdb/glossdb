@@ -41,8 +41,6 @@ fn templates() -> &'static minijinja::Environment<'static> {
         let mut all = minijinja::Environment::new();
         all.add_template("ask.html", include_str!("../templates/ask.html"))
             .expect("the server's own template parses");
-        all.add_template("contract.html", include_str!("../templates/contract.html"))
-            .expect("the server's own template parses");
         all
     })
 }
@@ -155,6 +153,11 @@ fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|t| !t.is_empty())
 }
 
+/// What stands in a column, where something does.
+fn stated<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
+    row.get(key).filter(|v| !v.is_null())
+}
+
 fn list(row: &Value, key: &str) -> Vec<String> {
     row.get(key)
         .and_then(Value::as_array)
@@ -252,8 +255,8 @@ fn view(
     let schema = text(row, "schema_name").unwrap_or_default();
     let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
-    let form = text(row, "form").and_then(|written| form::parse(written).ok());
-    let value = text(row, "value").and_then(|v| serde_json::from_str::<Value>(v).ok());
+    let form = stated(row, "form").and_then(|written| form::parse(written).ok());
+    let value = stated(row, "value");
     let given = match (&value, &form) {
         (Some(value), _) if text(row, "proposal").is_some() => Some(proposal::given(value)),
         (Some(value), Some(form)) => Some(form.given(value)),
@@ -303,64 +306,10 @@ async fn articles(
     render("ask.html", &json!({ "questions": questions, "now": now }))
 }
 
-/// The open questions of a source or output, each with its form, and below them a contract as it stands.
-/// A contract with no question open shows as the contract alone.
+/// The open questions of a source or output, each with its form.
 pub async fn questions(lake: &Lake, person: &str, schema: &str) -> Result<String, String> {
     let open = rows(lake, person, &questions_of(schema, OPEN)).await?;
-    let contract = match contract(lake, person, schema).await? {
-        Some(contract) => render("contract.html", &json!({ "c": contract }))?,
-        None => String::new(),
-    };
-    if open.is_empty() && !contract.is_empty() {
-        return Ok(contract);
-    }
-    Ok(articles(lake, person, schema, &open, false, None).await? + &contract)
-}
-
-/// What a card's form to accept a contract is signed for.
-fn accepting(schema: &str) -> String {
-    format!("accept\u{1f}{schema}")
-}
-
-/// The contract of a source or an output as it stands, for its owner.
-pub async fn contract(lake: &Lake, person: &str, schema: &str) -> Result<Option<Value>, String> {
-    let read = format!("FROM gloss.contract({})", quoted(schema));
-    let Some(mut row) = rows(lake, person, &read).await?.into_iter().next() else {
-        return Ok(None);
-    };
-    row["schema"] = schema.into();
-    // the person by their name, as the interface named them
-    row["accepted_name"] = text(&row, "accepted_by")
-        .map(|by| by.strip_prefix("person:").unwrap_or(by).to_string())
-        .into();
-    row["token"] = token(&accepting(schema)).into();
-    Ok(Some(row))
-}
-
-/// The owner accepts a contract: `status` `active` on the schema, beside what is stated there, under their name.
-/// What is accepted is the contract's terms as they stand; the lake keeps who and when.
-async fn accept(
-    lake: &Lake,
-    person: &str,
-    schema: &str,
-    arguments: &serde_json::Map<String, Value>,
-) -> Result<String, String> {
-    let sent = arguments.get("token").and_then(Value::as_str);
-    if sent != Some(token(&accepting(schema)).as_str()) {
-        return Err("this did not come from a card of this server".to_string());
-    }
-    // what is stated on the schema as it stands, and the status beside it
-    let stated = format!(
-        "INSERT INTO \"{}\"._gloss.schema_comment SELECT json_merge_patch(coalesce(json_group_object(property, value), '{{}}'), \
-         '{{\"status\": \"active\"}}') FROM gloss.facts({}) WHERE object_name = ''",
-        schema.replace('"', "\"\""),
-        quoted(schema)
-    );
-    lake.write(person, "accepted in the card", &stated)
-        .await
-        .map_err(|e| e.message)?;
-    let contract = contract(lake, person, schema).await?;
-    render("contract.html", &json!({ "c": contract, "now": true }))
+    articles(lake, person, schema, &open, false, None).await
 }
 
 /// How many questions of a source or output no person has answered.
@@ -396,7 +345,7 @@ pub async fn answer(
         Some(table) => proposal::read(lake, person, table).await?,
         None => None,
     };
-    let form = text(row, "form").and_then(|written| form::parse(written).ok());
+    let form = stated(row, "form").and_then(|written| form::parse(written).ok());
     let assumed = form.as_ref().is_some_and(form::Form::assumes);
     let (answer, value) = match (field("do"), &table, &form) {
         ("?", _, _) => ("unknown", None),
@@ -461,7 +410,7 @@ pub async fn unreadable(lake: &Lake, person: &str, schema: &str) -> Result<Vec<S
     let mut problems = Vec::new();
     for row in &open {
         let id = text(row, "question_id").unwrap_or_default();
-        let form = text(row, "form");
+        let form = stated(row, "form");
         if let Some(problem) = form.and_then(|written| form::parse(written).err()) {
             problems.push(format!("question {id}: {problem}"));
         }
@@ -502,9 +451,6 @@ pub async fn fragment(
         argument("method").unwrap_or("GET"),
     ) {
         (Some(schema), "GET") => questions(lake, person, schema).await,
-        (Some(schema), "POST") if argument("do") == Some("accept") => {
-            accept(lake, person, schema, arguments).await
-        }
         (Some(schema), "POST") => answer(lake, person, schema, arguments).await,
         _ => Err("the card asked for something this server does not show".to_string()),
     }

@@ -17,8 +17,7 @@ pub fn limits(deadline: u64) -> Limits {
         connections: 4,
         wait: Duration::from_secs(5),
         deadline: Duration::from_secs(deadline),
-        answer_rows: 1000,
-        answer_chars: 60_000,
+        answer_chars: 45_000,
     }
 }
 

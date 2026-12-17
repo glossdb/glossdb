@@ -69,7 +69,7 @@ raise it.
 | Domains | `gloss.text_shape`; `codes` and `empty_means` (stated); `required`, `allowed_values`, `minimum`, `maximum`, `pattern` (rules) | per rule the rows that break it; marked, not removed |
 | Rules across rows or tables | a view in `<source>._checks` whose rows are what is wrong, with `rule`, `severity`, `dimension` | `checks` in the answer: the rows each finds, now and at every load |
 | What only its owner knows | a row in `<source>._gloss.question` with its `subjects`, the `evidence` and a `form`; then `ask` | `<source>._gloss.decision`; a fact that rests on it names it: `"decision": "<question id>"` |
-| The contract as it stands | `gloss.contract('<source>')`; `gloss.odcs('<source>')` | terms decided, measured and assumed, checks, open questions; `status` `active` once its owner accepted it in the card `ask` shows |
+| The contract as it stands | `gloss.contract('<source>')` | terms decided, measured and assumed, checks, open questions; `status` `active` once its owner accepted it |
 
 A column no view names yet is not in that list. So write the first version of an output's views, then read
 it: what it shows is what this output needs described.

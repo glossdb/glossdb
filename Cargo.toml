@@ -40,7 +40,7 @@ opt-level = 3
 [workspace.dependencies]
 # `preserve_order`: a JSON object keeps its authored key order, so a
 # comment reads back as it was written.
-serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth", "raw_value"] }
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json, parquet and icu (time zones) extensions. The lake extension
 # (ducklake) is DuckDB's own loadable file. No extension of ours is

@@ -131,7 +131,7 @@ the only way a schema gets it.
 
 **A read of the metadata names its schema first.** The reads on it (`gloss.facts`,
 `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`, `gloss.results`,
-`gloss.broken_views`, `gloss.contract`, `gloss.odcs`) are macros in `gloss`, one definition
+`gloss.broken_views`, `gloss.contract`) are macros in `gloss`, one definition
 each, that take the source or output. A table of the metadata is read like any other,
 `<schema>._gloss.<table>`; where the schema is a value, through the engine's `query(...)`
 (`gloss._lib.rows`). After a call the server reads the
@@ -189,7 +189,7 @@ read for the answer. A table is filled after all it depends on that is filled to
 `gloss.objects`, `gloss.columns` (never asks the engine). Facts: `gloss.facts(schema)`.
 The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`,
 `gloss.column_impact`. State: `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`,
-`gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`, `gloss.odcs`. From
+`gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`. From
 the facts up each takes its schema. The graph does not read the facts: a row view's edges
 come from its text like any view's.
 
@@ -206,7 +206,7 @@ come from its text like any view's.
 | **The graph: who depends on whom, and column by column**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over the text of each view and macro, once; `DESCRIBE` of each view; `json_serialize_plan` over the stand-ins for the columns' sources; DuckLake's record of what began and ended | `gloss_model.edge`, `gloss_model.column`, `gloss_model.column_edge`, `gloss_model.gone` and the stand-ins, in memory; the walk of a plan in Rust; `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact` |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
 | What a call makes the server do | `snapshots().changes` of the call's snapshot, the graph, the facts of the schemas it concerns | `plan/*.sql`: one plan, run once |
-| Reads for people and agents: check state, what moved, contract state, ODCS | | views |
+| Reads for people and agents: check state, what moved, contract state | | views |
 
 Every question about what depends on what is a recursive read over `gloss_model.edge`:
 what a contract rests on, what a change to a table affects, in which order to fill tables.
@@ -304,6 +304,6 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    person, and a contract: what is stated on the schema and its tables or views, which its owner accepts
    (`status` `active`, stated by a person). A source's contract says what the data is; an output's what is wanted. State is computed when asked;
    no measurement is stored. Filters are per row of one table.
-7. ODCS is for people too. The served context tells an agent to run a check's query
+7. The served context tells an agent to run a check's query
    before adding it. OpenTelemetry for logs and traces.
 8. Access control later; no partial steps now. The roles are the actor model and are not part of that; how they work is ordinary work.

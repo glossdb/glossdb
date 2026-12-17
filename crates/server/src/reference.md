@@ -35,18 +35,15 @@ things fail with a syntax error that points beside the cause and does not name i
 `unnest(...)` in a select list cannot be grouped with `GROUP BY ALL` ("Cannot group on
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
-An answer to `read` holds up to 1,000 rows of one statement and about 60,000
-characters in all. Where a statement returns more, the rest is not fetched and `cut`
-in the answer names the statement and the rows it answered: nothing is hidden without
-a word. Aggregate, filter, or page with `LIMIT` and `OFFSET` on an `ORDER BY`. One
-row that is larger by itself (a whole file from `read_text`) is cut the same way:
-read a part of it with `substr`.
+An answer to `read` has all rows of each statement. A result that is too big is an error:
+paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less: filter, aggregate, name fewer
+columns, take a part of a long text with `substr()`.
 
 A row is an object by column name, in the statement's order. A name the result has twice
 keeps both columns, the second as `<name>_1`, as the engine names it where the
 statement is read as a table. A whole number and a `DOUBLE` are JSON
 numbers; a `DECIMAL` is the engine's text, digit for digit (`"1.50"`), and so are a date,
-a time, `nan` and `inf`. A list and a struct are nested JSON.
+a time, `nan` and `inf`. A list and a struct are nested JSON, and a `JSON` value is passed on as it stands.
 
 For the tables and views of the lake and their columns with types, read
 `gloss.objects` and `gloss.columns`: each row has its `schema_name` and its `part`, and
@@ -363,7 +360,6 @@ parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). 
 | `gloss.checks('<schema>')`: every check of a source or output and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or output that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<schema>')`: how the contract of a source or an output stands. `status` is `active` where a person stated `"status": "active"` on the schema and it still stands, else `draft`; what an agent states there does not count, and a delivery never changes it. `accepted_by` is that person. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
-| `gloss.odcs('<schema>')`: the contract of a source or an output as an Open Data Contract Standard document | `schema_name, document` |
 | `gloss.open_questions('<schema>')`: the questions of a source or output nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
 | `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or output; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
 | `gloss.rejected('<source>')`: the lines of its files the newest load of each build view left out, as they stood in the file, with the engine's reason. Every load's lines are in `<source>._gloss.rejected`, by `built_snapshot_id` | `schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id` |
@@ -426,7 +422,7 @@ written out in the statement, it cannot come from a column of another read.
 
 ```sql read
 FROM gloss.facts('<source>'); FROM gloss.facts('<output>') WHERE NOT decided AND NOT measured; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
-FROM gloss.contract('<output>'); FROM gloss.odcs('<output>');
+FROM gloss.contract('<output>');
 FROM gloss.checks('<output>'); FROM gloss.broken_views('<output>'); FROM gloss.unspecified('<output>');
 FROM gloss.upstream('<output>', '<view>'); FROM gloss.downstream('<source>', '<table>');
 FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND part = '' AND object_name = '<table>';
@@ -441,8 +437,7 @@ Do not guess what only a person knows. Write a question and go on with the rest.
 it is which of two readings they mean, state the one you work with meanwhile: it shows
 as assumed. Where it is a thing of theirs you do not have (a name, a definition, a
 list of codes), there is nothing to assume: that part waits for their answer. The `ask` tool puts the open questions of one source or output
-before the person: it takes the `schema`. It also shows them how its
-contract stands, so that they can accept it.
+before the person: it takes the `schema`.
 
 ```sql
 INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)

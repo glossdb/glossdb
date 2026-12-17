@@ -58,7 +58,7 @@ list, a rule), you do not have it: that part waits for the owner's answer. Build
 | Generic tests | `required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references` on the column; `key` on the view | `filters_broken`: per rule the rows that break it |
 | Tests of your own: reconciliation, completeness | a view in `<output>._checks` whose rows are what is wrong, with `rule`, `severity`, `dimension`; first the view's rows and totals against the sources' | `checks` in the answer: the rows each finds, now and at every load |
 | A question for the owner | a row in `<output>._gloss.question`: a view as `proposal`, or a term with a `form`, your reading as its default and the counts as `evidence`; then `ask` | `<output>._gloss.decision`; a fact that rests on it names it: `"decision": "<question id>"` |
-| Sign-off | the owner's: `status` `active`, stated by a person in the card `ask` shows | `gloss.contract('<output>')`: `status` `active`, `accepted_by`; a status you state does not count |
+| Sign-off | the owner's: `status` `active`, stated by a person | `gloss.contract('<output>')`: `status` `active`, `accepted_by`; a status you state does not count |
 
 ## Stop and confirm
 

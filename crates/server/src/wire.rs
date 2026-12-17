@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use glossdb_core::Answer;
 use glossdb_engine::{Code, Error};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 /// A committed writing call: what it stored, and the state of what it touched.
@@ -22,13 +23,10 @@ pub fn answer(a: &Answer) -> Value {
     })
 }
 
-/// A reading call: the rows of each statement, and `cut` where a statement had more rows than an answer takes.
-pub fn read(read: glossdb_core::Read) -> Value {
-    if read.cut.is_empty() {
-        json!({ "results": read.results })
-    } else {
-        json!({ "results": read.results, "cut": read.cut })
-    }
+/// A reading call: all rows of each statement.
+#[derive(serde::Serialize)]
+pub struct Read {
+    pub results: Vec<Vec<Box<RawValue>>>,
 }
 
 /// The code says the caller's next move.

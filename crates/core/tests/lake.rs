@@ -171,28 +171,29 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reading_call_answers_a_caller_up_to_a_count_and_a_size_and_says_what_it_cut() {
+async fn a_result_too_big_is_an_error_and_its_pages_hold_every_row_once() {
     let l = lake();
-    let sql = "SELECT range AS k FROM range(5000); SELECT 1 AS one; SELECT repeat('x', 30000) AS t FROM range(5)";
-    let read = l
+    let all = "SELECT range AS k, repeat('x', 40) AS t FROM range(2000) ORDER BY k";
+    let e = l
         .lake
-        .read_for_caller(glossdb_engine::Caller::new(), sql)
-        .await
-        .unwrap();
-    assert_eq!(read.results[0].len(), 1000);
-    assert_eq!(read.results[1].len(), 1);
-    assert_eq!(read.results[2].len(), 1);
-    let cut: Vec<i64> = read
-        .cut
-        .iter()
-        .map(|c| c["statement"].as_i64().unwrap())
-        .collect();
-    assert_eq!(cut, [1, 3]);
-    // the server's own reads take every row
-    assert_eq!(
-        l.rows("SELECT range AS k FROM range(5000)").await.len(),
-        5000
-    );
+        .read_for_caller(glossdb_engine::Caller::new(), all)
+        .await;
+    assert_eq!(e.unwrap_err().statement, Some(1));
+    let mut seen = Vec::new();
+    for offset in (0..2000).step_by(500) {
+        let page = format!("{all} LIMIT 500 OFFSET {offset}");
+        let read = l
+            .lake
+            .read_for_caller(glossdb_engine::Caller::new(), &page)
+            .await;
+        let rows = read.unwrap().remove(0);
+        seen.extend(rows.iter().map(|r| {
+            serde_json::from_str::<glossdb_engine::Row>(r.get()).unwrap()["k"]
+                .as_i64()
+                .unwrap()
+        }));
+    }
+    assert_eq!(seen, (0..2000).collect::<Vec<i64>>());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -390,4 +391,16 @@ async fn an_init_file_takes_its_values_from_the_environment_and_closes_the_engin
         (name == "B").then(|| "b".to_string())
     });
     assert_eq!(missing.unwrap_err(), ["A", "C"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_is_sent_as_it_is_stored() {
+    let l = lake();
+    let sql = r#"SELECT '{"b": 1.50, "a": [12345678901234567890123]}'::JSON AS j, '{"a": 1}' AS t, 1.50::DECIMAL(9,2) AS d"#;
+    let caller = glossdb_engine::Caller::new();
+    let read = l.lake.read_for_caller(caller, sql).await.unwrap();
+    assert_eq!(
+        read[0][0].get(),
+        r#"{"j":{"b": 1.50, "a": [12345678901234567890123]},"t":"{\"a\": 1}","d":"1.50"}"#
+    );
 }

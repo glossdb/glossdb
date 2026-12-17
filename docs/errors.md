@@ -9,13 +9,13 @@ then; they show what agents met and did next, not this design in use.
 
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's; for a view that names something of the lake without its schema, with one fixed sentence under it; or, for a macro with the name of an engine function, that name and what to do, and `engine_error_kind` is then empty |
+| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's; for a view that names something of the lake without its schema, with one fixed sentence under it; or, for a macro with the name of an engine function, that name and what to do; or, for a result that is too big, that it is, and to paginate or read less. `engine_error_kind` is empty for the last two |
 | `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |
 | `gone` | log only | operator | nothing: the caller left |
 
-One rule of ours refuses: a view or a macro names what it reads of the lake with its schema, and a macro does not have the
+Two rules of ours refuse. A result that is too big is not sent. And a view or a macro names what it reads of the lake with its schema, and a macro does not have the
 name of an engine function (`ARCHITECTURE.md`). The agent's next move is the same as on an
 engine error, so it is no code of its own. The spike has the five codes; it has no HTTP
 interface, so the status column is a position. The engine's own kind (`QueryBinder`, `InputInvalid`)
@@ -43,7 +43,8 @@ is a field beside the code.
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
 | `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
-A reading call answers with `results`: per statement, its rows.
+A reading call answers with `results`: per statement, all its rows. A result that is too big is an
+error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less.
 
 ## 3. What became of the old refusals (December: 136 of the 291 failures were ours)
 
@@ -79,8 +80,8 @@ A reading call answers with `results`: per statement, its rows.
    (facts with who and why, what each rests on, and a `problem` where one is not
    understood), `gloss.checks('<schema>')` (each check and its query),
    `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
-   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`,
-   `gloss.odcs('<output>')`. By object: `gloss.upstream`, `gloss.downstream`,
+   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`.
+   By object: `gloss.upstream`, `gloss.downstream`,
    `gloss.column_lineage`, `gloss.column_impact`. Over the lake: `gloss.schemas`,
    `gloss.objects`, `gloss.columns`, `lake.snapshots()`.
 8. What only a person knows is a question (`<schema>._gloss.question`), asked in the

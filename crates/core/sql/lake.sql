@@ -38,7 +38,7 @@ JOIN gloss._lib.schemas p USING (schema_id);
 -- Every table, view and macro of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not
 -- a change of its rows.
 CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
-CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here;
+CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here ORDER BY schema_name, part, object_name, kind;
 -- The tables and views among them: what has rows and columns. A macro may have the full name of one.
 CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'view');
 
@@ -51,7 +51,8 @@ FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.objects o ON o.object
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
-FROM gloss_model.column c JOIN gloss._lib.here o USING (thing);
+FROM gloss_model.column c JOIN gloss._lib.here o USING (thing)
+ORDER BY schema_name, part, object_name, column_order;
 
 -- The graph (gloss_model.edge): one thing depends on another, and each row is a sentence. `<view or macro> reads
 -- <thing>`: its text names it. `<table> filled by <view>`: the newest comment on the view asks for it (`table`).

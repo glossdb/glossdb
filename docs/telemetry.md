@@ -63,7 +63,6 @@ call where a column is added to the table most views read, against 440 to 560 ms
 | `gloss.checks` of a contract | 10 ms | 54 ms |
 | `gloss.unspecified` of a contract | 332 ms | 63 ms |
 | `gloss.contract` | 392 ms | 78 ms |
-| `gloss.odcs` (a document of 140,000 characters) | 364 ms | 94 ms |
 | `gloss.broken_views` of a contract | 36 ms | 13 ms |
 | `gloss.column_lineage` of an output over six sources | 66 ms | 9 ms |
 | `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 9 ms |

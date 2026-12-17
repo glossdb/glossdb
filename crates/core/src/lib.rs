@@ -6,6 +6,7 @@
 use serde::Deserialize;
 
 use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
+use serde_json::value::RawValue;
 
 macro_rules! sql {
     ($file:literal) => {
@@ -247,45 +248,19 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
     Ok(rows)
 }
 
-/// How much of its rows a reading call answers. `None` for the server's own reads: all of them.
-pub type Most = Option<(usize, usize)>;
-
-/// The rows of a reading call, and for each statement that had more than the answer takes: its number, the rows
-/// answered, and what to do.
-pub struct Read {
-    pub results: Vec<Vec<Row>>,
-    pub cut: Vec<Row>,
-}
-
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
-/// stops a write to the lake in it. Nothing is committed and the server does nothing after it.
-fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+/// stops a write to the lake in it. Nothing is committed and the server does nothing after it. `run`: one
+/// statement and the form its rows are taken in.
+fn reading<T>(
+    s: &Session,
+    statements: &[Statement],
+    mut run: impl FnMut(&str) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
-    let (most, mut room) = most.unwrap_or((usize::MAX, usize::MAX));
-    let mut read = Read {
-        results: Vec::new(),
-        cut: Vec::new(),
-    };
+    let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
-        match s.rows_within(&statement.text, &[], most, &mut room) {
-            Ok((rows, more)) => {
-                if more {
-                    let said = [
-                        ("statement", (i + 1).into()),
-                        ("rows_answered", rows.len().into()),
-                        (
-                            "more",
-                            "there are more rows than one answer takes, or the next row alone is larger: aggregate, filter, page with LIMIT and OFFSET, or read a part of a long text with substr"
-                                .into()),
-                    ];
-                    read.cut.push(
-                        said.into_iter()
-                            .map(|(k, v): (&str, serde_json::Value)| (k.to_string(), v))
-                            .collect(),
-                    );
-                }
-                read.results.push(rows);
-            }
+        match run(&statement.text) {
+            Ok(rows) => results.push(rows),
             Err(mut e) => {
                 let _ = s.run("ROLLBACK", &[]);
                 e.statement = Some(i + 1);
@@ -298,7 +273,7 @@ fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Er
         }
     }
     s.run("ROLLBACK", &[])?;
-    Ok(read)
+    Ok(results)
 }
 
 /// What the engine stopped leaves no open transaction behind.
@@ -656,9 +631,13 @@ pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+fn read<T>(
+    s: &Session,
+    statements: &[Statement],
+    run: impl FnMut(&str) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
     let start = std::time::Instant::now();
-    let done = reading(s, statements, most);
+    let done = reading(s, statements, run);
     log(
         "read",
         "",
@@ -741,20 +720,25 @@ impl Lake {
         statements: &str,
     ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let all = self.db.read(caller, move |s| read(s, &statements, None));
-        Ok(all.await?.results)
+        self.db
+            .read(caller, move |s| {
+                read(s, &statements, |sql| s.rows(sql, &[]))
+            })
+            .await
     }
 
-    /// As `read`, for a caller: up to the rows and the size one answer takes, with what was cut named.
+    /// As `read`, for a caller: the rows as the text that is sent. A result that is too big is an error.
     pub async fn read_for_caller(
         &self,
         caller: glossdb_engine::Caller,
         statements: &str,
-    ) -> Result<Read, Error> {
+    ) -> Result<Vec<Vec<Box<RawValue>>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let most = Some((self.db.limits.answer_rows, self.db.limits.answer_chars));
+        let mut room = self.db.limits.answer_chars;
         self.db
-            .read(caller, move |s| read(s, &statements, most))
+            .read(caller, move |s| {
+                read(s, &statements, |sql| s.texts(sql, &mut room))
+            })
             .await
     }
 
