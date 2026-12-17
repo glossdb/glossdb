@@ -98,9 +98,11 @@ impl Serialize for Cell<'_> {
             },
             T::Varchar if kind.name().map_err(no)? == "JSON" => {
                 let stored = v.get::<String>().map_err(no)?.unwrap_or_default();
-                RawValue::from_string(stored)
-                    .map_err(S::Error::custom)?
-                    .serialize(to)
+                // the engine also takes NaN, Infinity and a comma at the end: such a value is its text
+                match serde_json::from_str::<&RawValue>(&stored) {
+                    Ok(json) => json.serialize(to),
+                    Err(_) => stored.serialize(to),
+                }
             }
             T::Varchar => v.get::<String>().map_err(no)?.serialize(to),
             T::List | T::Array => to.collect_seq(v.children().map_err(no)?.iter().map(Cell)),

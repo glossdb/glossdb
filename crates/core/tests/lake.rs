@@ -403,4 +403,9 @@ async fn json_is_sent_as_it_is_stored() {
         read[0][0].get(),
         r#"{"j":{"b": 1.50, "a": [12345678901234567890123]},"t":"{\"a\": 1}","d":"1.50"}"#
     );
+    // what the engine takes for JSON and JSON does not know is the engine's text, and the read stands
+    let sql = r#"SELECT '{"a": NaN}'::JSON AS j, '[1,]'::JSON AS k"#;
+    let caller = glossdb_engine::Caller::new();
+    let read = l.lake.read_for_caller(caller, sql).await.unwrap();
+    assert_eq!(read[0][0].get(), r#"{"j":"{\"a\": NaN}","k":"[1,]"}"#);
 }
