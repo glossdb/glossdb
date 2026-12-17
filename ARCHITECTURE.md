@@ -304,6 +304,6 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
    person, and a contract: what is stated on the schema and its tables or views, which its owner accepts
    (`status` `active`, stated by a person). A source's contract says what the data is; an output's what is wanted. State is computed when asked;
    no measurement is stored. Filters are per row of one table.
-7. A contract as an ODCS document was taken out on 17 December; it can be built again. The served context tells an agent to run a check's query
+7. The served context tells an agent to run a check's query
    before adding it. OpenTelemetry for logs and traces.
 8. Access control later; no partial steps now. The roles are the actor model and are not part of that; how they work is ordinary work.

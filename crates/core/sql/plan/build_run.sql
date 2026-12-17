@@ -14,11 +14,11 @@ WITH b AS (
          (SELECT list('ADD COLUMN ' || gloss._lib.ident(c.column_name) || ' ' || c.data_type ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
             AND (d.delivery = 'append' OR NOT list_contains(list_transform(coalesce(d.key, []), lambda k: lower(k)), lower(c.column_name)))
-            AND NOT EXISTS (FROM gloss._lib.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
+            AND NOT EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS added,
          -- the delivery's columns the table has already
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
-            AND EXISTS (FROM gloss._lib.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared
+            AND EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared
   FROM _gloss_build d WHERE d.delivered = getvariable('delivered'))
 SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time

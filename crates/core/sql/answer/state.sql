@@ -9,7 +9,7 @@ WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
 checked AS (SELECT schema_name, part, object_name FROM _gloss_fact WHERE property = 'check' AND column_name = '' AND object_name <> ''),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
-             FROM (SELECT schema_name, object_name, object_id FROM gloss._lib.here
+             FROM (SELECT schema_name, object_name, object_id FROM gloss.objects
                    WHERE kind = 'view' AND part = '_rows' AND schema_name IN (FROM _gloss_schema)) v
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
@@ -54,7 +54,7 @@ SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
                     FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
        || 'UNION ALL SELECT ''read'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')')
-FROM gloss._lib.here t WHERE t.kind = 'table' AND t.part = '' AND t.schema_name IN (FROM _gloss_loaded)
+FROM gloss.objects t WHERE t.kind = 'table' AND t.part = '' AND t.schema_name IN (FROM _gloss_loaded)
 UNION ALL
 -- a fact on something the call defined (a comment is a definition) whose property or value the vocabulary does not know
 SELECT 'facts_not_understood', o.schema_name,

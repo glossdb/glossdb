@@ -45,14 +45,14 @@ CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'v
 -- Their columns with types, in order. A table's are DuckLake's record; a view's are the engine's, kept in memory
 -- by the server (gloss_model.column) since the view or something it reads was last defined. A view the engine no
 -- longer accepts has none.
-CREATE VIEW gloss._lib.columns AS
+CREATE VIEW gloss.columns AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
-FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss._lib.here o ON o.object_id = c.table_id AND o.kind = 'table'
+FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.objects o ON o.object_id = c.table_id AND o.kind = 'table'
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
-FROM gloss_model.column c JOIN gloss._lib.here o USING (thing);
-CREATE VIEW gloss.columns AS FROM gloss._lib.columns ORDER BY schema_name, part, object_name, column_order;
+FROM gloss_model.column c JOIN gloss._lib.here o USING (thing)
+ORDER BY schema_name, part, object_name, column_order;
 
 -- The graph (gloss_model.edge): one thing depends on another, and each row is a sentence. `<view or macro> reads
 -- <thing>`: its text names it. `<table> filled by <view>`: the newest comment on the view asks for it (`table`).
@@ -103,7 +103,7 @@ UNION ALL
 SELECT error('the lake has no ' || CASE of_kind WHEN 'table' THEN 'table or view' ELSE coalesce(of_kind, 'table, view or macro') END || ' ' || concat_ws('.', of, nullif(of_part, ''), of_object)) WHERE NOT EXISTS (FROM t)
 UNION ALL
 SELECT error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
-WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss._lib.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));
+WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));
 
 -- Everything that depends on a thing, through everything between, with the shortest distance (1: its text names it, or
 -- it is the table the view fills). Where a table and a macro share the name: of_kind := 'table macro'. For something in a

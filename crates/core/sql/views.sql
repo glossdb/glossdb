@@ -28,7 +28,7 @@ c AS (
   UNION ALL
   SELECT n.part, n.object_name, t.column_name, t.begin_snapshot, t.value
   FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN n ON n.object_id = t.view_id WHERE t.key = 'comment'),
-has AS (SELECT part, object_name, column_name FROM gloss._lib.columns WHERE schema_name = of),
+has AS (SELECT part, object_name, column_name FROM gloss.columns WHERE schema_name = of),
 said AS (
   SELECT c.part, c.object_name, c.column_name, c.snapshot_id, c.comment
   FROM (FROM c QUALIFY row_number() OVER (PARTITION BY part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
@@ -190,7 +190,7 @@ named AS (SELECT DISTINCT o.object_name, e.in_column FROM gloss_model.column_edg
 c AS (SELECT n.object_name, n.column_name, n.kind,
              regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.object_name, f.column_name, f.property) = (n.object_name, n.column_name, 'role')) AS role
-      FROM gloss._lib.columns n WHERE n.schema_name = of AND n.part = ''
+      FROM gloss.columns n WHERE n.schema_name = of AND n.part = ''
         AND (n.kind = 'view' OR (n.object_name, n.column_name) IN (FROM named)))
 SELECT of AS schema_name, o.object_name, '' AS column_name, p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', p.property))
