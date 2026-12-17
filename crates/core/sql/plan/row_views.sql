@@ -47,16 +47,16 @@ g AS (
   GROUP BY o.schema_name, o.object_name, o.snapshot_id
   -- written when a first rule is stated; from then on it stays with its table, whatever is stated or withdrawn
   HAVING count(c.marks) > 0 OR any_value(k.marks) IS NOT NULL
-      OR EXISTS (FROM gloss.objects v WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_rows', o.object_name)))
+      OR EXISTS (FROM gloss._lib.here v WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_rows', o.object_name)))
 SELECT 'filters' AS kind, g.schema_name, '_rows' AS part, g.object_name,
        'CREATE OR REPLACE VIEW ' || gloss._lib.sql_name(g.schema_name, '_rows', g.object_name) || ' AS ' || g.body AS run
 FROM g
-WHERE coalesce((SELECT w.sql FROM gloss.objects v JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = v.object_id AND w.end_snapshot IS NULL
+WHERE coalesce((SELECT w.sql FROM gloss._lib.here v JOIN __ducklake_metadata_lake.ducklake_view w ON w.view_id = v.object_id AND w.end_snapshot IS NULL
                 WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (g.schema_name, '_rows', g.object_name)), '')
       <> json_deserialize_sql(json_serialize_sql(g.body))
 UNION ALL
 SELECT 'filters', v.schema_name, v.part, v.object_name, 'DROP VIEW ' || gloss._lib.sql_name(v.schema_name, v.part, v.object_name)
-FROM gloss.objects v
+FROM gloss._lib.here v
 WHERE v.kind = 'view' AND v.part = '_rows'
   AND v.schema_name IN (SELECT schema_name FROM _gloss_schema)
   AND NOT EXISTS (FROM gloss._lib.tables o WHERE (o.schema_name, o.part, o.object_name) = (v.schema_name, '', v.object_name));

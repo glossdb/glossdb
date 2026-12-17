@@ -59,7 +59,7 @@ call where a column is added to the table most views read, against 440 to 560 ms
 |---|---|---|
 | `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
 | `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
-| `gloss.facts` of a contract (864 facts) | 337 ms | 55 ms |
+| `gloss._lib.fact` of a contract (864 facts, what `gloss.facts` groups by table and column) | 337 ms | 55 ms |
 | `gloss.checks` of a contract | 10 ms | 54 ms |
 | `gloss.unspecified` of a contract | 332 ms | 63 ms |
 | `gloss.contract` | 392 ms | 78 ms |

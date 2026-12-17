@@ -28,7 +28,7 @@ c AS (
   UNION ALL
   SELECT n.part, n.object_name, t.column_name, t.begin_snapshot, t.value
   FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN n ON n.object_id = t.view_id WHERE t.key = 'comment'),
-has AS (SELECT part, object_name, column_name FROM gloss.columns WHERE schema_name = of),
+has AS (SELECT part, object_name, column_name FROM gloss._lib.columns WHERE schema_name = of),
 said AS (
   SELECT c.part, c.object_name, c.column_name, c.snapshot_id, c.comment
   FROM (FROM c QUALIFY row_number() OVER (PARTITION BY part, object_name, column_name ORDER BY snapshot_id DESC) = 1) c
@@ -180,8 +180,7 @@ WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
        'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(f.schema_name, f.part, f.object_name) AS sql
-FROM gloss._lib.fact(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> ''
-ORDER BY f.part, f.object_name;
+FROM gloss._lib.fact(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
 
 -- What of the model of a source or an output nobody stated yet. For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
@@ -198,7 +197,7 @@ named AS (SELECT DISTINCT o.object_name, e.in_column FROM gloss_model.column_edg
 c AS (SELECT n.object_name, n.column_name, n.kind,
              regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.object_name, f.column_name, f.property) = (n.object_name, n.column_name, 'role')) AS role
-      FROM gloss.columns n WHERE n.schema_name = of AND n.part = ''
+      FROM gloss._lib.columns n WHERE n.schema_name = of AND n.part = ''
         AND (n.kind = 'view' OR (n.object_name, n.column_name) IN (FROM named)))
 SELECT of AS schema_name, o.object_name, '' AS column_name, p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', p.property))
@@ -236,8 +235,7 @@ ORDER BY q.snapshot_id, q.rowid;
 CREATE MACRO gloss.results(of) AS TABLE
 SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
-FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL
-ORDER BY kind, part, object_name, column_name, measure;
+FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
 -- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
 -- the line as it stood in the file. Only of a build view that reads with `store_rejects = true`; without it a
@@ -305,7 +303,7 @@ typed AS (
                  WHEN column_type LIKE 'date%' THEN 'date' WHEN column_type LIKE 'time%' THEN 'time'
                  WHEN regexp_matches(column_type, '^(u?(tiny|small|big|huge)?int|integer)') THEN 'integer'
                  WHEN regexp_matches(column_type, '^(double|float|decimal|real|numeric)') THEN 'number' ELSE 'string' END AS logical
-  FROM gloss.columns WHERE schema_name = of),
+  FROM gloss._lib.columns WHERE schema_name = of),
 -- The standard takes a pattern on a text, limits as numbers on a number and as texts on a date or time; a unit is no property of its own.
 col AS (
   SELECT c.schema_name, c.object_name, list(json_merge_patch('{}', json_object(

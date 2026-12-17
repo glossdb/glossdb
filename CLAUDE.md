@@ -39,8 +39,8 @@ inside it and the data engineering the product carries, and commits locally.
 ## The design's rules
 
 1. Nothing wrong with the data or with what was stated is refused: it shows red. Only the engine's error stops
-   a call, and one rule (16 December): a view or macro names what it reads of the lake with its schema, and a macro has
-   no name of an engine function.
+   a call, and two rules: a view or macro names what it reads of the lake with its schema, and a macro has
+   no name of an engine function (16 December); a result that is too big is not sent (17 December).
 2. No measurement is stored. State is computed when read, now or `AT (VERSION => n)`. Stored is the outcome of a load.
 3. What DuckLake knows is read from DuckLake. What a statement is, reads and writes comes from the engine's parser and
    plan and the lake's record, not from rules on its text.

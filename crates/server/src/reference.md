@@ -36,7 +36,7 @@ things fail with a syntax error that points beside the cause and does not name i
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
 An answer to `read` has all rows of each statement. A result that is too big is an error:
-paginate with `ORDER BY`, `LIMIT` and `OFFSET`. The reads of `gloss` are ordered already.
+paginate with `ORDER BY`, `LIMIT` and `OFFSET`.
 
 A row is an object by column name, in the statement's order. A name the result has twice
 keeps both columns, the second as `<name>_1`, as the engine names it where the
