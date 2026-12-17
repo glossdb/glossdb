@@ -6,7 +6,6 @@
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
 -- anything else stated, a question asked or decided: nothing.
 WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
-checked AS (SELECT schema_name, part, object_name FROM _gloss_fact WHERE property = 'check' AND column_name = '' AND object_name <> ''),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              FROM (SELECT schema_name, object_name, object_id FROM gloss.objects
@@ -14,11 +13,10 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')))
-SELECT 'checks' AS list, concat_ws('.', c.schema_name, nullif(c.part, ''), c.object_name) AS name,
-       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(c.schema_name, c.part, c.object_name) AS run
-FROM checked c
-WHERE EXISTS (FROM _gloss_reached r WHERE r.kind = 'view' AND (r.schema_name, r.part, r.object_name) = (c.schema_name, c.part, c.object_name)
-              AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined)))
+SELECT 'checks' AS list, concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name) AS name,
+       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run
+FROM _gloss_reached r
+WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.

@@ -18,7 +18,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('status', 'VARCHAR', 'on a contract: active once its owner accepted it. It counts where a person wrote it; without it a contract is a draft'),
   ('usage', 'VARCHAR', 'how a contract is meant to be used'), ('limitations', 'VARCHAR', 'what a contract does not cover, in words that hold after the next delivery: a count is a rule or a check'),
   ('sla', 'OBJECT', 'how fresh a contract is kept'), ('source', 'OBJECT', 'where a source''s files are and what a delivery is: full, patch or append'),
-  ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view: its rows break this rule; rule, severity and the dimension of quality it measures'),
+  ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view in _checks, whose rows break this rule: rule, severity and the dimension of quality it measures'),
   ('decision', 'VARCHAR', 'the decision of a person a fact rests on'),
   ('required', 'BOOLEAN|OBJECT', 'filter: a value is there; or {"when": {"column": c, "is": v}}'),
   ('allowed_values', 'ARRAY', 'filter: the values a column may take'),

@@ -261,8 +261,8 @@ that the limit is right. A date is not a code: do not list its values as allowed
 
 ## 5. A check
 
-A check is a view in `_checks` whose rows are what is wrong, with a `check` comment. Run
-its query in a `read` before you add it.
+A check is a view in `_checks`; its rows are what is wrong. Its `check` comment states the rule
+in words, how severe a break is and what it measures. Run its query in a `read` before you add it.
 
 One check is one rule on one table or one view of an output. The same rule on a second table is a
 second check: each is red or green by itself, counts by itself in the contract's state,

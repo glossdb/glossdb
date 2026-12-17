@@ -69,7 +69,7 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
    the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
    `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row
    view, `<schema>._rows.<table>`, with the filters each row breaks.
-4. A check is a view in `_checks` with a `check` comment; its rows are what is wrong.
+4. A check is a view in `_checks`; its rows are what is wrong.
    Run its query before you add it.
 5. A load is asked for with `INSERT INTO <source>._gloss.load`. Changing a build view rebuilds its
    table at once.

@@ -15,10 +15,16 @@ fn number(rows: &[Row], key: &str, name: &str, value: &str) -> Option<i64> {
 async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_adds_them() {
     let l = lake();
     l.source().await;
-    let answer = l.write("agent:a", "v is needed", "
+    let answer = l
+        .write(
+            "agent:a",
+            "v is needed",
+            "
         COMMENT ON COLUMN s.t.v IS '{\"required\": true}';
-        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL;
-        COMMENT ON VIEW s._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+        CREATE VIEW s._checks.v_missing AS SELECT k FROM s.t WHERE v IS NULL",
+        )
+        .await
+        .unwrap();
     let state = &answer.state_after_call;
     assert_eq!(
         number(&state.checks, "check", "v_missing", "rows_found"),
@@ -94,11 +100,16 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
 async fn a_dropped_column_shows_every_view_above_it_as_broken_and_the_alarm_names_them() {
     let l = lake();
     l.source().await;
-    l.write("agent:a", "an output and a check on it", "
+    l.write(
+        "agent:a",
+        "an output and a check on it",
+        "
         CREATE SCHEMA c; CREATE SCHEMA c._checks;
         CREATE VIEW c.out AS SELECT k, v FROM s.t;
-        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.out WHERE v IS NULL;
-        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"minor\"}}'").await.unwrap();
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.out WHERE v IS NULL",
+    )
+    .await
+    .unwrap();
     let answer = l
         .write(
             "agent:a",
@@ -250,9 +261,8 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
         .await
         .unwrap();
     assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.checks('s') WHERE object_name = 'v_missing'")
-            .await[0]["n"],
-        1
+        l.rows("SELECT rule FROM gloss.checks('s')").await[0]["rule"],
+        "r"
     );
     assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
@@ -650,10 +660,16 @@ async fn a_check_runs_when_rows_below_it_changed_and_not_for_a_fact_or_an_unchan
     let l = lake();
     l.source().await;
     l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
-    let made = l.write("agent:a", "an output and a check on it", "
+    let made = l
+        .write(
+            "agent:a",
+            "an output and a check on it",
+            "
         CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, v FROM s.t;
-        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL;
-        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL",
+        )
+        .await
+        .unwrap();
     assert_eq!(
         number(
             &made.state_after_call.checks,
@@ -704,11 +720,16 @@ async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_r
     let l = lake();
     l.source().await;
     l.load("k,n,v\n1,a,0.2\n2,b,\n").await;
-    l.write("agent:a", "an output with a filter and a check", "
+    l.write(
+        "agent:a",
+        "an output with a filter and a check",
+        "
         CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c.o AS SELECT k, v FROM s.t;
         COMMENT ON COLUMN c.o.v IS '{\"required\": true}';
-        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL;
-        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'").await.unwrap();
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.o WHERE v IS NULL",
+    )
+    .await
+    .unwrap();
     // the same rows under a new definition: what was broken is still said
     let same = l
         .write(
@@ -950,12 +971,17 @@ async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_server
 async fn a_check_through_a_macro_follows_the_table_and_the_macro() {
     let l = lake();
     l.source().await;
-    l.write("agent:a", "a check through two macros", "
+    l.write(
+        "agent:a",
+        "a check through two macros",
+        "
         CREATE SCHEMA c; CREATE SCHEMA c._checks;
         CREATE MACRO c.inner_rows() AS TABLE SELECT k, v FROM s.t;
         CREATE MACRO c.found() AS TABLE SELECT k FROM c.inner_rows() WHERE v IS NULL;
-        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.found();
-        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"minor\"}}'").await.unwrap();
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.found()",
+    )
+    .await
+    .unwrap();
     for change in [
         "UPDATE s.t SET v = NULL",
         "CREATE OR REPLACE MACRO c.inner_rows() AS TABLE SELECT k, v FROM s.t WHERE k IS NOT NULL",
