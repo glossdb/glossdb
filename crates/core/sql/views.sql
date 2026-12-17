@@ -37,9 +37,9 @@ said AS (
   UNION ALL
   SELECT '', '', '', snapshot_id, comment::VARCHAR FROM (FROM gloss._lib.rows(of, 'schema_comment') ORDER BY snapshot_id DESC, rowid DESC LIMIT 1)),
 f AS (
-  SELECT of AS schema_name, s.part, s.object_name, s.column_name, k.key AS property, k.value, s.snapshot_id, w.author, w.commit_message AS reason
-  FROM said s JOIN __ducklake_metadata_lake.ducklake_snapshot_changes w USING (snapshot_id),
-       json_each(CASE WHEN s.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(s.comment)), '') = 'OBJECT' THEN s.comment ELSE json_object('description', s.comment) END) k),
+  SELECT of AS schema_name, s.part, s.object_name, s.column_name, k.key AS property, k.value, s.comment, s.snapshot_id, w.author, w.commit_message AS reason
+  FROM (SELECT * REPLACE (CASE WHEN coalesce(TRY(json_type(comment)), '') = 'OBJECT' THEN comment::JSON ELSE json_object('description', comment) END AS comment)
+        FROM said WHERE comment IS NOT NULL) s JOIN __ducklake_metadata_lake.ducklake_snapshot_changes w USING (snapshot_id), json_each(s.comment) k),
 -- the questions a person decided that asked about a term, not about a table to look at
 given AS (
   SELECT q.question_id, any_value(q.subjects) AS subjects
@@ -71,7 +71,7 @@ LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabula
 -- The same for an agent or a person: one row per schema, table, view or column, with all that is stated on it. Who, why
 -- and whether a person decided it belong to the whole comment; `measured` names the properties the lake watches.
 CREATE MACRO gloss.facts(of) AS TABLE
-SELECT schema_name, part, object_name, column_name, json_group_object(property, value) AS facts, any_value(decided) AS decided,
+SELECT schema_name, part, object_name, column_name, any_value(comment) AS facts, any_value(decided) AS decided,
        list(property) FILTER (measured) AS measured, list(property || ': ' || problem) FILTER (problem IS NOT NULL) AS problem,
        any_value(snapshot_id) AS snapshot_id, any_value(author) AS author, any_value(reason) AS reason
 FROM gloss._lib.fact(of) GROUP BY ALL ORDER BY part, object_name, column_name;

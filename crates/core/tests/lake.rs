@@ -186,7 +186,12 @@ async fn a_result_too_big_is_an_error_and_its_pages_hold_every_row_once() {
             .lake
             .read_for_caller(glossdb_engine::Caller::new(), &page)
             .await;
-        seen.extend(read.unwrap()[0].iter().map(|r| r["k"].as_i64().unwrap()));
+        let rows = read.unwrap().remove(0);
+        seen.extend(rows.iter().map(|r| {
+            serde_json::from_str::<glossdb_engine::Row>(r.get()).unwrap()["k"]
+                .as_i64()
+                .unwrap()
+        }));
     }
     assert_eq!(seen, (0..2000).collect::<Vec<i64>>());
 }

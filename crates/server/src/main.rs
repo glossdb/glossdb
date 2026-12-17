@@ -133,7 +133,7 @@ async fn serve(flags: Flags) -> Result<(), Box<dyn std::error::Error + Send + Sy
         connections: 64,
         wait: Duration::from_secs(30),
         deadline: Duration::from_secs(600),
-        answer_chars: 45_000, // Claude Code shows the agent only the beginning of a result over 50,000
+        answer_chars: 45_000, // the least a client shows whole: Claude Code, up to 50,000
     };
     let lake = Arc::new(
         Lake::open(&flags.start, limits)

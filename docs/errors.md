@@ -9,7 +9,7 @@ then; they show what agents met and did next, not this design in use.
 
 | Code | HTTP | Who meets it | What they do next |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's; for a view that names something of the lake without its schema, with one fixed sentence under it; or, for a macro with the name of an engine function, that name and what to do; or, for a result that is too big, that it is and to paginate. `engine_error_kind` is empty for the last two |
+| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's; for a view that names something of the lake without its schema, with one fixed sentence under it; or, for a macro with the name of an engine function, that name and what to do; or, for a result that is too big, that it is, and to paginate or read less. `engine_error_kind` is empty for the last two |
 | `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
 | `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
 | `internal` | 500 | operator | reads the log |
@@ -44,7 +44,7 @@ is a field beside the code.
 | `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
 A reading call answers with `results`: per statement, all its rows. A result that is too big is an
-error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`.
+error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less.
 
 ## 3. What became of the old refusals (December: 136 of the 291 failures were ours)
 

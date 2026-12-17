@@ -13,6 +13,7 @@ use duckdb_neo::instance::{AttachBuilder, Instance, InstanceBuilder};
 use duckdb_neo::vector::Unknown;
 use duckdb_neo::{Parameters, QueryParameter};
 use serde::de::DeserializeOwned;
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -175,19 +176,38 @@ impl Session {
 
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
-        let mut all = usize::MAX;
-        self.rows_within(sql, params, &mut all)
+        let mut rows = Vec::new();
+        self.each_row(sql, params, |row| {
+            rows.push(row);
+            Ok(())
+        })?;
+        Ok(rows)
     }
 
-    /// As `rows`, within `room` characters of JSON; `room` is what is left of it after. A bigger result is an error.
-    pub fn rows_within(
+    /// As `rows`, each as the text that is sent. `room`: the characters there are for it, and what is left after.
+    /// It stops at the first row that does not fit.
+    pub fn texts(&self, sql: &str, room: &mut usize) -> Result<Vec<Box<RawValue>>, Error> {
+        let mut rows = Vec::new();
+        self.each_row(sql, &[], |row| {
+            let text = to_raw_value(&row).map_err(|e| Error::new(Code::Internal, e.to_string()))?;
+            // with the comma after it
+            let size = text.get().chars().count() + 1;
+            *room = room
+                .checked_sub(size)
+                .ok_or_else(|| Error::new(Code::Statement, TOO_BIG))?;
+            rows.push(text);
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    fn each_row(
         &self,
         sql: &str,
         params: Params,
-        room: &mut usize,
-    ) -> Result<Vec<Row>, Error> {
+        mut take: impl FnMut(Row) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut result = self.query(sql, params)?;
-        let mut rows = Vec::new();
         while let Some(chunk) = result.next_chunk()? {
             let names: Vec<String> = result
                 .schema()?
@@ -204,20 +224,10 @@ impl Session {
                 let row = cells
                     .map(|(n, c)| Ok((n.clone(), json(&c.get_value_slow(row)?)?)))
                     .collect::<Result<Row, Error>>()?;
-                if *room < usize::MAX {
-                    let size = serde_json::to_string(&row).map_or(0, |s| s.len() + 1);
-                    if size > *room {
-                        return Err(Error::new(
-                            Code::Statement,
-                            "the result is too big: paginate with ORDER BY, LIMIT and OFFSET",
-                        ));
-                    }
-                    *room -= size;
-                }
-                rows.push(row);
+                take(row)?;
             }
         }
-        Ok(rows)
+        Ok(())
     }
 
     /// The one typed read: every row into `T` by column name. A row that does not fit is an error.
@@ -248,6 +258,8 @@ impl Session {
     }
 }
 
+const TOO_BIG: &str = "the result is too big: paginate with ORDER BY, LIMIT and OFFSET, or read less: filter, aggregate, name fewer columns, take a part of a long text with substr()";
+
 /// How much the process takes on.
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -256,7 +268,7 @@ pub struct Limits {
     /// How long a call waits for a connection before it is answered `busy`.
     pub wait: Duration,
     pub deadline: Duration,
-    /// The characters a reading call answers to its caller, all its rows as JSON. A longer answer is an error.
+    /// The characters of all rows a reading call sends to its caller. A bigger result is an error.
     pub answer_chars: usize,
 }
 

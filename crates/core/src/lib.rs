@@ -6,6 +6,7 @@
 use serde::Deserialize;
 
 use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
+use serde_json::value::RawValue;
 
 macro_rules! sql {
     ($file:literal) => {
@@ -248,13 +249,17 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
 }
 
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
-/// stops a write to the lake in it. Nothing is committed and the server does nothing after it. `room`: the
-/// characters all its rows may take.
-fn reading(s: &Session, statements: &[Statement], mut room: usize) -> Result<Vec<Vec<Row>>, Error> {
+/// stops a write to the lake in it. Nothing is committed and the server does nothing after it. `run`: one
+/// statement and the form its rows are taken in.
+fn reading<T>(
+    s: &Session,
+    statements: &[Statement],
+    mut run: impl FnMut(&str) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
-        match s.rows_within(&statement.text, &[], &mut room) {
+        match run(&statement.text) {
             Ok(rows) => results.push(rows),
             Err(mut e) => {
                 let _ = s.run("ROLLBACK", &[]);
@@ -626,9 +631,13 @@ pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[Statement], room: usize) -> Result<Vec<Vec<Row>>, Error> {
+fn read<T>(
+    s: &Session,
+    statements: &[Statement],
+    run: impl FnMut(&str) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
     let start = std::time::Instant::now();
-    let done = reading(s, statements, room);
+    let done = reading(s, statements, run);
     log(
         "read",
         "",
@@ -712,20 +721,24 @@ impl Lake {
     ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
         self.db
-            .read(caller, move |s| read(s, &statements, usize::MAX))
+            .read(caller, move |s| {
+                read(s, &statements, |sql| s.rows(sql, &[]))
+            })
             .await
     }
 
-    /// As `read`, for a caller: a result that is too big is an error.
+    /// As `read`, for a caller: the rows as the text that is sent. A result that is too big is an error.
     pub async fn read_for_caller(
         &self,
         caller: glossdb_engine::Caller,
         statements: &str,
-    ) -> Result<Vec<Vec<Row>>, Error> {
+    ) -> Result<Vec<Vec<Box<RawValue>>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let room = self.db.limits.answer_chars;
+        let mut room = self.db.limits.answer_chars;
         self.db
-            .read(caller, move |s| read(s, &statements, room))
+            .read(caller, move |s| {
+                read(s, &statements, |sql| s.texts(sql, &mut room))
+            })
             .await
     }
 

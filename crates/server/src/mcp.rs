@@ -48,7 +48,7 @@ fn sql_tools() -> Vec<Tool> {
         "Run DuckDB SQL that reads the lake. The statements run in one read-only transaction: a \
          temporary table works, a change to the lake is stopped by the engine, nothing is stored. \
          The answer is `{results}`: all rows of each statement. A result that is too big is an \
-         error: paginate with `ORDER BY`, `LIMIT` and `OFFSET`. A table, a view or a check as of an \
+         error: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less. A table, a view or a check as of an \
          earlier snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)`. A failed call \
          answers `{code, engine_error_kind, message, statement_number}`.",
         object(serde_json::json!({
@@ -366,7 +366,9 @@ impl ServerHandler for LakeMcp {
                 .read_for_caller(glossdb_engine::Caller::new(), statements)
                 .await
             {
-                Ok(results) => done(wire::read(&results)),
+                Ok(results) => {
+                    CallToolResult::success(vec![ContentBlock::json(wire::Read { results })?])
+                }
                 Err(e) => failed(&e),
             },
             "write" => {
