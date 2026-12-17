@@ -140,7 +140,9 @@ async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
          CREATE SCHEMA c;
          CREATE VIEW c.two AS SELECT t.k, t.v AS tv, u.v AS uv FROM s.t t JOIN s.u u ON u.k = t.k;
          CREATE VIEW c.other AS SELECT t.k, u.v FROM s.t t JOIN s.u u ON u.k = t.k;
-         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0",
+         CREATE VIEW c.filtered AS SELECT k FROM s.t WHERE v > 0;
+         CREATE MACRO c.over(x) AS TABLE SELECT k FROM s.t WHERE v > x; CREATE VIEW c.through AS FROM c.over(0);
+         CREATE VIEW c.above AS FROM c.two",
     )
     .await
     .unwrap();
@@ -157,8 +159,9 @@ async fn a_dropped_column_is_matched_by_its_table_not_by_its_name() {
         .iter()
         .map(|r| r["object_name"].as_str().unwrap().to_string())
         .collect();
-    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is
-    assert_eq!(named, ["filtered", "two"]);
+    // `other` reads s.t and a column `v`, but of s.u: it is not named. A column used only in a filter is, also in a macro;
+    // `above` reads a view that is broken and names nothing that is gone
+    assert_eq!(named, ["filtered", "through", "two"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -265,9 +268,10 @@ async fn a_name_of_a_with_clause_is_not_something_a_view_reads() {
     )
     .await
     .unwrap();
-    let read = l.rows("SELECT schema_name AS in_schema, object_name AS in_object FROM gloss.upstream('c', 'o')").await;
-    assert_eq!(read.len(), 1, "{read:?}");
-    assert_eq!(read[0]["in_object"], "t");
+    let read = l.rows("SELECT schema_name AS in_schema, object_name AS in_object FROM gloss.upstream('c', 'o') ORDER BY distance").await;
+    // the source's table, and the view that fills it
+    let read: Vec<_> = read.iter().map(|r| &r["in_object"]).collect();
+    assert_eq!(read, ["t", "t"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -591,84 +595,48 @@ async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_creates_something_and_cannot_be_read_does_not_enter_the_lake() {
+async fn a_view_as_long_or_as_deep_as_the_engine_takes_is_followed_without_ending_the_process() {
     let l = lake();
     l.source().await;
-    // the engine takes this view; polyglot does not read its statement
-    let refused = l
-        .write(
-            "agent:a",
-            "an output",
-            "CREATE SCHEMA c; CREATE VIEW c.u AS SELECT k FROM s.t WHERE k IN (FROM s.t SELECT k)",
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert_eq!(refused.statement, Some(2));
-    assert!(refused.engine.is_none());
-    // nothing of the call is in the lake
-    assert!(
-        l.rows("FROM gloss.schemas WHERE schema_name = 'c'")
-            .await
-            .is_empty()
+    let chain = vec!["SELECT k, n FROM s.t"; 1000].join(" UNION ALL ");
+    // at 900 DuckLake's CREATE VIEW ends the process on macOS, whose threads the engine starts have 512 KiB of stack
+    let sum = vec!["k"; 400].join(" + ");
+    let nested = format!(
+        "{}SELECT k FROM s.t{}",
+        "SELECT * FROM (".repeat(400),
+        ")".repeat(400)
     );
-    // the same holds for a table: what creates something enters only when it is read
-    let refused = l
-        .write(
-            "agent:a",
-            "a table",
-            "CREATE SCHEMA c; CREATE TABLE c.p AS FROM s.t",
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert!(refused.engine.is_none());
-    // written so that it is read, it enters
+    l.write("agent:a", "long and deep", &format!(
+        "CREATE SCHEMA c; CREATE VIEW c.chain AS {chain}; CREATE VIEW c.sum AS SELECT {sum} AS k FROM s.t; CREATE VIEW c.nested AS {nested}"
+    )).await.unwrap();
+    for view in ["chain", "sum", "nested"] {
+        let from = l
+            .rows(&format!(
+                "SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', '{view}') WHERE basis = 'value' AND column_name = 'k'"
+            ))
+            .await;
+        assert_eq!((from.len(), &from[0]["f"]), (1, &"t.k".into()), "{view}");
+    }
+    // so deep that the door does not see its query: the name without a schema is said where the view is followed
     l.write(
         "agent:a",
-        "a table",
-        "CREATE SCHEMA c; CREATE TABLE c.p AS SELECT * FROM s.t",
+        "a short name",
+        &format!(
+            "CREATE TABLE c.u AS SELECT 1 AS k; CREATE VIEW c.short AS SELECT {sum} AS k FROM u"
+        ),
     )
     .await
     .unwrap();
-    // what the engine itself refuses is answered with the engine's error
-    let engine = l
-        .write("agent:a", "a mistake", "CREATE TABLE c.q AS FROM s.nowhere")
-        .await
-        .unwrap_err();
-    assert!(engine.engine.is_some());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_view_over_a_long_chain_is_read_and_one_too_deep_is_refused_without_ending_the_process() {
-    let l = lake();
-    l.source().await;
-    let chain = |branches: usize| {
-        format!(
-            "CREATE VIEW c.v{branches} AS {}",
-            vec!["SELECT k, n FROM s.t"; branches].join(" UNION ALL ")
-        )
-    };
-    l.write("agent:a", "a contract", "CREATE SCHEMA c")
-        .await
-        .unwrap();
-    // 200 branches ended the process when polyglot ran on the thread of the call
-    l.write("agent:a", "a long chain", &chain(200))
-        .await
-        .unwrap();
-    let read = l
-        .rows("SELECT count(*) AS columns FROM gloss.columns WHERE (schema_name, object_name) = ('c', 'v200')")
+    let said = l
+        .rows("SELECT in_column FROM gloss.column_lineage('c', 'short') WHERE basis = 'not read'")
         .await;
-    assert_eq!(read[0]["columns"], 2);
-    // deeper than polyglot reads: its own guard answers, and the view does not enter
-    let refused = l
-        .write("agent:a", "too deep", &chain(1000))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, Code::Statement);
-    assert!(refused.engine.is_none());
-    // the process is still there
-    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
+    assert!(
+        said[0]["in_column"]
+            .as_str()
+            .unwrap()
+            .contains("Table with name u does not exist"),
+        "{said:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1036,4 +1004,225 @@ async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_server
         .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["said"], "second");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_through_a_macro_follows_the_table_and_the_macro() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "a check through two macros", "
+        CREATE SCHEMA c; CREATE SCHEMA c._checks;
+        CREATE MACRO c.inner_rows() AS TABLE SELECT k, v FROM s.t;
+        CREATE MACRO c.found() AS TABLE SELECT k FROM c.inner_rows() WHERE v IS NULL;
+        CREATE VIEW c._checks.v_missing AS SELECT k FROM c.found();
+        COMMENT ON VIEW c._checks.v_missing IS '{\"check\": {\"rule\": \"r\", \"severity\": \"minor\"}}'").await.unwrap();
+    for change in [
+        "UPDATE s.t SET v = NULL",
+        "CREATE OR REPLACE MACRO c.inner_rows() AS TABLE SELECT k, v FROM s.t WHERE k IS NOT NULL",
+    ] {
+        let state = l
+            .write("agent:a", "a change", change)
+            .await
+            .unwrap()
+            .state_after_call;
+        assert_eq!(state.checks.len(), 1, "{change}");
+    }
+    let state = l
+        .write("agent:a", "gone", "DROP MACRO TABLE c.inner_rows")
+        .await
+        .unwrap()
+        .state_after_call;
+    assert_eq!(state.views_broken[0]["view"], "c._checks.v_missing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_that_reads_another_through_a_macro_is_filled_after_it() {
+    let l = lake();
+    l.source().await;
+    // the reader comes first by name, and the macro has the name of the table it feeds
+    l.write(
+        "agent:a",
+        "two tables, one from the other",
+        "
+        CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE VIEW c._build.z AS SELECT k FROM s.t;
+        COMMENT ON VIEW c._build.z IS '{\"table\": [\"c\", \"z\"], \"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    l.write("agent:a", "the other", "
+        CREATE MACRO c.a() AS TABLE SELECT k FROM c.z; CREATE VIEW c._build.a AS SELECT k FROM c.a();
+        COMMENT ON VIEW c._build.a IS '{\"table\": [\"c\", \"a\"], \"key\": [\"k\"]}'").await.unwrap();
+    l.write(
+        "agent:a",
+        "a row less",
+        "DELETE FROM s.t WHERE k = (SELECT min(k) FROM s.t)",
+    )
+    .await
+    .unwrap();
+    let left = l.rows("SELECT (SELECT count(*) FROM s.t) AS t, (SELECT count(*) FROM c.z) AS z, (SELECT count(*) FROM c.a) AS a").await;
+    assert!(
+        left[0]["t"] == left[0]["z"] && left[0]["t"] == left[0]["a"],
+        "{left:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_schema_shows_the_views_of_others_above_it_as_broken() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "views on a source, one of its parts and an output",
+        "CREATE SCHEMA c; CREATE VIEW c.above AS SELECT k FROM S.T; CREATE VIEW c.further AS FROM c.above;
+         CREATE VIEW s._build.step AS SELECT 1 AS one; CREATE VIEW c.step AS FROM s._build.step;
+         CREATE VIEW c.alone AS SELECT 1 AS one",
+    )
+    .await
+    .unwrap();
+    for (dropped, above) in [
+        ("s._build", vec!["c.step"]),
+        ("s", vec!["c.above", "c.further"]),
+    ] {
+        let statement = format!("DROP SCHEMA {dropped} CASCADE");
+        let said = l.write("agent:a", "gone", &statement).await.unwrap();
+        let broken = said.state_after_call.views_broken;
+        let broken: Vec<_> = broken.iter().map(|v| &v["view"]).collect();
+        assert_eq!(broken, above);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_in_the_graph_is_a_name_and_its_kind() {
+    let l = lake();
+    // one name three times, each read by a view
+    l.write("agent:a", "names", "
+        CREATE SCHEMA b; CREATE TABLE b.t AS SELECT 4 AS k; CREATE MACRO b.t() AS 1; CREATE MACRO b.t() AS TABLE SELECT 3 AS k;
+        CREATE VIEW b.of_value AS SELECT b.t() AS x; CREATE VIEW b.of_macro AS SELECT k FROM b.t(); CREATE VIEW b.of_table AS SELECT k FROM b.t").await.unwrap();
+    for (kind, above) in [
+        ("scalar macro", "of_value"),
+        ("table macro", "of_macro"),
+        ("table", "of_table"),
+    ] {
+        let found = l
+            .rows(&format!(
+                "FROM gloss.downstream('b', 't', of_kind := '{kind}')"
+            ))
+            .await;
+        assert_eq!(
+            (found.len(), &found[0]["object_name"]),
+            (1, &above.into()),
+            "{kind}"
+        );
+    }
+    // a name that went is still named, without a kind, and is the same thing when it is there again
+    let named =
+        "SELECT object_name, kind FROM gloss.upstream('b', 'of_macro') WHERE object_name = 't'";
+    l.write("agent:a", "gone", "DROP MACRO TABLE b.t")
+        .await
+        .unwrap();
+    assert_eq!(l.rows(named).await[0]["kind"], serde_json::Value::Null);
+    l.write(
+        "agent:a",
+        "again",
+        "CREATE MACRO b.t() AS TABLE SELECT 5 AS k",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(named).await[0]["kind"], "table macro");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_or_macro_names_everything_of_the_lake_with_its_schema() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "names",
+        "
+        CREATE SCHEMA c; CREATE TABLE c.t AS SELECT 'a' AS k; CREATE MACRO c.f(x) AS x || '!'",
+    )
+    .await
+    .unwrap();
+    for refused in [
+        "CREATE VIEW c.v AS SELECT k FROM t",
+        "CREATE VIEW c.v AS SELECT f(k) AS k FROM c.t",
+        "CREATE VIEW c.v AS SELECT k.f() AS k FROM c.t",
+        "CREATE MACRO c.g() AS TABLE SELECT k FROM t",
+        "CREATE MACRO c.g(x) AS f(x)",
+        // the views beside it that call the engine's function would call the macro
+        "CREATE MACRO c.upper(x) AS x",
+    ] {
+        let said = l
+            .write("agent:a", "a name", &format!("SELECT 1; {refused}"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (said.code, said.statement),
+            (Code::Statement, Some(2)),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        l.rows("FROM gloss.objects WHERE (schema_name, part) = ('c', '')")
+            .await
+            .len(),
+        2
+    );
+    // names the query gives itself and the engine's functions are no names of the lake
+    l.write(
+        "agent:a",
+        "full names",
+        "CREATE VIEW c.v AS WITH t AS (SELECT k FROM c.t) SELECT c.f(k.upper()) AS k FROM t",
+    )
+    .await
+    .unwrap();
+    let read = l
+        .rows("SELECT object_name FROM gloss.upstream('c', 'v') ORDER BY ALL")
+        .await;
+    let read: Vec<_> = read.iter().map(|r| &r["object_name"]).collect();
+    assert_eq!(read, ["f", "t"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_is_not_replaced_by_one_that_reads_itself() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "two views",
+        "CREATE SCHEMA c; CREATE VIEW c.a AS SELECT k FROM s.t; CREATE VIEW c.b AS SELECT k FROM c.a",
+    )
+    .await
+    .unwrap();
+    let before = l.rows("FROM c.b").await;
+    for circle in ["c.a", "c.b"] {
+        let replace = format!("CREATE OR REPLACE VIEW c.a AS SELECT k FROM {circle}");
+        let said = l.write("agent:a", "a circle", &replace).await.unwrap_err();
+        assert_eq!(said.code, Code::Statement, "{circle}");
+    }
+    assert_eq!(l.rows("FROM c.b").await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_asked_for_in_another_case_is_filled_again() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a table",
+        "
+        CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE VIEW c._build.f AS SELECT k FROM s.t;
+        COMMENT ON VIEW c._build.f IS '{\"table\": [\"C\", \"F\"], \"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    let said = l
+        .write("agent:a", "fewer rows", "DELETE FROM s.t")
+        .await
+        .unwrap();
+    assert!(
+        said.failed_after_call.is_empty(),
+        "{:?}",
+        said.failed_after_call
+    );
+    assert_eq!(l.rows("SELECT count(*) AS n FROM c.f").await[0]["n"], 0);
 }

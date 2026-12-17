@@ -5,7 +5,7 @@
 -- match. The engine's error on the `MERGE` is the load's outcome, and it names the table and the column.
 WITH b AS (
   SELECT d.*, gloss._lib.sql_name(schema_name, part, object_name) AS v, gloss._lib.sql_name(target[1], target[2], target[3]) AS t,
-         EXISTS (FROM gloss.objects o WHERE [o.schema_name, o.part, o.object_name] = d.target) AS there,
+         EXISTS (FROM gloss._lib.tables o WHERE [o.schema_name, o.part, o.object_name] = d.target) AS there,
          -- an empty part of a key is a value: such a row is matched, not added again at each delivery
          list_transform(key, lambda k: gloss._lib.ident(target[3]) || '.' || gloss._lib.ident(k) || ' IS NOT DISTINCT FROM _gloss_in.' || gloss._lib.ident(k)).list_aggr('string_agg', ' AND ') AS match,
          -- the delivery's columns beside the key, and those of them the table does not have yet

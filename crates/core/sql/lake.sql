@@ -12,26 +12,35 @@ CREATE MACRO gloss._lib.sql_name(s, p, o) AS
 CREATE MACRO gloss._lib.lit(x) AS '''' || replace(x, '''', '''''') || '''';
 
 -- Every schema of the lake by its parts: the top-level schema (a source or a contract) and the part (_build,
--- _checks, _gloss, or ''). The engine's catalogs name a part without its schema; DuckLake's record has the parent.
-CREATE VIEW gloss.schemas AS
-SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part
-FROM __ducklake_metadata_lake.ducklake_schema s
-LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id AND p.end_snapshot IS NULL
-WHERE s.end_snapshot IS NULL;
+-- _checks, _gloss, or ''). The engine's catalogs name a part without its schema; DuckLake's record has the parent, also
+-- of a schema that is gone (`gloss._lib.schemas`).
+CREATE VIEW gloss._lib.schemas AS
+SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part, s.end_snapshot
+FROM __ducklake_metadata_lake.ducklake_schema s LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id;
+CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.schemas WHERE end_snapshot IS NULL;
 
--- Every record DuckLake has of a table or view in a schema that exists: its name from `begin_snapshot` until
--- `end_snapshot`. A replaced view has a new id; a renamed one has a new record under its id.
+-- Every record DuckLake has of a table, a view or a macro: its name from `begin_snapshot` until `end_snapshot`, also
+-- where its schema is gone (`schema_id` not in gloss.schemas). A replaced one has a new id; a renamed one has a new
+-- record under its id. `thing`: what a text means by the name. The engine has one name space for tables and views, one
+-- for table macros and one for scalar macros, and finds a name in any case.
+CREATE MACRO gloss._lib.thing(s, p, o, k) AS
+  {'schema_name': lower(s), 'part': lower(p), 'object_name': lower(o), 'kind': CASE WHEN k LIKE '% macro' THEN k ELSE 'table or view' END};
 CREATE VIEW gloss._lib.named AS
-SELECT o.object_id, o.kind, p.schema_name, p.part, o.object_name, o.begin_snapshot, o.end_snapshot
+SELECT o.object_id, o.kind, o.schema_id, p.schema_name, p.part, o.object_name, gloss._lib.thing(p.schema_name, p.part, o.object_name, o.kind) AS thing, o.begin_snapshot, o.end_snapshot
 FROM (SELECT table_id AS object_id, 'table' AS kind, schema_id, table_name AS object_name, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_table
       UNION ALL
-      SELECT view_id, 'view', schema_id, view_name, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_view) o
-JOIN gloss.schemas p USING (schema_id);
+      SELECT view_id, 'view', schema_id, view_name, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_view
+      UNION ALL
+      SELECT macro_id, i.type || ' macro', schema_id, macro_name, begin_snapshot, end_snapshot
+      FROM __ducklake_metadata_lake.ducklake_macro JOIN __ducklake_metadata_lake.ducklake_macro_impl i USING (macro_id) WHERE i.impl_id = 0) o
+JOIN gloss._lib.schemas p USING (schema_id);
 
--- Every table and view of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not a
--- change of its rows.
-CREATE VIEW gloss.objects AS
-SELECT object_id, kind, schema_name, part, object_name, begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
+-- Every table, view and macro of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not
+-- a change of its rows.
+CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
+CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here;
+-- The tables and views among them: what has rows and columns. A macro may have the full name of one.
+CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'view');
 
 -- Their columns with types, in order. A table's are DuckLake's record; a view's are the engine's, kept in memory
 -- by the server (gloss_model.column) since the view or something it reads was last defined. A view the engine no
@@ -42,53 +51,80 @@ FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.objects o ON o.object
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
-FROM gloss_model.column c JOIN gloss.objects o ON o.object_id = c.view_id AND o.kind = 'view';
+FROM gloss_model.column c JOIN gloss._lib.here o USING (thing);
 
--- Who reads whom, one step: per view, each name its text reads, by its place in the lake. A name without a schema
--- is in the view's own; a first part that is no catalog is a schema with a part (`<schema>._build.<view>`). A name
--- that is no table or view of the lake is a name inside the query; who joins the objects leaves it out.
--- The engine finds a name in any case, so a name is given as the catalog spells it where the lake has it.
-CREATE VIEW gloss._lib.edge AS
-WITH named AS (
-  SELECT e.view_id, CASE WHEN e.c NOT IN ('', 'lake') THEN e.c WHEN e.s <> '' THEN e.s ELSE o.schema_name END AS s,
-         CASE WHEN e.c NOT IN ('', 'lake') THEN e.s WHEN e.s <> '' THEN '' ELSE o.part END AS p, e.n
-  FROM gloss_model.edge e JOIN gloss.objects o ON o.object_id = e.view_id)
-SELECT n.view_id, coalesce(t.schema_name, n.s) AS in_schema, coalesce(t.part, n.p) AS in_part, coalesce(t.object_name, n.n) AS in_object
-FROM named n LEFT JOIN gloss.objects t ON (lower(t.schema_name), lower(t.part), lower(t.object_name)) = (lower(n.s), lower(n.p), lower(n.n));
+-- The graph (gloss_model.edge): one thing depends on another, and each row is a sentence. `<view or macro> reads
+-- <thing>`: its text names it. `<table> filled by <view>`: the newest comment on the view asks for it (`table`).
+-- A row follows from one text or one comment alone: what comes or goes elsewhere does not change it, and a name nothing
+-- belongs to is a thing that is not there.
 
--- Whether the lake has the table or view a graph read was asked for, and the column where one is named: a name it
--- does not have is the engine's error with the name, so that no row is never read as "nothing depends on it".
-CREATE MACRO gloss._lib.there(of, of_part, of_object, of_column := NULL) AS
-  CASE WHEN NOT EXISTS (FROM gloss.objects WHERE (schema_name, part, object_name) = (of, of_part, of_object))
-       THEN error('the lake has no table or view ' || concat_ws('.', of, nullif(of_part, ''), of_object))
-       WHEN of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column))
-       THEN error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
-       ELSE true END;
+-- The full names in a query, as the engine's parser reads it. A first part before a schema is a schema with a part
+-- (`<schema>._build.<view>`). A table without a schema is a name inside the query or a file, and a function without one is
+-- the engine's: the door takes no view or macro that names something of the lake so.
+CREATE MACRO gloss._lib.names(query) AS TABLE
+SELECT DISTINCT gloss._lib.thing(CASE WHEN c IN ('', 'lake') THEN s ELSE c END, CASE WHEN c IN ('', 'lake') THEN '' ELSE s END, n, k) AS thing
+FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coalesce(value->>'schema_name', value->>'schema', '') AS s,
+             coalesce(value->>'table_name', value->>'function_name') AS n,
+             CASE WHEN value->>'type' = 'BASE_TABLE' THEN 'table' WHEN key = 'function' THEN 'table macro' ELSE 'scalar macro' END AS k
+      FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
+WHERE s <> '';
 
--- Everything a table or view is read by, through every view between, with the shortest distance (1: it is named
--- in the view's text). For something in a part: gloss.downstream('<schema>', '<name>', of_part := '_build').
-CREATE MACRO gloss.downstream(of, of_object, of_part := '') AS TABLE
-WITH RECURSIVE d AS (
-  SELECT e.view_id AS object_id, 1 AS distance FROM gloss._lib.edge e WHERE (e.in_schema, e.in_part, e.in_object) = (of, of_part, of_object)
+-- Whether a query, as the engine's parser has it, can name something of the lake: it names a table, or calls a function that is
+-- not the engine's or one that takes a table's name as a string.
+CREATE MACRO gloss._lib.names_any(tree) AS EXISTS (
+  FROM json_tree(tree) WHERE type = 'OBJECT'
+  AND (value->>'type' = 'BASE_TABLE'
+    OR (value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function) OR lower(value->>'function_name') IN ('query', 'query_table')))));
+
+-- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.
+CREATE MACRO gloss._lib.asked(stated) AS
+  CASE WHEN json_type(stated) = 'ARRAY' AND json_array_length(stated) IN (2, 3)
+       THEN {'schema_name': stated->>0, 'part': CASE json_array_length(stated) WHEN 3 THEN stated->>1 ELSE '' END, 'object_name': stated->>-1} END;
+
+-- What a change reaches. `changed`: things, each with whether its rows and whether its definition changed. Along `reads`
+-- always, and along `filled by` where rows changed and `fills` says that the tables are still to be filled.
+CREATE MACRO gloss._lib.reached(changed, fills) AS TABLE
+WITH RECURSIVE r(thing, by_rows, by_definition) AS (
+  SELECT c.thing, c.by_rows, c.by_definition FROM (SELECT unnest(changed) AS c)
   UNION
-  SELECT e.view_id, d.distance + 1 FROM d JOIN gloss.objects o USING (object_id)
-  JOIN gloss._lib.edge e ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name))
-SELECT o.schema_name, o.part, o.object_name, o.kind, min(d.distance) AS distance, o.object_id
-FROM d JOIN gloss.objects o USING (object_id) GROUP BY ALL
-UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_object);
+  SELECT e.thing, r.by_rows, r.by_definition AND e.relationship = 'reads'
+  FROM r JOIN gloss_model.edge e ON e.needs = r.thing AND (e.relationship = 'reads' OR (fills AND r.by_rows)))
+SELECT thing, bool_or(by_rows) AS by_rows, bool_or(by_definition) AS by_definition FROM r GROUP BY thing;
 
--- Everything a view reads, through every view between, down to the tables, with the shortest distance.
-CREATE MACRO gloss.upstream(of, of_object, of_part := '') AS TABLE
-WITH RECURSIVE u AS (
-  SELECT t.object_id, 1 AS distance FROM gloss.objects o JOIN gloss._lib.edge e ON e.view_id = o.object_id
-  JOIN gloss.objects t ON (t.schema_name, t.part, t.object_name) = (e.in_schema, e.in_part, e.in_object)
-  WHERE (o.schema_name, o.part, o.object_name) = (of, of_part, of_object)
+-- The things a graph read is asked for by a name, of every kind that has it or of the one named, whether there or only
+-- named somewhere. A name nothing has, or a column a table or view does not have, is an error with the name, so
+-- that no row is never read as "nothing depends on it".
+CREATE MACRO gloss._lib.asked_for(of, of_part, of_object, of_kind := NULL, of_column := NULL) AS TABLE
+WITH t AS (SELECT DISTINCT thing FROM (SELECT thing FROM gloss._lib.here UNION ALL SELECT needs FROM gloss_model.edge)
+           WHERE thing IN (SELECT gloss._lib.thing(of, of_part, of_object, unnest(CASE WHEN of_kind IS NULL THEN ['table', 'table macro', 'scalar macro'] ELSE [of_kind] END))))
+SELECT thing FROM t
+UNION ALL
+SELECT error('the lake has no ' || CASE of_kind WHEN 'table' THEN 'table or view' ELSE coalesce(of_kind, 'table, view or macro') END || ' ' || concat_ws('.', of, nullif(of_part, ''), of_object)) WHERE NOT EXISTS (FROM t)
+UNION ALL
+SELECT error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
+WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));
+
+-- Everything that depends on a thing, through everything between, with the shortest distance (1: its text names it, or
+-- it is the table the view fills). Where a table and a macro share the name: of_kind := 'table macro'. For something in a
+-- part: gloss.downstream('<schema>', '<name>', of_part := '_build'). A name the lake does not have has no `kind`.
+CREATE MACRO gloss.downstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
+WITH RECURSIVE d(thing, distance) USING KEY (thing) AS (
+  SELECT e.thing, 1 FROM gloss._lib.asked_for(of, of_part, of_object, of_kind := of_kind) a JOIN gloss_model.edge e ON e.needs = a.thing GROUP BY 1
   UNION
-  SELECT t.object_id, u.distance + 1 FROM u JOIN gloss._lib.edge e ON e.view_id = u.object_id
-  JOIN gloss.objects t ON (t.schema_name, t.part, t.object_name) = (e.in_schema, e.in_part, e.in_object))
-SELECT o.schema_name, o.part, o.object_name, o.kind, min(u.distance) AS distance, o.object_id
-FROM u JOIN gloss.objects o USING (object_id) GROUP BY ALL
-UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL WHERE NOT gloss._lib.there(of, of_part, of_object);
+  SELECT e.thing, min(d.distance) + 1 FROM d JOIN gloss_model.edge e ON e.needs = d.thing
+  WHERE e.thing NOT IN (SELECT thing FROM recurring.d) GROUP BY 1)
+SELECT coalesce(o.schema_name, d.thing.schema_name) AS schema_name, coalesce(o.part, d.thing.part) AS part, coalesce(o.object_name, d.thing.object_name) AS object_name, o.kind, d.distance
+FROM d LEFT JOIN gloss._lib.here o USING (thing);
+
+-- Everything a thing depends on, the same way: down to the views that read a source's files.
+CREATE MACRO gloss.upstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
+WITH RECURSIVE u(thing, distance) USING KEY (thing) AS (
+  SELECT e.needs, 1 FROM gloss._lib.asked_for(of, of_part, of_object, of_kind := of_kind) a JOIN gloss_model.edge e ON e.thing = a.thing GROUP BY 1
+  UNION
+  SELECT e.needs, min(u.distance) + 1 FROM u JOIN gloss_model.edge e ON e.thing = u.thing
+  WHERE e.needs NOT IN (SELECT thing FROM recurring.u) GROUP BY 1)
+SELECT coalesce(o.schema_name, u.thing.schema_name) AS schema_name, coalesce(o.part, u.thing.part) AS part, coalesce(o.object_name, u.thing.object_name) AS object_name, o.kind, u.distance
+FROM u LEFT JOIN gloss._lib.here o USING (thing);
 
 -- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
 -- that wrote it and its place among the rows written. The schema is named first, and only its table is read.

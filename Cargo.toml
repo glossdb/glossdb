@@ -44,16 +44,8 @@ serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 # DuckDB 2.0.1 through its v2 C API, compiled into the binary with the
 # json, parquet and icu (time zones) extensions. The lake extension
 # (ducklake) is DuckDB's own loadable file. No extension of ours is
-# loaded; the server registers its own functions in the engine when it
-# opens the lake (crates/engine/src/function.rs).
+# loaded.
 duckdb-neo = { version = "0.20001.0", default-features = false, features = ["bundled-json", "bundled-parquet", "bundled-icu"] }
-# Reads a caller's statement at the door, in Rust, right after the engine ran it: the schema it made, and what a
-# view's query reads column by column. The same reading is the function `gloss_lineage` inside the engine.
-# `stacker`: its parser, its generator and most of its passes grow their stack where a thread's own is too small.
-# Not all do, so the door runs it on threads with a large stack: see rayon.
-polyglot-sql = { version = "0.14.9", default-features = false, features = ["dialect-duckdb", "semantic", "generate", "stacker"] }
-# The threads polyglot-sql runs on: a pool whose threads have the stack its recursion needs.
-rayon = "1.12"
 axum = "0.8"
 rmcp = { version = "3.14", features = ["transport-streamable-http-server", "skills-fs"] }
 minijinja = { version = "3.1", features = ["fuel", "serde"] }

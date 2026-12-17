@@ -19,9 +19,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod error;
-mod function;
 pub mod start;
-pub use function::{Row as FunctionRow, TextFunction};
 
 pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
@@ -34,6 +32,7 @@ pub type Params<'a> = &'a [&'a dyn QueryParameter];
 
 /// One connection, for one call.
 pub struct Session {
+    base: Arc<Base>,
     conn: Connection,
     stop: CancellationToken,
     /// The statements this connection ran.
@@ -127,6 +126,16 @@ fn json(v: &duckdb_neo::value::Value) -> Result<Value, Error> {
 }
 
 impl Session {
+    /// A connection beside this one, with transactions of its own. It starts nothing more once this call is stopped.
+    pub fn beside(&self) -> Result<Session, Error> {
+        Ok(Session {
+            conn: self.base.instance.connect()?,
+            base: Arc::clone(&self.base),
+            stop: self.stop.clone(),
+            statements: std::cell::Cell::new(0),
+        })
+    }
+
     fn query(
         &self,
         sql: &str,
@@ -253,12 +262,10 @@ pub struct Limits {
 }
 
 /// What the server keeps in the lake for itself: a schema, and what fills it once, in a new lake, in one
-/// transaction; and the functions it adds to the engine. The schema's name is the server's, not a caller's value.
+/// transaction. The schema's name is the server's, not a caller's value.
 pub struct Own<'a> {
     pub schema: &'a str,
     pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
-    /// The server's own functions inside the engine, registered each time the lake is opened.
-    pub functions: &'a [TextFunction],
     /// Run each time the lake is opened: what the server keeps in memory beside the lake.
     pub memory: &'a str,
     /// Run last each time the lake is opened, the own schema being there: fills what is kept in memory.
@@ -299,16 +306,18 @@ impl Db {
         let env = Environment::new()?;
         let instance = InstanceBuilder::new().build(&env)?;
         instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
+        let base = Arc::new(Base {
+            instance,
+            _env: env,
+        });
         let session = Session {
-            conn: instance.connect()?,
+            conn: base.instance.connect()?,
+            base: Arc::clone(&base),
             stop: CancellationToken::new(),
             statements: std::cell::Cell::new(0),
         };
         session.script(init)?;
         session.run("USE lake", &[])?;
-        for function in own.functions {
-            function::register(&session.conn, function)?;
-        }
         session.script(own.memory)?;
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
@@ -336,10 +345,7 @@ impl Db {
         (own.ready)(&session)?;
         drop(session);
         Ok(Db {
-            base: Arc::new(Base {
-                instance,
-                _env: env,
-            }),
+            base,
             connections: Arc::new(Semaphore::new(limits.connections)),
             limits,
             shutdown: CancellationToken::new(),
@@ -392,6 +398,7 @@ impl Db {
         let conn = self.base.instance.connect()?;
         let stop = Stop(CancellationToken::new(), conn.interrupt_handle());
         let session = Session {
+            base: Arc::clone(&self.base),
             conn,
             stop: stop.0.clone(),
             statements: std::cell::Cell::new(0),

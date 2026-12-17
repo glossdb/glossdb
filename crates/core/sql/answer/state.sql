@@ -17,8 +17,8 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
 SELECT 'checks' AS list, concat_ws('.', c.schema_name, nullif(c.part, ''), c.object_name) AS name,
        'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(c.schema_name, c.part, c.object_name) AS run
 FROM checked c
-WHERE EXISTS (FROM o WHERE o.defined AND (o.schema_name, o.part, o.object_name) = (c.schema_name, c.part, c.object_name))
-   OR EXISTS (FROM _gloss_down d WHERE d.by_rows AND (d.schema_name, d.part, d.object_name) = (c.schema_name, c.part, c.object_name))
+WHERE EXISTS (FROM _gloss_reached r WHERE r.kind = 'view' AND (r.schema_name, r.part, r.object_name) = (c.schema_name, c.part, c.object_name)
+              AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined)))
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.
@@ -29,7 +29,7 @@ SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
              AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
        || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name))
 FROM (SELECT schema_name, object_name, kind FROM o WHERE part = '' AND kind = 'table' AND rows_changed
-      UNION SELECT schema_name, object_name, kind FROM _gloss_down
+      UNION SELECT schema_name, object_name, kind FROM _gloss_reached
             WHERE by_rows AND part = '' AND kind = 'view' AND EXISTS (FROM o WHERE part = '' AND kind = 'table' AND rows_changed)) o
 UNION ALL
 -- the rows that break each stated filter, and whether the filter leaves them out of an output: of a table whose rows changed, of a table with a relationship to one,
@@ -39,7 +39,7 @@ SELECT 'filters_broken', concat_ws('.', r.schema_name, r.object_name),
 FROM row_view r
 WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_name) = (r.schema_name, '', r.object_name))
    OR r.object_id IN (SELECT object_id FROM o WHERE defined)
-   OR r.object_id IN (SELECT object_id FROM _gloss_down WHERE by_rows)
+   OR r.object_id IN (SELECT object_id FROM _gloss_reached WHERE by_rows)
 UNION ALL
 -- each table of a source the call asked a load for: what DuckLake's change feed holds between the call and now.
 -- Rows that came, went and changed, the columns of the changed rows, and the read that sets what came against what stood.
@@ -52,7 +52,7 @@ SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        -- the lines the load's reader left out of the files of this table, stored by the build after this call began
        || coalesce((SELECT 'UNION ALL SELECT ''rows_rejected'', count(*), NULL FROM ' || gloss._lib.sql_name(t.schema_name, '_gloss', 'rejected')
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
-                    FROM _gloss_target v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
+                    FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
        || 'UNION ALL SELECT ''read'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')')
 FROM gloss.objects t WHERE t.kind = 'table' AND t.part = '' AND t.schema_name IN (FROM _gloss_loaded)
 UNION ALL
@@ -66,7 +66,5 @@ UNION ALL
 -- columns in the server's model. The engine's own words are asked for it; no row is read.
 SELECT 'views_broken', concat_ws('.', v.schema_name, nullif(v.part, ''), v.object_name),
        'SELECT ''accepted'' AS measure, count(*) AS value FROM (DESCRIBE FROM ' || gloss._lib.sql_name(v.schema_name, v.part, v.object_name) || ')'
-FROM (SELECT object_id, schema_name, part, object_name FROM o WHERE defined AND kind = 'view'
-      UNION SELECT object_id, schema_name, part, object_name FROM _gloss_down WHERE by_definition) v
-WHERE v.object_id NOT IN (SELECT view_id FROM gloss_model.column)
+FROM _gloss_reached v WHERE v.kind = 'view' AND v.by_definition AND v.thing NOT IN (SELECT thing FROM gloss_model.column)
 ORDER BY 1, 2;

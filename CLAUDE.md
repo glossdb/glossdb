@@ -39,10 +39,11 @@ inside it and the data engineering the product carries, and commits locally.
 ## The design's rules
 
 1. Nothing wrong with the data or with what was stated is refused: it shows red. Only the engine's error stops
-   a call, and one rule: a `CREATE` the server cannot read, or a view whose lineage it cannot read, does not enter.
+   a call, and one rule (16 December): a view or macro names what it reads of the lake with its schema, and a macro has
+   no name of an engine function.
 2. No measurement is stored. State is computed when read, now or `AT (VERSION => n)`. Stored is the outcome of a load.
-3. What DuckLake knows is read from DuckLake. What a statement is, reads and writes comes from the engine, the
-   lake's record or polyglot-sql, not from rules on its text.
+3. What DuckLake knows is read from DuckLake. What a statement is, reads and writes comes from the engine's parser and
+   plan and the lake's record, not from rules on its text.
 4. Stock DuckDB and DuckLake: no loadable extension of ours, no SQL dialect. What SQL cannot do is a function
    compiled into the server.
 5. One user, one process: no queue, lock or retry of ours. Where a case is not designed, the engine's error stands.
@@ -79,4 +80,8 @@ Everything a person or an agent reads is in plain language and names the mechani
 - Two inserts into one table never conflict; two changes of one row do, at commit. `DatabaseTransaction` is that
   conflict, and also "no transaction is active".
 - A lambda is `lambda v: ...` and takes no subquery.
+- `json_serialize_plan` has no plan of a query over a file, and `json_deserialize_sql` takes no tree deeper than 256.
+  An error of either inside a transaction ends it; an answer with `"error": true` does not.
+- `ATTACH ... (HIDDEN)` keeps a database out of `duckdb_tables()` and `information_schema`; its name still works.
+- On macOS `CREATE VIEW` of a sum of 900 terms ends the process: DuckLake calls itself on a thread of 512 KiB.
 - Not there: user-defined types, primary and foreign keys, `CHECK`, roles, triggers, materialized views.

@@ -40,7 +40,7 @@ g AS (
          'SELECT _gloss_t.*, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property), any_value(k.marks))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS breaks, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property) FILTER (c.out), any_value(k.marks) FILTER (k.out))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS left_out FROM ' || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t' AS body
-  FROM gloss.objects o LEFT JOIN c ON (c.schema_name, c.object_name) = (o.schema_name, o.object_name)
+  FROM gloss._lib.tables o LEFT JOIN c ON (c.schema_name, c.object_name) = (o.schema_name, o.object_name)
        LEFT JOIN k ON (k.schema_name, k.object_name) = (o.schema_name, o.object_name)
   WHERE o.part = '' AND o.schema_name <> 'gloss'
     AND o.schema_name IN (SELECT schema_name FROM _gloss_schema)
@@ -59,4 +59,4 @@ SELECT 'filters', v.schema_name, v.part, v.object_name, 'DROP VIEW ' || gloss._l
 FROM gloss.objects v
 WHERE v.kind = 'view' AND v.part = '_rows'
   AND v.schema_name IN (SELECT schema_name FROM _gloss_schema)
-  AND NOT EXISTS (FROM gloss.objects o WHERE (o.schema_name, o.part, o.object_name) = (v.schema_name, '', v.object_name));
+  AND NOT EXISTS (FROM gloss._lib.tables o WHERE (o.schema_name, o.part, o.object_name) = (v.schema_name, '', v.object_name));

@@ -10,37 +10,23 @@ WITH ids AS (
          bool_or(e.key NOT IN ('tables_altered', 'views_altered')) AS rows_changed
   FROM (SELECT unnest(map_entries(changes)) AS e FROM lake.snapshots() WHERE snapshot_id > getvariable('since'))
   WHERE e.key IN ('tables_inserted_into', 'tables_deleted_from', 'tables_altered', 'inlined_insert', 'inlined_delete', 'views_altered') GROUP BY 1)
-SELECT o.object_id, o.kind, o.schema_name, o.part, o.object_name,
-       o.snapshot_id > getvariable('since') AS came, o.snapshot_id > getvariable('since') OR coalesce(i.altered, false) AS defined, coalesce(i.rows_changed, false) OR (o.kind = 'view' AND o.snapshot_id > getvariable('since')) AS rows_changed
-FROM gloss.objects o LEFT JOIN ids i USING (object_id)
+SELECT o.thing, o.object_id, o.kind, o.schema_name, o.part, o.object_name,
+       o.snapshot_id > getvariable('since') AS came, o.snapshot_id > getvariable('since') OR coalesce(i.altered, false) AS defined, coalesce(i.rows_changed, false) OR (o.kind <> 'table' AND o.snapshot_id > getvariable('since')) AS rows_changed
+FROM gloss._lib.here o LEFT JOIN ids i USING (object_id)
 WHERE o.schema_name <> 'gloss' AND (o.snapshot_id > getvariable('since') OR i.object_id IS NOT NULL);
 -- The sources a load was asked for: an insert into `<source>._gloss.load` is in a snapshot's record like any other.
 CREATE OR REPLACE TEMP TABLE _gloss_loaded AS
 SELECT schema_name FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'load') AND rows_changed;
--- Every view that reads something of it, something that went, or a table of a source a load was asked for, through
--- every view between:
--- `by_rows` above something whose rows changed, `by_definition` above something that was defined. A load's tables
--- are among the starting points before they are filled, so that what is stated above them is read with the rest.
-CREATE OR REPLACE TEMP TABLE _gloss_down AS
-WITH RECURSIVE d(object_id, by_rows, by_definition) AS (
-  SELECT e.view_id, t.rows_changed, t.defined
-  FROM (SELECT schema_name, part, object_name, rows_changed, defined FROM _gloss_touched WHERE part <> '_gloss'
-        UNION ALL SELECT schema_name, part, object_name, false, false FROM gloss.objects
-                  WHERE kind = 'table' AND part = '' AND schema_name IN (FROM _gloss_loaded)
-        -- what went is no object any more: the views above its name are above a changed definition
-        UNION ALL SELECT schema_name, part, object_name, false, true FROM gloss._lib.named
-                  WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss') t
-  JOIN gloss._lib.edge e ON (e.in_schema, e.in_part, e.in_object) = (t.schema_name, t.part, t.object_name)
-  UNION
-  SELECT e.view_id, d.by_rows, d.by_definition FROM d JOIN gloss.objects o USING (object_id)
-  JOIN gloss._lib.edge e ON (e.in_schema, e.in_part, e.in_object) = (o.schema_name, o.part, o.object_name))
-SELECT o.*, bool_or(d.by_rows) AS by_rows, bool_or(d.by_definition) AS by_definition FROM d JOIN gloss.objects o USING (object_id) GROUP BY ALL;
--- The sources and contracts the call concerns: those something of it was touched or dropped in, and those of the
--- views above. Their facts are read once (plan/facts.sql); nothing is read of any other. A source or a contract is
--- a schema with its `_gloss`: a table in `main` is touched like any other and has no facts.
-CREATE OR REPLACE TEMP TABLE _gloss_schema AS
-SELECT schema_name FROM (
-  SELECT schema_name FROM _gloss_touched WHERE part <> '_gloss' UNION SELECT schema_name FROM _gloss_loaded
-  UNION SELECT schema_name FROM _gloss_down
-  UNION SELECT schema_name FROM gloss._lib.named WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss')
-WHERE schema_name IN (SELECT schema_name FROM gloss.schemas WHERE part = '_gloss');
+-- What the call reaches, itself included: `by_rows` from something whose rows changed, `by_definition` from something
+-- that was defined or went. Before the server's work (`planned`) that goes on through the tables it is about to fill. They
+-- start at their views: where a load was asked for, and where something was stated on a view whose table is not there yet.
+SET VARIABLE changed = (SELECT coalesce(list({'thing': thing, 'by_rows': by_rows, 'by_definition': by_definition}), []) FROM (
+  SELECT thing, rows_changed AS by_rows, defined AS by_definition FROM _gloss_touched WHERE part <> '_gloss'
+  UNION ALL
+  SELECT thing, false, true FROM gloss._lib.named WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss'
+  UNION ALL
+  SELECT e.needs, true, false FROM gloss_model.edge e LEFT JOIN _gloss_touched t ON t.thing = e.needs
+  WHERE getvariable('planned') AND e.relationship = 'filled by'
+    AND (e.thing.schema_name IN (SELECT lower(schema_name) FROM _gloss_loaded) OR (t.defined AND e.thing NOT IN (SELECT thing FROM gloss._lib.here)))));
+CREATE OR REPLACE TEMP TABLE _gloss_reached AS
+SELECT o.*, r.by_rows, r.by_definition FROM gloss._lib.reached(getvariable('changed'), getvariable('planned')) r JOIN gloss._lib.here o USING (thing);

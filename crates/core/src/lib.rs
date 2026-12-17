@@ -5,9 +5,6 @@
 
 use serde::Deserialize;
 
-mod door;
-mod functions;
-
 use glossdb_engine::{Code, Db, Error, Limits, Own, Row, Session};
 
 macro_rules! sql {
@@ -15,6 +12,9 @@ macro_rules! sql {
         include_str!(concat!("../sql/", $file, ".sql"))
     };
 }
+
+mod model;
+mod plan;
 
 /// The schema the server keeps in the lake for itself.
 pub const OWN: &str = "gloss";
@@ -34,9 +34,8 @@ pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
         &Own {
             schema: OWN,
             fill: &fill,
-            functions: &functions::ALL,
             memory: sql!("model/open"),
-            ready: &|s| sync(s, mark),
+            ready: &|s| model::sync(s, &mark.model),
         },
     )
 }
@@ -72,76 +71,63 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
         .collect())
 }
 
-/// What a caller reads under polyglot's words when a view was not accepted.
-const NOT_READ: &str = "The engine accepts this view, but what each of its columns comes from could not be read, and \
-a view enters the lake only with that. Nothing of the call was stored. Write the view more plainly and send the call \
-again: name the columns instead of a star, give a subquery a name, or put a step into a view of its own under `_build`.";
+/// What a caller reads after the engine's words on a name without its schema.
+const INCOMPLETE: &str = "A view names what it reads of the lake with its schema: what the engine takes for a name without \
+one depends on what else is there, and changes when something of that name is made. Nothing of the call was stored.";
 
-/// What a caller reads under polyglot's words when a statement that creates something was not accepted.
-const NOT_PARSED: &str = "The engine accepts this statement, but the server could not read it, and what creates \
-something enters the lake only when it is read. Nothing of the call was stored. Write it in another form and send \
-the call again: SELECT before FROM, the columns by name instead of a star expression.";
+/// What a caller reads after the name of a macro that has the name of a function of the engine.
+const TAKEN: &str = "is a function of the engine. A macro of that name would change what the views beside it return \
+that call the function. Nothing of the call was stored. Give the macro another name and send the call again.";
 
 #[derive(Deserialize)]
-struct Column {
-    column_name: String,
-    column_type: String,
+struct Printed {
+    query: String,
+}
+
+/// What a statement that creates something makes, as far as the server acts on it.
+#[derive(Deserialize)]
+struct Made {
+    kind: String,
+    name: String,
+    /// A view's query, as the tree of the engine's parser.
+    query: Option<String>,
+    taken: bool,
 }
 
 /// What the server does for a statement the engine has just run, in the same transaction. A new source or
-/// contract gets its part for the metadata about it, so the statements after this one may write there. A view
-/// is read, to see that its lineage can be read later; nothing of the reading is kept. `Err` holds why a view could
-/// not be read.
-// FIXME: the two readings are of two texts. Here polyglot reads its own rendering of the caller's query; the model
-// reads the text DuckDB printed and DuckLake stored. A view could be accepted here and not be read there, or the
-// other way round; none was found. To settle: read the engine's text of the view here, inside the transaction.
-// TODO: polyglot-sql reads a new view twice, here to accept it and after the commit for the model (`model/columns`,
-// about 1 ms each). The reading here could be kept, in memory or a cache, and handed to the model.
-fn at_the_door(s: &Session, made: door::Made) -> Result<Result<(), String>, Error> {
-    match made {
-        door::Made::Schema(schema) => {
-            s.set("schema_name", &schema.as_str())?;
+/// contract gets its part for the metadata about it, so the statements after this one may write there. A view's query
+/// is bound once more by itself: the engine looks for a name without a schema beside the view it creates, and beside
+/// nothing else, so here it does not find it. It also finds here that the view reads itself, which the creation lets
+/// pass. A macro's names it looks for like that itself.
+fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
+    match (made.kind.as_str(), &made.query) {
+        ("schema", _) => {
+            s.set("schema_name", &made.name.as_str())?;
             s.run(sql!("metadata/named"), &[])?;
-            generated(s, sql!("metadata/parts"))?;
+            generated(s, sql!("metadata/parts")).map(|_| ())
         }
-        door::Made::View { view, query } if ![OWN, "main"].contains(&view.schema.as_str()) => {
-            let names = match door::names(&query) {
-                Ok(names) => names,
-                Err(why) => return Ok(Err(why)),
+        ("view", Some(query)) => {
+            // The engine prints no tree deeper than 256 (a sum of over 100 terms), and an error here would end the call's
+            // transaction. A short name in such a view shows where its lineage is read.
+            let print = "SELECT json_deserialize_sql($1::JSON) AS query";
+            let Ok(text) = s.beside()?.one::<Printed>(print, &[query]) else {
+                return Ok(());
             };
-            // what the engine knows of each table and view the query names, the call's own among them
-            let mut columns = Vec::new();
-            for named in &names {
-                let asked = format!(
-                    "SELECT column_name, column_type FROM (DESCRIBE FROM {})",
-                    named.sql()
-                );
-                // the engine made the view from these names: an error here is ours and stops the call, since
-                // a failed statement ends the caller's transaction
-                let known = s.read::<Column>(&asked, &[])?;
-                columns.push(
-                    known
-                        .into_iter()
-                        .map(|c| (c.column_name, c.column_type))
-                        .collect(),
-                );
-            }
-            let t = std::time::Instant::now();
-            let read = door::reading(&query, &names, &columns);
-            // where a slow call's time went: polyglot's analysis grows faster than the query with a wide UNION
-            tracing::debug!(
-                ms = t.elapsed().as_secs_f64() * 1000.0,
-                characters = query.len(),
-                read = read.is_ok(),
-                "view read at the door"
-            );
-            if let Err(why) = read {
-                return Ok(Err(why));
-            }
+            let bound = s.run(&format!("DESCRIBE {}", text.query), &[]);
+            bound.map(|_| ()).map_err(|mut e| {
+                // a name that is not found; a view that reads itself is found here too, and the engine says so
+                if e.engine.as_deref() == Some("DatabaseCatalog") {
+                    e.message = format!("{}\n{INCOMPLETE}", e.message);
+                }
+                e
+            })
         }
-        _ => {}
+        _ if made.taken => Err(Error::new(
+            Code::Statement,
+            format!("{} {TAKEN}", made.name),
+        )),
+        _ => Ok(()),
     }
-    Ok(Ok(()))
 }
 
 pub struct Call {
@@ -223,33 +209,6 @@ struct Step {
     run: String,
 }
 
-#[derive(Deserialize)]
-struct Moved {
-    snapshot_id: i64,
-    at: i64,
-}
-/// Brings the server's model (`gloss_model`: who reads whom, the columns of views) up to the lake, where the lake's
-/// definitions moved since it was last done. In a transaction of its own: the engine lets one transaction write one
-/// database. When the lake is opened, which fills it, and after each commit of a writing call, before the server
-/// reads on. A lake changed from outside this process is not looked for.
-fn sync(s: &Session, mark: &Mark) -> Result<(), Error> {
-    let _one_at_a_time = mark.model.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(moved) = s.read::<Moved>(sql!("model/moved"), &[])?.pop() else {
-        return Ok(());
-    };
-    let t = std::time::Instant::now();
-    s.set("model_at", &moved.at)?;
-    s.set("model_to", &moved.snapshot_id)?;
-    s.run("BEGIN", &[])?;
-    let filled = s
-        .script(sql!("model/sync"))
-        .and_then(|()| generated(s, sql!("model/columns")));
-    or_rolled_back(s, filled)?;
-    s.run("COMMIT", &[])?;
-    note(t, "-- the model, brought up to the lake");
-    Ok(())
-}
-
 fn begin(s: &Session, actor: &str, reason: &str, call: &str) -> Result<(), Error> {
     s.run("BEGIN", &[])?;
     s.set("actor", &actor)?;
@@ -268,20 +227,16 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
             e.statement = Some(i + 1);
             e
         };
-        // polyglot reads a statement that creates; the engine judges it first, and its error is the
-        // answer. What the engine accepts and creates something enters only when polyglot read it
-        let read = statement.creates.then(|| door::made(&statement.text));
-        rows.push(s.run(&statement.text, &[]).map_err(at)?);
-        let not_read = match read {
-            Some(Ok(Some(made))) => at_the_door(s, made)
-                .map_err(at)?
-                .err()
-                .map(|why| format!("{why}\n{NOT_READ}")),
-            Some(Err(why)) if statement.creates => Some(format!("{why}\n{NOT_PARSED}")),
-            _ => None,
+        // asked before the statement runs, while what it makes is not there yet; the engine's own error comes first
+        let made = match statement.creates {
+            true => s
+                .read::<Made>(sql!("metadata/made"), &[&statement.text])
+                .map_err(at)?,
+            false => Vec::new(),
         };
-        if let Some(message) = not_read {
-            return Err(at(Error::new(Code::Statement, message)));
+        rows.push(s.run(&statement.text, &[]).map_err(at)?);
+        for made in &made {
+            at_the_door(s, made).map_err(at)?;
         }
         // inside our transaction the engine accepts only an end of it
         if statement.transaction {
@@ -357,7 +312,7 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
 /// The server's work after a committed call, and the state of what the call changed.
 fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Error> {
     let t = std::time::Instant::now();
-    sync(s, mark)?;
+    model::sync(s, &mark.model)?;
     s.set("since", &since)?;
     let mut state = State::default();
     if !work(s, mark)? {
@@ -527,7 +482,9 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 /// in their order, then the row views to write. False: the call concerns no source and no contract, and there is
 /// nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
 fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
+    s.set("planned", &true)?;
     s.script(sql!("plan/touched"))?;
+    s.script(sql!("plan/concerned"))?;
     if generated(s, sql!("plan/facts"))? == 0 {
         return Ok(false);
     }
@@ -548,7 +505,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         Ok(rows)
     })?;
     // a table that came is in the model before its row view is written
-    sync(s, mark)?;
+    model::sync(s, &mark.model)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
     wrote += each_or_its_refusal(s, &views, &mut refused, &|view| s.run(&view.run, &[]))?;
     // a row view is tried whenever its text is not the one its rules give: refused before and not now, it is over
@@ -578,7 +535,8 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         .collect();
     store_outcomes(s, "could not be brought up to date", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
-        sync(s, mark)?;
+        model::sync(s, &mark.model)?;
+        s.set("planned", &false)?;
         s.script(sql!("plan/touched"))?;
     }
     use std::sync::atomic::Ordering::SeqCst;

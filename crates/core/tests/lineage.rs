@@ -1,134 +1,7 @@
-//! Lineage on request: the server's function inside the engine reads a view's query when it is asked, and
-//! nothing of it is stored.
+//! Lineage: which columns each column of a view is made from and which decide its rows, and the same from the other end.
 
 mod common;
 use common::lake;
-
-/// Every table and view with its columns, as the function takes them.
-const TABLES: &str = "(SELECT json_group_array(json_object('schema_name', schema_name, 'part', part, 'object_name', object_name, 'columns', columns))::VARCHAR
-  FROM (SELECT schema_name, part, object_name, list({'name': column_name, 'type': column_type} ORDER BY column_order) AS columns
-        FROM gloss.columns GROUP BY ALL))";
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_views_query_is_read_from_sql_column_by_column_with_each_source_by_its_place() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract",
-        "CREATE SCHEMA c; CREATE SCHEMA c._build;
-         CREATE VIEW c._build.b AS SELECT k, v * 2 AS w FROM s.t WHERE n <> 'x';
-         CREATE VIEW c.o AS SELECT k, sum(w) AS total FROM c._build.b GROUP BY ALL",
-    )
-    .await
-    .unwrap();
-    // the views' texts are the lake's; the function is called on them as rows
-    let read = format!(
-        "WITH a AS (SELECT o.part, o.object_name, gloss_lineage(v.sql, {TABLES})::JSON AS a
-                    FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
-                    WHERE o.schema_name = 'c')
-         SELECT a.part, a.object_name, c->>'name' AS column_name, c->>'made_by' AS made_by, f->>'schema_name' AS schema_name, f->>'part' AS in_part,
-                f->>'object_name' AS in_object, f->>'column_name' AS in_column
-         FROM a, unnest(from_json(a.a->'columns', '[\"JSON\"]')) AS x(c), unnest(from_json(c->'from', '[\"JSON\"]')) AS y(f)
-         ORDER BY ALL"
-    );
-    let rows = l.rows(&read).await;
-    let of = |object: &str, column: &str| {
-        rows.iter()
-            .find(|r| r["object_name"] == object && r["column_name"] == column)
-            .unwrap_or_else(|| panic!("{object}.{column} in {rows:?}"))
-    };
-    let total = of("o", "total");
-    assert_eq!(
-        (
-            &total["schema_name"],
-            &total["in_part"],
-            &total["in_object"],
-            &total["in_column"]
-        ),
-        (&"c".into(), &"_build".into(), &"b".into(), &"w".into())
-    );
-    assert_eq!(total["made_by"], "aggregation");
-    let w = of("b", "w");
-    assert_eq!(
-        (
-            &w["schema_name"],
-            &w["in_part"],
-            &w["in_object"],
-            &w["in_column"]
-        ),
-        (&"s".into(), &"".into(), &"t".into(), &"v".into())
-    );
-    // the columns that decide the rows are apart from those a value comes from
-    let decide = l
-        .rows(&format!(
-            "SELECT r->>'object_name' AS in_object, r->>'column_name' AS in_column, r->>'used_in' AS used_in
-             FROM (SELECT gloss_lineage(v.sql, {TABLES})::JSON AS a FROM __ducklake_metadata_lake.ducklake_view v WHERE v.view_name = 'b' AND v.end_snapshot IS NULL),
-                  unnest(from_json(a->'rows', '[\"JSON\"]')) AS x(r)"
-        ))
-        .await;
-    assert_eq!(decide.len(), 1);
-    assert_eq!(decide[0]["in_column"], "n");
-    assert_eq!(decide[0]["used_in"], "filter");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_function_answers_null_an_error_and_many_rows_at_once_without_ending_the_process() {
-    let l = lake();
-    // NULL in, NULL out; a query that cannot be read is an answer, not a failed statement
-    let edge = l
-        .rows("SELECT gloss_lineage(NULL, '[]') IS NULL AS none, gloss_lineage('SELECT (', '[]')::JSON->>'error' IS NOT NULL AS said")
-        .await;
-    assert_eq!(edge[0]["none"], true);
-    assert_eq!(edge[0]["said"], true);
-    // many rows, handed over by several of the engine's threads
-    let many = l
-        .rows("SELECT count(*) AS n, count(DISTINCT a->'columns'->0->>'name') AS names
-               FROM (SELECT gloss_lineage('SELECT ' || i || ' AS c' || i, '[]')::JSON AS a FROM range(5000) t(i))")
-        .await;
-    assert_eq!(many[0]["n"], 5000);
-    assert_eq!(many[0]["names"], 5000);
-    // a chain that ended the process on the engine's own thread
-    let chain = vec!["SELECT 1 AS a"; 150].join(" UNION ALL ");
-    let deep = l
-        .rows(&format!(
-            "SELECT json_array_length(gloss_lineage('{chain}', '[]')::JSON->'columns') AS columns"
-        ))
-        .await;
-    assert_eq!(deep[0]["columns"], 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_view_is_read_whole_from_the_text_the_lake_keeps_of_it() {
-    let l = lake();
-    l.source().await;
-    // DuckLake keeps a join in brackets and a named value list inside a query of its own
-    l.write(
-        "agent:a",
-        "a contract",
-        "CREATE SCHEMA c;
-         CREATE VIEW c.m AS SELECT * FROM (VALUES (1, 'x', 'y')) AS v(k, a, b);
-         CREATE VIEW c.j AS WITH y AS (SELECT * FROM s.t) SELECT y.*, m.a, o.b AS again
-           FROM y LEFT JOIN c.m AS m ON m.k = y.k LEFT JOIN c.m AS o ON o.k = m.k",
-    )
-    .await
-    .unwrap();
-    let rows = l
-        .rows(&format!(
-            "SELECT o.object_name, v.sql LIKE '%(%JOIN%' OR v.sql LIKE '%valueslist%' AS rewritten,
-                    list_transform(from_json(gloss_lineage(v.sql, {TABLES})::JSON->'columns', '[{{\"name\":\"VARCHAR\"}}]'), lambda c: c.name) AS read,
-                    (SELECT list(column_name ORDER BY column_order) FROM gloss.columns c WHERE (c.schema_name, c.object_name) = (o.schema_name, o.object_name)) AS engine
-             FROM gloss.objects o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
-             WHERE o.schema_name = 'c' ORDER BY ALL"
-        ))
-        .await;
-    assert_eq!(rows.len(), 2);
-    for row in &rows {
-        assert_eq!(row["rewritten"], true, "{row:?}");
-        assert_eq!(row["read"], row["engine"], "{row:?}");
-    }
-    assert_eq!(rows[0]["read"].as_array().unwrap().len(), 5);
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_output_is_traced_to_table_columns_and_a_table_column_to_what_rests_on_it() {
@@ -224,7 +97,7 @@ async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_li
         .await
         .unwrap();
     assert_eq!(double("out").await[0]["source"], "s.t.v");
-    assert!(double("o").await.is_empty());
+    assert!(l.read("FROM gloss.column_lineage('c', 'o')").await.is_err());
     // a row view the server writes is read like a caller's view
     l.write(
         "agent:a",
@@ -277,6 +150,7 @@ async fn a_column_is_followed_through_every_branch_of_a_wide_union() {
     assert_eq!(
         read,
         [
+            ["", "rows", "t", "*"],
             ["k", "value", "t", "k"],
             ["k", "value", "t", "n"],
             ["n", "value", "t", "k"],
@@ -340,7 +214,7 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
     // a row's own value that is no column stays what it is, and is not every column
     let written: Vec<_> = o.iter().filter(|e| e.starts_with("written_in<")).collect();
     assert_eq!(written, ["written_in<value:t.snapshot_id"], "{o:?}");
-    // a column whose sources the reading does not list says so, and is never silently without a source
+    // the fields of a struct, each from what it was made from
     l.write(
         "agent:a",
         "a struct's star",
@@ -348,15 +222,9 @@ async fn a_column_ends_at_a_table_or_at_the_view_that_makes_it_and_a_whole_row_i
     )
     .await
     .unwrap();
-    let p = l
-        .rows("SELECT column_name, basis FROM gloss.column_lineage('c', 'p') ORDER BY ALL")
-        .await;
-    for column in ["a", "b"] {
-        assert!(
-            p.iter()
-                .any(|r| r["column_name"] == column && r["basis"] == "not read"),
-            "{column} in {p:?}"
-        );
+    let o = ends("p").await;
+    for end in ["a<value:t.n", "b<value:t.v", "k<value:t.k"] {
+        assert!(o.contains(&end.to_string()), "{end} in {o:?}");
     }
     // what rests on a constant is asked as of any column
     let rests = l.rows("SELECT object_name, column_name, basis FROM gloss.column_impact('c', 'rate', 'factor') ORDER BY ALL").await;
@@ -419,9 +287,9 @@ async fn a_name_written_in_another_case_is_the_table_the_engine_finds() {
     let up = l
         .rows("SELECT schema_name || '.' || object_name AS o FROM gloss.upstream('c', 'above') ORDER BY distance")
         .await;
-    assert_eq!(up.len(), 2, "{up:?}");
-    assert_eq!(up[0]["o"], "c.u");
-    assert_eq!(up[1]["o"], "s.t");
+    // the view, the source's table, and the view that fills it
+    let up: Vec<_> = up.iter().map(|r| &r["o"]).collect();
+    assert_eq!(up, ["c.u", "s.t", "s.t"]);
     let down = l
         .rows("SELECT object_name FROM gloss.downstream('s', 't') ORDER BY ALL")
         .await;
@@ -516,7 +384,14 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
                 )
             })
             .collect();
-        let wanted: Vec<_> = rows.iter().map(|source| format!("rows {source}")).collect();
+        // and the rows of both tables
+        let both = ["r.d.*", "s.t.*"];
+        let mut wanted: Vec<_> = both
+            .iter()
+            .chain(&rows)
+            .map(|source| format!("rows {source}"))
+            .collect();
+        wanted.sort();
         assert_eq!(found, wanted, "{view}");
     }
     // and so a change to a column a branch filters on reaches the view
@@ -529,4 +404,96 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
         .rows("SELECT DISTINCT column_name FROM gloss.column_lineage('c', 'n') WHERE basis = 'value' ORDER BY ALL")
         .await;
     assert_eq!(values.len(), 2, "{values:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sort_below_a_limit_and_a_join_on_more_than_equal_keys_decide_the_rows() {
+    let l = lake();
+    l.source().await;
+    l.source_of("r", "d", "full", &["k"], "k,m\n1,x\n2,y\n")
+        .await;
+    l.write(
+        "agent:a",
+        "two ways to decide rows",
+        "
+        CREATE SCHEMA c;
+        CREATE VIEW c.sorted AS SELECT k, v FROM s.t ORDER BY v DESC;
+        CREATE VIEW c.first AS SELECT k FROM c.sorted LIMIT 1;
+        CREATE VIEW c.joined AS SELECT t.k FROM s.t t LEFT JOIN r.d d ON t.k = d.k AND (d.m = 'x' OR t.v > 1)",
+    )
+    .await
+    .unwrap();
+    for (view, wanted) in [
+        ("first", vec!["t.*", "t.v"]),
+        ("joined", vec!["d.*", "d.k", "d.m", "t.*", "t.k", "t.v"]),
+    ] {
+        let rows = l
+            .rows(&format!(
+                "SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', '{view}') WHERE basis <> 'value' ORDER BY 1"
+            ))
+            .await;
+        let found: Vec<_> = rows.iter().map(|r| &r["f"]).collect();
+        assert_eq!(found, wanted, "{view}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_column_is_followed_through_macros_and_through_a_table_an_output_fills() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output through two macros and a table",
+        "
+        CREATE SCHEMA c; CREATE SCHEMA c._build; CREATE TABLE c.rate AS SELECT 'a' AS n, 2 AS r;
+        CREATE VIEW c._build.kept AS SELECT k, n, v FROM s.t;
+        COMMENT ON VIEW c._build.kept IS '{\"table\": [\"c\", \"kept\"], \"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "agent:a",
+        "the output",
+        "
+        CREATE MACRO c.of(x) AS (SELECT max(r) FROM c.rate WHERE n = x);
+        CREATE MACRO c.over(least) AS TABLE SELECT * FROM c.kept WHERE v > least;
+        CREATE VIEW c.o AS SELECT k, v * c.of(n) AS total FROM c.over(0)",
+    )
+    .await
+    .unwrap();
+    let from = l.rows("SELECT string_agg(f, ', ' ORDER BY f) AS f FROM (SELECT DISTINCT column_name || ' ' || basis || ' ' || in_schema || '.' || in_object || '.' || in_column AS f
+                       FROM gloss.column_lineage('c', 'o'))").await;
+    assert_eq!(
+        from[0]["f"],
+        " rows c.rate.*,  rows c.rate.n,  rows s.t.*,  rows s.t.n,  rows s.t.v, k value s.t.k, total value c.rate.r, total value s.t.v"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_rests_on_the_rows_of_what_it_counts_and_a_table_named_in_a_string_is_followed() {
+    let l = lake();
+    l.source().await;
+    l.write("agent:a", "a count over a view, and a name in a string", "
+        CREATE SCHEMA c; CREATE VIEW c.kept AS SELECT k FROM s.t WHERE v > 0; CREATE VIEW c.n AS SELECT count(*) AS n FROM c.kept;
+        CREATE VIEW c.said AS SELECT k FROM query_table('s.t')").await.unwrap();
+    let from = l
+        .rows("SELECT in_column FROM gloss.column_lineage('c', 'n') WHERE basis = 'rows' ORDER BY ALL")
+        .await;
+    let from: Vec<_> = from.iter().map(|r| &r["in_column"]).collect();
+    assert_eq!(from, ["*", "v"]);
+    let counted = l
+        .rows("SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', 'n') WHERE column_name = 'n' ORDER BY 1")
+        .await;
+    let counted: Vec<_> = counted.iter().map(|r| &r["f"]).collect();
+    assert_eq!(counted, ["t.*", "t.v"]);
+    let rests = l.rows("SELECT basis FROM gloss.column_impact('s', 't', 'v') WHERE object_name = 'n' ORDER BY 1").await;
+    let rests: Vec<_> = rests.iter().map(|r| &r["basis"]).collect();
+    assert_eq!(rests, ["rows", "value"]);
+    let said = l
+        .rows("SELECT in_object, in_column FROM gloss.column_lineage('c', 'said') WHERE basis = 'value'")
+        .await;
+    assert_eq!(
+        (said.len(), &said[0]["in_object"], &said[0]["in_column"]),
+        (1, &"t".into(), &"k".into())
+    );
 }

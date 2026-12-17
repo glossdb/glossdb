@@ -145,7 +145,7 @@ questions of a source or output, as a page.
 | What changed, by whom, why, when? | `lake.snapshots()` |
 | What does each check find now, and which dimension of quality does it measure? | `gloss.checks('<schema>')` gives its query |
 | Which rows break a stated filter? | `<schema>._rows.<table>` |
-| What does a view read, and what reads a table, through every view between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
+| What does a view depend on, and what depends on a table, through every view, macro and filled table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
 | How does a contract stand, and what is it as a document? | `gloss.contract('<output>')`, `gloss.odcs('<output>')` |
 | What waits for a person? | `gloss.open_questions('<schema>')` |

@@ -39,9 +39,8 @@ value. Both stay for now.
   with its code and the statement's number; a load the engine stopped.
 - Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
   where a bottleneck is found (an issue).
-- A view read at the door is a debug event, `view read at the door`, with `ms`,
-  `characters` (the length of the view's query) and `read` (whether polyglot could
-  read it). No metric for it: the two above come first.
+- The steps of bringing the model up to the lake are debug events, `step`, with `ms`: the columns and stand-ins, the macros,
+  the plans, the columns that are gone.
 
 ## Measured: the six-system lake (10 December 2026)
 
@@ -51,10 +50,10 @@ each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of 
 "Before" is the code before the server kept a model (the graph worked out per question,
 a view's columns asked from the engine by every read, passes after a call).
 
-Opening the lake fills the model: about 0.6 s here, of which 320 ms is the engine
-binding all 363 views once and about 300 ms polyglot-sql reading them for their column
-edges (6,960 rows). No call pays for it. After a commit that moved a definition,
-the views above the change are bound and read again (about 1 ms each for either).
+Opening the lake fills the model: about 0.35 s on a lake of 358 views (16 December 2026), of which 130 ms are the views'
+columns, asked from the engine on several connections, 45 ms the macros and 26 ms the plans of the views; on one connection 1 s. No call
+pays for it. After a commit that moved a definition, the views above the change are read again: 250 to 400 ms for the whole
+call where a column is added to the table most views read, against 440 to 560 ms with polyglot-sql.
 
 | Read | Before | Now |
 |---|---|---|
@@ -73,7 +72,6 @@ the views above the change are bound and read again (about 1 ms each for either)
 The answers are the same rows as before (lineage and impact compared by a checksum of
 every row). `gloss.checks` is slower than before: it is read from the facts of its
 schema now, one definition, where it had a read of its own.
-The lineage reads no longer run polyglot-sql: they follow the model's column edges.
 
 | Writing call | Before | Now |
 |---|---|---|
@@ -93,8 +91,7 @@ On a generated lake of 10,000 views in ten layers (a spike, 10 December): fillin
 edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
 binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
 start of the server on such a lake is of the order of a minute, and a changed column under 2,661
-views about 2.7 s, once, and about as much again for polyglot-sql reading them (estimated
-from 1 ms a view, not run). Accepted as rare (the lead, 10 December).
+views about 2.7 s, once, on one connection. Accepted as rare (the lead, 10 December).
 
 ## The stack
 
