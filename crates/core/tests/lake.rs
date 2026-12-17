@@ -51,9 +51,9 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT facts->>'required' AS required, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
+    let fact = l.rows("SELECT property, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
     assert_eq!(fact.len(), 1);
-    assert_eq!(fact[0]["required"], "true");
+    assert_eq!(fact[0]["property"], "required");
     assert_eq!(fact[0]["author"], "agent:a");
 }
 
@@ -238,12 +238,12 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT facts->>'purpose' AS value, decided, measured FROM gloss.facts('b.c')")
+        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.facts('b.c')")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
     assert_eq!(b[0]["decided"], false);
-    assert_eq!(b[0]["measured"], serde_json::Value::Null);
+    assert_eq!(b[0]["measured"], false);
     // a part of a schema is no source or contract: it gets none
     l.write("agent:a", "a part", "CREATE SCHEMA a._checks")
         .await
@@ -391,4 +391,16 @@ async fn an_init_file_takes_its_values_from_the_environment_and_closes_the_engin
         (name == "B").then(|| "b".to_string())
     });
     assert_eq!(missing.unwrap_err(), ["A", "C"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_is_sent_as_it_is_stored() {
+    let l = lake();
+    let sql = r#"SELECT '{"b": 1.50, "a": [12345678901234567890123]}'::JSON AS j, '{"a": 1}' AS t, 1.50::DECIMAL(9,2) AS d"#;
+    let caller = glossdb_engine::Caller::new();
+    let read = l.lake.read_for_caller(caller, sql).await.unwrap();
+    assert_eq!(
+        read[0][0].get(),
+        r#"{"j":{"b": 1.50, "a": [12345678901234567890123]},"t":"{\"a\": 1}","d":"1.50"}"#
+    );
 }

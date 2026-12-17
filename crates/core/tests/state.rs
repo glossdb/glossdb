@@ -177,8 +177,8 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         .await
         .unwrap();
     assert!(words.state_after_call.facts_not_understood.is_empty());
-    let fact = l.rows("SELECT facts->>'description' AS said FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
-    assert_eq!(fact[0]["said"], "what it is, in plain words");
+    let fact = l.rows("SELECT property FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
+    assert_eq!(fact[0]["property"], "description");
     let wrong = l
         .write(
             "agent:a",
@@ -254,7 +254,7 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
             .await[0]["n"],
         1
     );
-    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND facts->>'description' IS NOT NULL").await[0]["n"], 1);
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -413,63 +413,6 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_contracts_document_lists_an_output_view_and_its_columns_terms_the_standard_takes() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract",
-        "CREATE SCHEMA c;
-         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}');
-         CREATE VIEW c.o AS SELECT k::BIGINT AS k, 'a' AS code, 1.5::DOUBLE AS amount, DATE '2020-01-01' AS d FROM s.t;
-         COMMENT ON VIEW c.o IS '{\"description\": \"one row per k\", \"key\": [\"k\"]}';
-         COMMENT ON COLUMN c.o.code IS '{\"allowed_values\": [\"a\", \"b\"], \"pattern\": \"^[a-z]$\", \"codes\": {\"b\": \"second\"}, \"role\": \"dimension\"}';
-         COMMENT ON COLUMN c.o.amount IS '{\"minimum\": 0, \"unit\": \"u\", \"role\": \"measure\", \"additivity\": \"additive\", \"derivation\": \"v * 2\"}';
-         CREATE SCHEMA c._checks; CREATE VIEW c._checks.neg AS SELECT k FROM c.o WHERE amount < 0;
-         COMMENT ON VIEW c._checks.neg IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\", \"dimension\": \"accuracy\"}}';
-         COMMENT ON COLUMN c.o.d IS '{\"minimum\": \"2020-01-01\"}'",
-    )
-    .await
-    .unwrap();
-    let doc = l
-        .rows(
-            "WITH p AS (SELECT document->'schema'->0->'properties' AS p FROM gloss.odcs('c'))
-             SELECT (SELECT document->'schema'->0->>'name' FROM gloss.odcs('c')) AS output,
-                    (SELECT document->'schema'->0->>'physicalType' FROM gloss.odcs('c')) AS kind, json_array_length(p)::INT AS columns,
-                    p->0->>'logicalType' AS key_type, (p->0->>'primaryKeyPosition')::INT AS key_position,
-                    p->1->>'logicalType' AS code_type, p->1->'enum'->1->>'value' AS second_value,
-                    p->1->'logicalTypeOptions'->>'pattern' AS pattern,
-                    json_type(p->2->'logicalTypeOptions'->'minimum') AS number_limit, p->2->>'unit' AS unit,
-                    p->2->'customProperties'->0->>'value' AS unit_stated,
-                    p->2->'customProperties'->2->>'value' AS adds, p->2->>'transformLogic' AS made,
-                    p->1->'enum'->1->>'label' AS second_label, p->1->'enum'->0->>'label' AS first_label,
-                    (SELECT document->'schema'->0->'quality'->0->>'dimension' FROM gloss.odcs('c')) AS quality_of,
-                    json_type(p->3->'logicalTypeOptions'->'minimum') AS date_limit,
-                    (p->0->'logicalTypeOptions') IS NULL AS no_empty_options
-             FROM p",
-        )
-        .await;
-    assert_eq!(doc[0]["output"], "o");
-    assert_eq!(doc[0]["kind"], "view");
-    assert_eq!(doc[0]["columns"], 4);
-    assert_eq!(doc[0]["key_type"], "integer");
-    assert_eq!(doc[0]["key_position"], 1);
-    assert_eq!(doc[0]["code_type"], "string");
-    assert_eq!(doc[0]["second_value"], "b");
-    assert_eq!(doc[0]["pattern"], "^[a-z]$");
-    assert_eq!(doc[0]["number_limit"], "DOUBLE");
-    assert!(doc[0]["unit"].is_null());
-    assert_eq!(doc[0]["unit_stated"], "u");
-    assert_eq!(doc[0]["adds"], "additive");
-    assert_eq!(doc[0]["made"], "v * 2");
-    assert_eq!(doc[0]["second_label"], "second");
-    assert!(doc[0]["first_label"].is_null());
-    assert_eq!(doc[0]["quality_of"], "accuracy");
-    assert_eq!(doc[0]["date_limit"], "VARCHAR");
-    assert_eq!(doc[0]["no_empty_options"], true);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_for_a_source_where_it_is_read()
 {
     let l = lake();
@@ -523,9 +466,10 @@ async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_for_a_sourc
     );
     // a key is measured: the lake watches it
     let watched = l
-        .rows("SELECT measured FROM gloss.facts('s') WHERE list_contains(measured, 'key')")
+        .rows("SELECT property, measured FROM gloss.facts('s') WHERE property = 'key'")
         .await;
     assert_eq!(watched.len(), 1);
+    assert_eq!(watched[0]["measured"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -872,7 +816,7 @@ async fn a_decision_reaches_only_what_its_question_asked() {
             )
             .await
             .unwrap();
-            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE facts->>'description' IS NOT NULL")
+            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE property = 'description'")
                 .await
         }
     };
@@ -923,10 +867,8 @@ async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_
     .await
     .unwrap();
     let stands = "SELECT status, accepted_by, changed_since FROM gloss.contract('c')";
-    let document = "SELECT document->>'status' AS status FROM gloss.odcs('c')";
     // an agent's word accepts nothing
     assert_eq!(l.rows(stands).await[0]["status"], "draft");
-    assert_eq!(l.rows(document).await[0]["status"], "draft");
     l.write(
         "person:o",
         "accepted",
@@ -938,7 +880,6 @@ async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_
     assert_eq!(now[0]["status"], "active");
     assert_eq!(now[0]["accepted_by"], "person:o");
     assert_eq!(now[0]["changed_since"], 0);
-    assert_eq!(l.rows(document).await[0]["status"], "active");
     // a delivery changes rows, not the contract
     l.load("k,n,v\n1,a,0.2\n7,x,0.7\n").await;
     let now = l.rows(stands).await;
@@ -999,7 +940,7 @@ async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_server
         .await
         .unwrap();
     let rows = l
-        .rows("SELECT facts->>'description' AS said FROM gloss.facts('s') WHERE facts->>'description' IS NOT NULL")
+        .rows("SELECT value->>'$' AS said FROM gloss.facts('s') WHERE property = 'description'")
         .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["said"], "second");

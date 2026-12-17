@@ -43,7 +43,7 @@ A row is an object by column name, in the statement's order. A name the result h
 keeps both columns, the second as `<name>_1`, as the engine names it where the
 statement is read as a table. A whole number and a `DOUBLE` are JSON
 numbers; a `DECIMAL` is the engine's text, digit for digit (`"1.50"`), and so are a date,
-a time, `nan` and `inf`. A list and a struct are nested JSON.
+a time, `nan` and `inf`. A list and a struct are nested JSON, and a `JSON` value is passed on as it stands.
 
 For the tables and views of the lake and their columns with types, read
 `gloss.objects` and `gloss.columns`: each row has its `schema_name` and its `part`, and
@@ -227,8 +227,8 @@ FROM gloss.unspecified('<source>') ORDER BY ALL;
 What is stated as a measure, a dimension or a time column in a source:
 
 ```sql read
-SELECT object_name, column_name, facts->>'role' AS role FROM gloss.facts('<source>')
-WHERE role IS NOT NULL AND column_name <> '';
+SELECT object_name, column_name, value->>'$' AS role FROM gloss.facts('<source>')
+WHERE property = 'role' AND column_name <> '' ORDER BY ALL;
 ```
 
 Six properties are filters on a column's values: `required`, `allowed_values`,
@@ -356,11 +356,10 @@ parameters are in `duckdb_functions()` (`schema_name = 'gloss'`, `parameters`). 
 | `gloss.schemas`: every schema by its parts: a source or output has `part` `''` | `schema_id, schema_name, part` |
 | `gloss.objects`: every table, view and macro of the lake, by schema and part; `kind` is `table`, `view`, `table macro` or `scalar macro` | `object_id, kind, schema_name, part, object_name, snapshot_id` |
 | `gloss.columns`: their columns with types, in order | `schema_name, part, object_name, column_name, column_order, column_type, kind` |
-| `gloss.facts('<schema>')`: what is stated on a source or output as it stands, one row for the schema, each table or view and each column that has something stated. `facts` is the comment as JSON: `facts->>'role'` is a text, `facts->'key'` a list. What it rests on is two things side by side. `decided`: a person stated it, or it names under `decision` a question about this very table, view or column that a person answered (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the properties the lake watches at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. What is neither is your assumption. `problem` names each property that is not understood: the vocabulary does not know it, or its value has the wrong JSON type | `schema_name, part, object_name, column_name, facts, decided, measured, problem, snapshot_id, author, reason` |
+| `gloss.facts('<schema>')`: every fact of a source or output as it stands, on the schema, its tables and views and their columns. What it rests on is two things side by side. `decided`: a person stated it, or it names the `decision` a person gave on a question about this very table, view or column (the question lists it in `subjects` and is no `proposal`: looking at an output settles its columns and their names, nothing stated on them). `measured`: the lake watches it at every change: a stated filter or a `key`, whose breaking rows the row view marks, or a check. Neither: your assumption. `value` is JSON as it was stated: compare a text as `value->>'$' = '<text>'`, read a list with `value->>0` or `from_json`. `problem` is set where the fact is not understood: a property the vocabulary does not know, or a value of the wrong JSON type | `schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem` |
 | `gloss.checks('<schema>')`: every check of a source or output and the query that gives its state | `schema_name, part, object_name, rule, severity, dimension, sql` |
 | `gloss.broken_views('<schema>')`: the views of a source or output that name a dropped or renamed column of a table they read (`in_…`) | `schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason` |
 | `gloss.contract('<schema>')`: how the contract of a source or an output stands. `status` is `active` where a person stated `"status": "active"` on the schema and it still stands, else `draft`; what an agent states there does not count, and a delivery never changes it. `accepted_by` is that person. `changed_since`: the tables, views and columns of it stated or written after that | `schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open` |
-| `gloss.odcs('<schema>')`: the contract of a source or an output as an Open Data Contract Standard document | `schema_name, document` |
 | `gloss.open_questions('<schema>')`: the questions of a source or output nobody decided yet | `schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks` |
 | `gloss.results('<schema>')`: the newest outcome of each load and row view of a source or output; `error` is set where the server could not do it, also when that was in an earlier call | `schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id` |
 | `gloss.rejected('<source>')`: the lines of its files the newest load of each build view left out, as they stood in the file, with the engine's reason. Every load's lines are in `<source>._gloss.rejected`, by `built_snapshot_id` | `schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id` |
@@ -422,8 +421,8 @@ facts there. The reads that take a name read only that source or output; the nam
 written out in the statement, it cannot come from a column of another read.
 
 ```sql read
-FROM gloss.facts('<source>'); FROM gloss.facts('<output>') WHERE NOT decided; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
-FROM gloss.contract('<output>'); FROM gloss.odcs('<output>');
+FROM gloss.facts('<source>'); FROM gloss.facts('<output>') WHERE NOT decided AND NOT measured; FROM gloss.facts('<source>') WHERE problem IS NOT NULL;
+FROM gloss.contract('<output>');
 FROM gloss.checks('<output>'); FROM gloss.broken_views('<output>'); FROM gloss.unspecified('<output>');
 FROM gloss.upstream('<output>', '<view>'); FROM gloss.downstream('<source>', '<table>');
 FROM gloss.objects WHERE schema_name = '<source>'; FROM gloss.columns WHERE schema_name = '<source>' AND part = '' AND object_name = '<table>';
@@ -438,8 +437,7 @@ Do not guess what only a person knows. Write a question and go on with the rest.
 it is which of two readings they mean, state the one you work with meanwhile: it shows
 as assumed. Where it is a thing of theirs you do not have (a name, a definition, a
 list of codes), there is nothing to assume: that part waits for their answer. The `ask` tool puts the open questions of one source or output
-before the person: it takes the `schema`. It also shows them how its
-contract stands, so that they can accept it.
+before the person: it takes the `schema`.
 
 ```sql
 INSERT INTO <source>._gloss.question (question_id, subjects, question, evidence)
@@ -581,7 +579,7 @@ The checks that watch it, and the facts stated on what is made from it:
 SELECT DISTINCT c.object_name, c.rule, c.severity, i.basis
 FROM gloss.checks('<output>') c JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name) = (c.schema_name, c.part, c.object_name) WHERE i.basis <> 'not read';
-SELECT f.object_name, f.column_name, f.facts, f.decided, f.measured
+SELECT f.object_name, f.column_name, f.property, f.value, f.decided, f.measured
 FROM gloss.facts('<output>') f JOIN gloss.column_impact('<source>', '<table>', '<column>') i
   ON (i.schema_name, i.part, i.object_name, i.column_name) = (f.schema_name, f.part, f.object_name, f.column_name)
 WHERE i.basis = 'value';

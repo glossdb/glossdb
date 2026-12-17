@@ -77,11 +77,11 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
    (`FROM erp.item i AT (VERSION => 20)`: the alias comes before `AT`). The answer to a
    writing call shows the state of what you touched; read the rest when you need it.
 7. The reads. Each takes the source or output it is about: `gloss.facts('<schema>')`
-   (per table and column what is stated, with who and why, what it rests on, and a `problem` where
-   something is not understood), `gloss.checks('<schema>')` (each check and its query),
+   (facts with who and why, what each rests on, and a `problem` where one is not
+   understood), `gloss.checks('<schema>')` (each check and its query),
    `gloss.unspecified('<schema>')`, `gloss.open_questions('<schema>')`,
-   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`,
-   `gloss.odcs('<output>')`. By object: `gloss.upstream`, `gloss.downstream`,
+   `gloss.broken_views('<schema>')`, `gloss.contract('<output>')`.
+   By object: `gloss.upstream`, `gloss.downstream`,
    `gloss.column_lineage`, `gloss.column_impact`. Over the lake: `gloss.schemas`,
    `gloss.objects`, `gloss.columns`, `lake.snapshots()`.
 8. What only a person knows is a question (`<schema>._gloss.question`), asked in the

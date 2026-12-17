@@ -17,8 +17,7 @@ the lake and makes that work answerable:
   adds up, what an empty value means. An agent reads it before it sums
   anything, and `gloss.unspecified('<schema>')` lists what nobody said yet.
 - **What an agent works towards is a data contract**: a schema whose
-  outputs are views, with their meaning, their rules and their owner,
-  readable as a document of the Open Data Contract Standard.
+  outputs are views, with their meaning, their rules and their owner.
 - **A rule is a filter or a check.** A filter is stated on a column
   and shows, row by row, what breaks it. A check is a view that returns
   the rows breaking a rule.
@@ -147,7 +146,7 @@ questions of a source or output, as a page.
 | Which rows break a stated filter? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and filled table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
-| How does a contract stand, and what is it as a document? | `gloss.contract('<output>')`, `gloss.odcs('<output>')` |
+| How does a contract stand? | `gloss.contract('<output>')` |
 | What waits for a person? | `gloss.open_questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 

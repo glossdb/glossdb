@@ -101,7 +101,7 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
-        "Put the open questions of one source or output before its owner, and its contract to accept, as a card in the \
+        "Put the open questions of one source or output before its owner, as a card in the \
          conversation. Write the questions into `<schema>._gloss.question` first, then call this \
          with that `schema`; questions in two schemas are two calls. A question has its `subjects`, \
          its `evidence`, and one of three shapes. (1) `form`: the fields the person settles, as \
@@ -169,19 +169,9 @@ impl LakeMcp {
                     )]));
                 };
                 match card::open_count(&self.lake, &person, schema).await {
-                    // nothing to answer: a contract its owner has not accepted as it stands is shown to accept
-                    Ok(0) => match card::contract(&self.lake, &person, schema).await {
-                        Ok(Some(c)) if c["status"] != "active" || c["changed_since"] != 0 => {
-                            CallToolResult::success(vec![ContentBlock::text(format!(
-                                "No question is open in {schema}. The contract is before its owner in a card, to \
-                                 accept as it stands. End your turn and wait for their message; `gloss.contract` \
-                                 then says whether it is active."
-                            ))])
-                        }
-                        _ => CallToolResult::success(vec![ContentBlock::text(format!(
-                            "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
-                        ))]),
-                    },
+                    Ok(0) => CallToolResult::success(vec![ContentBlock::text(format!(
+                        "No question is open in {schema}. Write the questions into {schema}._gloss.question first."
+                    ))]),
                     Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
                         Ok(unreadable) if !unreadable.is_empty() => {
                             CallToolResult::error(vec![ContentBlock::text(format!(
