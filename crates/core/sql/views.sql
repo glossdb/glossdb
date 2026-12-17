@@ -140,7 +140,8 @@ SELECT w.column_name, w.basis, o.schema_name AS in_schema, o.part AS in_part, o.
 FROM w JOIN gloss._lib.here o ON o.thing = w.needs
 WHERE w.in_column IS NULL OR (o.kind = 'table' AND NOT EXISTS (FROM h WHERE h.thing = w.needs AND h.column_name = CASE w.in_column WHEN '*' THEN '' ELSE w.in_column END))
 UNION ALL
-SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.in_column, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read';
+SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.in_column, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
+ORDER BY column_name, basis, distance, in_schema, in_part, in_object, in_column;
 
 -- What rests on a column of a table: the columns of views, and of the tables they fill, whose value is made from it,
 -- through everything between and across schemas (`basis` 'value'); and, with no column name, those whose rows it decides (`basis` 'rows').
@@ -161,7 +162,8 @@ w(thing, column_name, basis, distance) USING KEY (thing, column_name, basis) AS 
   LEFT JOIN recurring.w r ON (r.thing, r.column_name, r.basis) = (n.thing, n.column_name, n.basis) WHERE r.distance IS NULL)
 SELECT o.schema_name, o.part, o.object_name, w.column_name, w.basis, w.distance FROM w JOIN gloss._lib.here o USING (thing)
 UNION ALL
-SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read';
+SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
+ORDER BY distance, schema_name, part, object_name, column_name, basis;
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table has the key of the view that fills it.
@@ -178,7 +180,8 @@ WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
        'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(f.schema_name, f.part, f.object_name) AS sql
-FROM gloss._lib.fact(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
+FROM gloss._lib.fact(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> ''
+ORDER BY f.part, f.object_name;
 
 -- What of the model of a source or an output nobody stated yet. For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
@@ -213,7 +216,8 @@ SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL
 SELECT of, c.object_name, c.column_name, p.property FROM c, (SELECT unnest(['unit', 'additivity']) AS property) p
 WHERE c.role = 'measure'
-  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property));
+  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property))
+ORDER BY object_name, column_name, property;
 
 -- The questions of a source or contract nobody has decided yet: every column of its row, with who asked and when,
 -- and what was said on it since without deciding it.
@@ -232,7 +236,8 @@ ORDER BY q.snapshot_id, q.rowid;
 CREATE MACRO gloss.results(of) AS TABLE
 SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
-FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
+FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL
+ORDER BY kind, part, object_name, column_name, measure;
 
 -- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
 -- the line as it stood in the file. Only of a build view that reads with `store_rejects = true`; without it a
@@ -255,7 +260,8 @@ JOIN (SELECT table_id, column_name, max(end_snapshot) AS snapshot_id, arg_max(co
       FROM __ducklake_metadata_lake.ducklake_column WHERE end_snapshot IS NOT NULL AND parent_column IS NULL GROUP BY 1, 2) c
   ON c.table_id = t.object_id AND c.column_name = g.column_name
 JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = c.snapshot_id
-WHERE v.schema_name = of;
+WHERE v.schema_name = of
+ORDER BY v.part, v.object_name, in_schema, in_part, in_object, g.column_name;
 
 -- 4. The contract.
 -- Whether its owner accepted a contract: `active` where a person stated `status` `active` on the schema and it still

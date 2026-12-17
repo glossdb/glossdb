@@ -35,13 +35,8 @@ things fail with a syntax error that points beside the cause and does not name i
 `unnest(...)` in a select list cannot be grouped with `GROUP BY ALL` ("Cannot group on
 an UNNEST"): name its position, `GROUP BY 1`, or unnest in a subquery first.
 
-An answer to `read` holds up to 1,000 rows of one statement and about 45,000
-characters in all. Where a statement returns more, `cut` stands before the results and
-says for it `rows`, `rows_answered` and `rest`: the statement that goes on where the
-answer ends. The whole result is kept as that table (`gloss_kept.r<number>`), as it was when you
-asked, so it can also be filtered, sorted and counted. The newest 50 results are kept until
-the server stops, each up to 10,000 rows; a longer one says so in `more`, and so does a row
-that alone is longer than an answer.
+An answer to `read` has all rows of each statement. A result that is too big is an error:
+paginate with `ORDER BY`, `LIMIT` and `OFFSET`. The reads of `gloss` are ordered already.
 
 A row is an object by column name, in the statement's order. A name the result has twice
 keeps both columns, the second as `<name>_1`, as the engine names it where the

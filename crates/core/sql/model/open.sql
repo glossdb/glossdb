@@ -28,6 +28,3 @@ CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, o
 -- lake itself would go through every view below, to its tables.) Hidden: the engine's lists of tables, columns and
 -- schemas do not have it, or a caller would find every table twice.
 ATTACH ':memory:' AS gloss_shape (HIDDEN);
--- The results of reading calls that were longer than an answer, whole, each a table `r<number>`: the caller reads the rest there
--- (lib.rs, `longer`). Hidden like the stand-ins.
-ATTACH ':memory:' AS gloss_kept (HIDDEN);

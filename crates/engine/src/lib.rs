@@ -176,18 +176,16 @@ impl Session {
     /// A statement's rows, each a JSON object by column name.
     pub fn rows(&self, sql: &str, params: Params) -> Result<Vec<Row>, Error> {
         let mut all = usize::MAX;
-        Ok(self.rows_within(sql, params, usize::MAX, &mut all)?.0)
+        self.rows_within(sql, params, &mut all)
     }
 
-    /// A statement's rows up to `most` rows and `room` characters of JSON; `room` is what is left of it after.
-    /// True: there were more rows. They are not fetched.
+    /// As `rows`, within `room` characters of JSON; `room` is what is left of it after. A bigger result is an error.
     pub fn rows_within(
         &self,
         sql: &str,
         params: Params,
-        most: usize,
         room: &mut usize,
-    ) -> Result<(Vec<Row>, bool), Error> {
+    ) -> Result<Vec<Row>, Error> {
         let mut result = self.query(sql, params)?;
         let mut rows = Vec::new();
         while let Some(chunk) = result.next_chunk()? {
@@ -206,17 +204,20 @@ impl Session {
                 let row = cells
                     .map(|(n, c)| Ok((n.clone(), json(&c.get_value_slow(row)?)?)))
                     .collect::<Result<Row, Error>>()?;
-                if most < usize::MAX || *room < usize::MAX {
-                    let size = serde_json::to_string(&row).map_or(0, |s| s.len());
-                    if rows.len() >= most || size > *room {
-                        return Ok((rows, true));
+                if *room < usize::MAX {
+                    let size = serde_json::to_string(&row).map_or(0, |s| s.len() + 1);
+                    if size > *room {
+                        return Err(Error::new(
+                            Code::Statement,
+                            "the result is too big: paginate with ORDER BY, LIMIT and OFFSET",
+                        ));
                     }
                     *room -= size;
                 }
                 rows.push(row);
             }
         }
-        Ok((rows, false))
+        Ok(rows)
     }
 
     /// The one typed read: every row into `T` by column name. A row that does not fit is an error.
@@ -255,9 +256,7 @@ pub struct Limits {
     /// How long a call waits for a connection before it is answered `busy`.
     pub wait: Duration,
     pub deadline: Duration,
-    /// The most a reading call answers to its caller: rows of one statement, and characters of all its rows
-    /// as JSON. What is beyond is not fetched, and the answer says so.
-    pub answer_rows: usize,
+    /// The characters a reading call answers to its caller, all its rows as JSON. A longer answer is an error.
     pub answer_chars: usize,
 }
 

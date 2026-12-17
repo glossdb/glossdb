@@ -171,46 +171,24 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_rest_of_a_long_answer_is_read_on_where_it_ended() {
+async fn a_result_too_big_is_an_error_and_its_pages_hold_every_row_once() {
     let l = lake();
-    l.write(
-        "agent:a",
-        "rows",
-        "CREATE SCHEMA s; CREATE TABLE s.t AS SELECT (range * 7919) % 5000 AS k FROM range(100000)",
-    )
-    .await
-    .unwrap();
-    let read = async |sql: &str| {
-        let caller = glossdb_engine::Caller::new();
-        l.lake.read_for_caller(caller, sql).await.unwrap()
-    };
-    // a grouping that names no order, and the lake changes between the pages
-    let mut page = read("SELECT k, count(*) AS n FROM s.t GROUP BY k; SELECT 1 AS one").await;
-    assert_eq!(page.results[1].len(), 1);
-    assert_eq!(page.cut[0]["statement"], 1);
-    assert_eq!(page.cut[0]["rows"], 5000);
-    l.write("agent:a", "gone", "DELETE FROM s.t").await.unwrap();
-    let mut keys = Vec::new();
-    loop {
-        keys.extend(page.results[0].iter().map(|r| r["k"].as_i64().unwrap()));
-        let Some(cut) = page.cut.first() else { break };
-        page = read(cut["rest"].as_str().unwrap()).await;
+    let all = "SELECT range AS k, repeat('x', 40) AS t FROM range(2000) ORDER BY k";
+    let e = l
+        .lake
+        .read_for_caller(glossdb_engine::Caller::new(), all)
+        .await;
+    assert_eq!(e.unwrap_err().statement, Some(1));
+    let mut seen = Vec::new();
+    for offset in (0..2000).step_by(500) {
+        let page = format!("{all} LIMIT 500 OFFSET {offset}");
+        let read = l
+            .lake
+            .read_for_caller(glossdb_engine::Caller::new(), &page)
+            .await;
+        seen.extend(read.unwrap()[0].iter().map(|r| r["k"].as_i64().unwrap()));
     }
-    keys.sort_unstable();
-    assert_eq!(keys, (0..5000).collect::<Vec<i64>>());
-    // a later statement finds no room left, and one row alone is longer than an answer
-    let page = read("SELECT repeat('x', 59000) AS t; SELECT repeat('y', 30000) AS t FROM range(3); SELECT repeat('z', 90000) AS t").await;
-    let answered: Vec<usize> = page.results.iter().map(Vec::len).collect();
-    assert_eq!(answered, [1, 0, 0]);
-    let alone = read(page.cut[1]["rest"].as_str().unwrap()).await;
-    assert!(alone.cut[0].contains_key("more"));
-    // more than anyone reads to its end is not kept
-    let page = read("SELECT range AS k FROM range(20000)").await;
-    assert_eq!(page.results[0].len(), 1000);
-    assert!(!page.cut[0].contains_key("rest"));
-    // the server's own reads take every row
-    let all = l.rows("SELECT range AS k FROM range(5000)").await;
-    assert_eq!(all.len(), 5000);
+    assert_eq!(seen, (0..2000).collect::<Vec<i64>>());
 }
 
 #[tokio::test(flavor = "multi_thread")]

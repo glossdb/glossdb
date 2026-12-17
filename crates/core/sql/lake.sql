@@ -17,7 +17,7 @@ CREATE MACRO gloss._lib.lit(x) AS '''' || replace(x, '''', '''''') || '''';
 CREATE VIEW gloss._lib.schemas AS
 SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part, s.end_snapshot
 FROM __ducklake_metadata_lake.ducklake_schema s LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id;
-CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.schemas WHERE end_snapshot IS NULL;
+CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.schemas WHERE end_snapshot IS NULL ORDER BY schema_name, part;
 
 -- Every record DuckLake has of a table, a view or a macro: its name from `begin_snapshot` until `end_snapshot`, also
 -- where its schema is gone (`schema_id` not in gloss.schemas). A replaced one has a new id; a renamed one has a new
@@ -38,7 +38,7 @@ JOIN gloss._lib.schemas p USING (schema_id);
 -- Every table, view and macro of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not
 -- a change of its rows.
 CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
-CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here;
+CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here ORDER BY schema_name, part, object_name, kind;
 -- The tables and views among them: what has rows and columns. A macro may have the full name of one.
 CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'view');
 
@@ -51,7 +51,8 @@ FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.objects o ON o.object
 WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
-FROM gloss_model.column c JOIN gloss._lib.here o USING (thing);
+FROM gloss_model.column c JOIN gloss._lib.here o USING (thing)
+ORDER BY schema_name, part, object_name, column_order;
 
 -- The graph (gloss_model.edge): one thing depends on another, and each row is a sentence. `<view or macro> reads
 -- <thing>`: its text names it. `<table> filled by <view>`: the newest comment on the view asks for it (`table`).
@@ -114,7 +115,8 @@ WITH RECURSIVE d(thing, distance) USING KEY (thing) AS (
   SELECT e.thing, min(d.distance) + 1 FROM d JOIN gloss_model.edge e ON e.needs = d.thing
   WHERE e.thing NOT IN (SELECT thing FROM recurring.d) GROUP BY 1)
 SELECT coalesce(o.schema_name, d.thing.schema_name) AS schema_name, coalesce(o.part, d.thing.part) AS part, coalesce(o.object_name, d.thing.object_name) AS object_name, o.kind, d.distance
-FROM d LEFT JOIN gloss._lib.here o USING (thing);
+FROM d LEFT JOIN gloss._lib.here o USING (thing)
+ORDER BY distance, schema_name, part, object_name, kind;
 
 -- Everything a thing depends on, the same way: down to the views that read a source's files.
 CREATE MACRO gloss.upstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
@@ -124,7 +126,8 @@ WITH RECURSIVE u(thing, distance) USING KEY (thing) AS (
   SELECT e.needs, min(u.distance) + 1 FROM u JOIN gloss_model.edge e ON e.thing = u.thing
   WHERE e.needs NOT IN (SELECT thing FROM recurring.u) GROUP BY 1)
 SELECT coalesce(o.schema_name, u.thing.schema_name) AS schema_name, coalesce(o.part, u.thing.part) AS part, coalesce(o.object_name, u.thing.object_name) AS object_name, o.kind, u.distance
-FROM u LEFT JOIN gloss._lib.here o USING (thing);
+FROM u LEFT JOIN gloss._lib.here o USING (thing)
+ORDER BY distance, schema_name, part, object_name, kind;
 
 -- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
 -- that wrote it and its place among the rows written. The schema is named first, and only its table is read.

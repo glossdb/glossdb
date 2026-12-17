@@ -56,7 +56,7 @@ async fn read(State(lake): State<Arc<Lake>>, body: String) -> Response {
         .read_for_caller(glossdb_engine::Caller::new(), &body)
         .await
     {
-        Ok(read) => Json(wire::read(read)).into_response(),
+        Ok(results) => Json(wire::read(&results)).into_response(),
         Err(e) => failed(&e),
     }
 }

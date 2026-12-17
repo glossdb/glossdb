@@ -22,14 +22,9 @@ pub fn answer(a: &Answer) -> Value {
     })
 }
 
-/// A reading call: the rows of each statement, and before them `cut` where a statement had more rows than an answer
-/// takes: a client that shows only the beginning shows that.
-pub fn read(read: glossdb_core::Read) -> Value {
-    if read.cut.is_empty() {
-        json!({ "results": read.results })
-    } else {
-        json!({ "cut": read.cut, "results": read.results })
-    }
+/// A reading call: the rows of each statement, all of them.
+pub fn read(results: &[Vec<glossdb_engine::Row>]) -> Value {
+    json!({ "results": results })
 }
 
 /// The code says the caller's next move.

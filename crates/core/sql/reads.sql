@@ -72,12 +72,12 @@ SELECT (SELECT count(*) FROM l) AS a_values, (SELECT count(*) FROM r) AS b_value
 
 -- The keys that repeat: `k` is a column, or several in brackets.
 CREATE MACRO gloss.key_repeats(t, k) AS TABLE
-SELECT k AS key, count(*) AS rows FROM query_table(t) GROUP BY ALL HAVING count(*) > 1;
+SELECT k AS key, count(*) AS rows FROM query_table(t) GROUP BY ALL HAVING count(*) > 1 ORDER BY 2 DESC, 1;
 
 -- The keys of one table that another does not hold, and in how many rows each occurs.
 CREATE MACRO gloss.orphans(c, ck, p, pk) AS TABLE
 SELECT ck AS key, count(*) AS rows FROM query_table(c)
-WHERE ck IS NOT NULL AND ck NOT IN (SELECT pk FROM query_table(p) WHERE pk IS NOT NULL) GROUP BY ALL;
+WHERE ck IS NOT NULL AND ck NOT IN (SELECT pk FROM query_table(p) WHERE pk IS NOT NULL) GROUP BY ALL ORDER BY 2 DESC, 1;
 
 -- The columns that tell the rows of a table apart: filled in every row, no value twice.
 CREATE MACRO gloss.key_candidate(t) AS TABLE
@@ -85,7 +85,7 @@ WITH n AS (SELECT count(*) AS row_count FROM query_table(t)),
 d AS (UNPIVOT (SELECT count(DISTINCT COLUMNS(*)) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE distinct_values),
 f AS (UNPIVOT (SELECT count(COLUMNS(*)) FROM query_table(t)) ON COLUMNS(*) INTO NAME column_name VALUE filled)
 SELECT d.column_name, n.row_count FROM d JOIN f USING (column_name), n
-WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_count;
+WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_count ORDER BY d.column_name;
 
 -- What a load brought to a table, against what stood: the rows that came between two snapshots (DuckLake's
 -- change feed) and the rows of the table that did not, column by column. Per column: how often it is empty; the

@@ -43,7 +43,8 @@ is a field beside the code.
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
 | `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
-A reading call answers with `results`: per statement, its rows.
+A reading call answers with `results`: per statement, all its rows. A result that is too big is an
+error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`.
 
 ## 3. What became of the old refusals (December: 136 of the 291 failures were ours)
 
@@ -64,9 +65,6 @@ A reading call answers with `results`: per statement, its rows.
    source's files land; a contract is a view.
 2. A call reads or writes. A writing call is SQL with who and why, one transaction;
    an engine error stops all of it. A reading call cannot change the lake.
-   An answer longer than a client shows ends early: `cut` has the rows there are and, in `rest`, the
-   statement that reads on. A result kept is gone after 50 newer ones and when the server stops:
-   `gloss_kept.r<number>` does not exist then; send your statement again.
 3. What you know about a table or column is a JSON comment on it. The properties and
    the types of their values are in `gloss.vocabulary`; add a row for a new one. The filters:
    `required`, `allowed_values`, `minimum`, `maximum`, `pattern`. Each table has a row

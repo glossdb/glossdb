@@ -59,7 +59,6 @@ pub struct Statement {
     pub text: String,
     pub transaction: bool,
     pub creates: bool,
-    pub selects: bool,
 }
 fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
     let pieces = db.pieces(text)?.into_iter();
@@ -68,7 +67,6 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
             text,
             transaction: kind == glossdb_engine::StatementType::Transaction,
             creates: kind == glossdb_engine::StatementType::Create,
-            selects: kind == glossdb_engine::StatementType::Select,
         })
         .collect())
 }
@@ -249,106 +247,15 @@ fn transact(s: &Session, c: &Call) -> Result<Vec<usize>, Error> {
     Ok(rows)
 }
 
-/// How much of its rows a reading call answers, and the number the next kept result gets. `None` for the server's
-/// own reads: all of them.
-pub type Most = Option<Page>;
-pub struct Page {
-    pub rows: usize,
-    pub chars: usize,
-    pub kept: std::sync::Arc<std::sync::atomic::AtomicU64>,
-}
-
-/// The rows of a reading call, and for each statement that had more than the answer takes: its number, its rows,
-/// those answered, and the statement that reads the rest.
-pub struct Read {
-    pub results: Vec<Vec<Row>>,
-    pub cut: Vec<Row>,
-}
-
-/// A result with more rows than this is not kept: nobody reads it to its end.
-const KEPT_ROWS: usize = 10_000;
-/// The newest results kept. An older one goes, and the engine says that its table is not there.
-const KEPT_RESULTS: u64 = 50;
-
-/// A statement with more rows than the answer takes. It is run once more into a table, and the rows answered are
-/// read from that table, so that the rest goes on where they end, whatever order the statement left open and whatever
-/// changed in the lake since.
-fn longer(
-    s: &Session,
-    statement: &Statement,
-    page: &Page,
-    room: &mut usize,
-    kept: &mut Vec<u64>,
-) -> Result<(Option<Vec<Row>>, Row), Error> {
-    let mut said = Row::new();
-    if statement.selects {
-        let number = page.kept.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let rows = s.run(
-            &format!(
-                "CREATE TEMP TABLE _gloss_r{number} AS FROM ({}\n) LIMIT {}",
-                statement.text.trim_end().trim_end_matches(';'),
-                KEPT_ROWS + 1
-            ),
-            &[],
-        )?;
-        if rows <= KEPT_ROWS {
-            let whole = *room == page.chars;
-            let table = format!("FROM temp._gloss_r{number}");
-            let (answered, _) = s.rows_within(&table, &[], page.rows, room)?;
-            said.insert("rows".into(), rows.into());
-            said.insert("rows_answered".into(), answered.len().into());
-            kept.push(number);
-            let rest = format!("FROM gloss_kept.r{number} OFFSET {}", answered.len());
-            said.insert("rest".into(), rest.into());
-            if answered.is_empty() && whole {
-                let more = "the next row alone is longer than an answer: name the columns you need, and read a long text in parts with substr";
-                said.insert("more".into(), more.into());
-            }
-            return Ok((Some(answered), said));
-        }
-        s.run(&format!("DROP TABLE temp._gloss_r{number}"), &[])?;
-    }
-    let more = format!(
-        "more rows than one answer takes, and not kept: a result is kept up to {KEPT_ROWS} rows, of a query. Aggregate or filter"
-    );
-    said.insert("more".into(), more.into());
-    Ok((None, said))
-}
-
 /// A reading call: the caller's statements in a read-only transaction, without who and why. The engine itself
-/// stops a write to the lake in it, so its commit stores nothing: it lets go of the lake and leaves the connection its
-/// temporary tables, the results to keep for the calls after this one.
-fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+/// stops a write to the lake in it. Nothing is committed and the server does nothing after it. `room`: the
+/// characters all its rows may take.
+fn reading(s: &Session, statements: &[Statement], mut room: usize) -> Result<Vec<Vec<Row>>, Error> {
     s.run("BEGIN TRANSACTION READ ONLY", &[])?;
-    let (rows_most, mut room) = match &most {
-        Some(page) => (page.rows, page.chars),
-        None => (usize::MAX, usize::MAX),
-    };
-    let mut read = Read {
-        results: Vec::new(),
-        cut: Vec::new(),
-    };
-    let mut kept = Vec::new();
+    let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
-        let before = room;
-        let mut one = || -> Result<Vec<Row>, Error> {
-            let (rows, more) = s.rows_within(&statement.text, &[], rows_most, &mut room)?;
-            let (true, Some(page)) = (more, &most) else {
-                return Ok(rows);
-            };
-            let mut left = before;
-            let (again, mut said) = longer(s, statement, page, &mut left, &mut kept)?;
-            if again.is_some() {
-                room = left;
-            }
-            let rows = again.unwrap_or(rows);
-            said.insert("statement".into(), (i + 1).into());
-            said.insert("rows_answered".into(), rows.len().into());
-            read.cut.push(said);
-            Ok(rows)
-        };
-        match one() {
-            Ok(rows) => read.results.push(rows),
+        match s.rows_within(&statement.text, &[], &mut room) {
+            Ok(rows) => results.push(rows),
             Err(mut e) => {
                 let _ = s.run("ROLLBACK", &[]);
                 e.statement = Some(i + 1);
@@ -360,16 +267,8 @@ fn reading(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Er
             s.run("BEGIN TRANSACTION READ ONLY", &[])?;
         }
     }
-    s.run("COMMIT", &[])?;
-    for number in kept {
-        s.run(
-            &format!("CREATE TABLE gloss_kept.r{number} AS FROM temp._gloss_r{number}"),
-            &[],
-        )?;
-        let old = number.saturating_sub(KEPT_RESULTS);
-        s.run(&format!("DROP TABLE IF EXISTS gloss_kept.r{old}"), &[])?;
-    }
-    Ok(read)
+    s.run("ROLLBACK", &[])?;
+    Ok(results)
 }
 
 /// What the engine stopped leaves no open transaction behind.
@@ -727,9 +626,9 @@ pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// A reading call: the caller's statements in a read-only transaction. Nothing is committed.
-pub fn read(s: &Session, statements: &[Statement], most: Most) -> Result<Read, Error> {
+pub fn read(s: &Session, statements: &[Statement], room: usize) -> Result<Vec<Vec<Row>>, Error> {
     let start = std::time::Instant::now();
-    let done = reading(s, statements, most);
+    let done = reading(s, statements, room);
     log(
         "read",
         "",
@@ -772,9 +671,6 @@ pub struct Lake {
     db: Db,
     mark: std::sync::Arc<Mark>,
     calls: std::sync::atomic::AtomicU64,
-    /// The number of the next result kept (`gloss_kept.r<number>`). It starts at the time of the start, so that a name
-    /// given before a restart is not another result after it.
-    kept: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Lake {
@@ -782,14 +678,10 @@ impl Lake {
     /// (`glossdb_engine::start`).
     pub fn open(init: &str, limits: Limits) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
-        let started = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         Ok(Lake {
             db: open(init, limits, &mark)?,
             mark,
             calls: 0.into(),
-            kept: std::sync::Arc::new(started.into()),
         })
     }
 
@@ -819,24 +711,21 @@ impl Lake {
         statements: &str,
     ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let all = self.db.read(caller, move |s| read(s, &statements, None));
-        Ok(all.await?.results)
+        self.db
+            .read(caller, move |s| read(s, &statements, usize::MAX))
+            .await
     }
 
-    /// As `read`, for a caller: up to the rows and the size one answer takes, and where the rest of a longer one is read.
+    /// As `read`, for a caller: a result that is too big is an error.
     pub async fn read_for_caller(
         &self,
         caller: glossdb_engine::Caller,
         statements: &str,
-    ) -> Result<Read, Error> {
+    ) -> Result<Vec<Vec<Row>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let most = Some(Page {
-            rows: self.db.limits.answer_rows,
-            chars: self.db.limits.answer_chars,
-            kept: std::sync::Arc::clone(&self.kept),
-        });
+        let room = self.db.limits.answer_chars;
         self.db
-            .read(caller, move |s| read(s, &statements, most))
+            .read(caller, move |s| read(s, &statements, room))
             .await
     }
 

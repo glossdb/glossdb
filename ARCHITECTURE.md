@@ -198,7 +198,6 @@ come from its text like any view's.
 | Structure | Leans on | Ours |
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
-| An answer longer than a client shows | a temporary table, which a read-only transaction allows; a database in memory beside the lake | the result as a table `gloss_kept.r<number>`, and in `cut` the statement that reads on. MCP has no paging of a tool's result. `LIMIT` and `OFFSET` on the caller's statement gave other rows from one page to the next where it names no order (a grouping, a join, a `DISTINCT`) |
 | Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss._lib.fact`, one row per property, for the server; `gloss.facts('<schema>')`, the same with one row per table or column, for who reads |
 | Schema comment, question, remark, decision, load request, result, rejected line, per source and output; the vocabulary, one for the lake | the engine's plan of a statement, to see a schema being made | 7 tables per schema and the empty part `_rows` and 1 in `gloss`, written by inserts |
 | **The names in a view**: each of the lake with its schema | the engine, which binds the view's query once more by itself, inside the caller's transaction | one fixed sentence under the engine's error |

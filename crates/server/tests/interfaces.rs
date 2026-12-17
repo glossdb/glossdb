@@ -22,8 +22,7 @@ fn served() -> Served {
         connections: 4,
         wait: Duration::from_secs(5),
         deadline: Duration::from_secs(120),
-        answer_rows: 1000,
-        answer_chars: 60_000,
+        answer_chars: 45_000,
     };
     let lake = Arc::new(Lake::open(&glossdb_engine::start::workspace(dir.path()), limits).unwrap());
     let skills =
