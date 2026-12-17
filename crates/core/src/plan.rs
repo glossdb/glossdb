@@ -19,8 +19,6 @@ type Sources = BTreeSet<Source>;
 pub struct Lineage {
     pub columns: Vec<Sources>,
     pub rows: Sources,
-    /// What an `ORDER BY` sorts by: it decides the rows where a `LIMIT` is above it.
-    order: Sources,
 }
 
 /// The lineage of a query from its plan. `Err`: why there is none, in the engine's words or ours.
@@ -93,11 +91,12 @@ struct Table {
 struct Index {
     index: u64,
 }
-/// A join's condition: an expression over the left side compared with one over the right.
+/// A join's condition: an expression over the left side compared with one over the right; without a right one, any
+/// expression over both.
 #[derive(Deserialize)]
 struct Condition {
     left: References,
-    right: References,
+    right: Option<References>,
 }
 
 /// One reference of an expression to a column below: by position, or by the number of the operator and the position.
@@ -260,10 +259,6 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
     if matches!(kind, "UNION" | "EXCEPT" | "INTERSECT") {
         return set_operation(&below, kind == "UNION" && op.setop_all);
     }
-    let order = match below.as_slice() {
-        [one] => one.order.clone(),
-        _ => Sources::new(),
-    };
     let mut rows = union(below.iter().map(|b| &b.rows));
     let columns: Vec<Sources> = below.into_iter().flat_map(|b| b.columns).collect();
     let under = Below {
@@ -273,13 +268,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
             _ => None,
         },
     };
-    let done = |columns, rows| {
-        Ok(Lineage {
-            columns,
-            rows,
-            order: Sources::new(),
-        })
-    };
+    let done = |columns, rows| Ok(Lineage { columns, rows });
     match kind {
         "GET" => get(op, &under, rows),
         "PROJECTION" => done(op.expressions.each_over(&under)?, rows),
@@ -300,24 +289,16 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
             rows.extend(op.order_by.over(&under)?);
             done(columns, rows)
         }
-        // an order alone is in no value and decides no row
+        // an order decides which rows a LIMIT above takes, also one in a view that reads this one
         "ORDER_BY" => {
-            let order = op.orders.over(&under)?;
-            Ok(Lineage {
-                columns: kept(columns, &op.projection_map)?,
-                rows,
-                order,
-            })
+            rows.extend(op.orders.over(&under)?);
+            done(kept(columns, &op.projection_map)?, rows)
         }
         "TOP_N" => {
             rows.extend(op.orders.over(&under)?);
             done(columns, rows)
         }
-        "LIMIT" => {
-            rows.extend(order);
-            done(columns, rows)
-        }
-        "CROSS_PRODUCT" | "POSITIONAL_JOIN" | "SAMPLE" => done(columns, rows),
+        "LIMIT" | "CROSS_PRODUCT" | "POSITIONAL_JOIN" | "SAMPLE" => done(columns, rows),
         "WINDOW" => {
             let made = made_of(op.expressions.each_over(&under)?, &rows);
             done([columns, made].concat(), rows)
@@ -406,11 +387,7 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
         if !op.projected_input.is_empty() {
             columns.extend(kept(under.columns.to_vec(), &op.projected_input)?);
         }
-        return Ok(Lineage {
-            columns,
-            rows,
-            order: Sources::new(),
-        });
+        return Ok(Lineage { columns, rows });
     };
     rows.insert((table.clone(), "*".into()));
     let column = |i: &Index| {
@@ -432,7 +409,6 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
             &op.projection_ids,
         )?,
         rows,
-        order: Sources::new(),
     })
 }
 
@@ -445,8 +421,13 @@ fn join(op: &Operator, left: Lineage, right: Lineage) -> Result<Lineage, String>
     let mut on = op.condition.over(&side(&both))?;
     on.extend(op.predicate.over(&side(&both))?);
     for c in &op.conditions {
-        on.extend(c.left.over(&side(&left.columns))?);
-        on.extend(c.right.over(&side(&right.columns))?);
+        match &c.right {
+            Some(of_right) => {
+                on.extend(c.left.over(&side(&left.columns))?);
+                on.extend(of_right.over(&side(&right.columns))?);
+            }
+            None => on.extend(c.left.over(&side(&both))?),
+        }
     }
     let mut given = kept(left.columns, &op.left_projection_map)?;
     let others = kept(right.columns, &op.right_projection_map)?;
@@ -481,7 +462,6 @@ fn join(op: &Operator, left: Lineage, right: Lineage) -> Result<Lineage, String>
     Ok(Lineage {
         columns: given,
         rows,
-        order: Sources::new(),
     })
 }
 
@@ -498,9 +478,5 @@ fn set_operation(of: &[Lineage], all: bool) -> Result<Lineage, String> {
     if !all {
         rows.extend(union(&columns));
     }
-    Ok(Lineage {
-        columns,
-        rows,
-        order: Sources::new(),
-    })
+    Ok(Lineage { columns, rows })
 }

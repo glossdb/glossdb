@@ -1183,6 +1183,26 @@ async fn a_view_or_macro_names_everything_of_the_lake_with_its_schema() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_view_is_not_replaced_by_one_that_reads_itself() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "two views",
+        "CREATE SCHEMA c; CREATE VIEW c.a AS SELECT k FROM s.t; CREATE VIEW c.b AS SELECT k FROM c.a",
+    )
+    .await
+    .unwrap();
+    let before = l.rows("FROM c.b").await;
+    for circle in ["c.a", "c.b"] {
+        let replace = format!("CREATE OR REPLACE VIEW c.a AS SELECT k FROM {circle}");
+        let said = l.write("agent:a", "a circle", &replace).await.unwrap_err();
+        assert_eq!(said.code, Code::Statement, "{circle}");
+    }
+    assert_eq!(l.rows("FROM c.b").await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_table_asked_for_in_another_case_is_filled_again() {
     let l = lake();
     l.source().await;

@@ -407,6 +407,37 @@ async fn the_joins_and_filters_of_each_branch_of_a_stored_union_are_read() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_sort_below_a_limit_and_a_join_on_more_than_equal_keys_decide_the_rows() {
+    let l = lake();
+    l.source().await;
+    l.source_of("r", "d", "full", &["k"], "k,m\n1,x\n2,y\n")
+        .await;
+    l.write(
+        "agent:a",
+        "two ways to decide rows",
+        "
+        CREATE SCHEMA c;
+        CREATE VIEW c.sorted AS SELECT k, v FROM s.t ORDER BY v DESC;
+        CREATE VIEW c.first AS SELECT k FROM c.sorted LIMIT 1;
+        CREATE VIEW c.joined AS SELECT t.k FROM s.t t LEFT JOIN r.d d ON t.k = d.k AND (d.m = 'x' OR t.v > 1)",
+    )
+    .await
+    .unwrap();
+    for (view, wanted) in [
+        ("first", vec!["t.*", "t.v"]),
+        ("joined", vec!["d.*", "d.k", "d.m", "t.*", "t.k", "t.v"]),
+    ] {
+        let rows = l
+            .rows(&format!(
+                "SELECT in_object || '.' || in_column AS f FROM gloss.column_lineage('c', '{view}') WHERE basis <> 'value' ORDER BY 1"
+            ))
+            .await;
+        let found: Vec<_> = rows.iter().map(|r| &r["f"]).collect();
+        assert_eq!(found, wanted, "{view}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_column_is_followed_through_macros_and_through_a_table_an_output_fills() {
     let l = lake();
     l.source().await;

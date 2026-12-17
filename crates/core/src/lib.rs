@@ -97,7 +97,8 @@ struct Made {
 /// What the server does for a statement the engine has just run, in the same transaction. A new source or
 /// contract gets its part for the metadata about it, so the statements after this one may write there. A view's query
 /// is bound once more by itself: the engine looks for a name without a schema beside the view it creates, and beside
-/// nothing else, so here it does not find it. A macro's names it looks for like that itself.
+/// nothing else, so here it does not find it. It also finds here that the view reads itself, which the creation lets
+/// pass. A macro's names it looks for like that itself.
 fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
     match (made.kind.as_str(), &made.query) {
         ("schema", _) => {
@@ -114,7 +115,10 @@ fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
             };
             let bound = s.run(&format!("DESCRIBE {}", text.query), &[]);
             bound.map(|_| ()).map_err(|mut e| {
-                e.message = format!("{}\n{INCOMPLETE}", e.message);
+                // a name that is not found; a view that reads itself is found here too, and the engine says so
+                if e.engine.as_deref() == Some("DatabaseCatalog") {
+                    e.message = format!("{}\n{INCOMPLETE}", e.message);
+                }
                 e
             })
         }

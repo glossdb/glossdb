@@ -35,7 +35,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 | Another view is created, a table or view is dropped | reads no data: answers with each view above the change that the engine no longer accepts |
 | Anything else is stated | nothing is read for the answer |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | in the call, right after the engine created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it |
-| A view is created or replaced | in the call, right after the engine ran the statement: where its query can name something of the lake without its schema, binds it once more by itself, which finds such a name. After the commit the server reads it for its model (its columns and what each is made from) |
+| A view is created or replaced | in the call, right after the engine ran the statement: where its query can name something of the lake, binds it once more by itself, which finds a name without its schema and a view that reads itself. After the commit the server reads it for its model (its columns and what each is made from) |
 | A question or a decision is recorded | nothing |
 | Someone wants the state now | queries the view: the output's, the check, the row view |
 
@@ -99,7 +99,7 @@ caller sees a secret without its value.
 **Column lineage is read from DuckDB's own plan.** `json_serialize_plan` gives the plan of a query as the engine bound it, before it is
 optimised: every name is resolved, stars and macros are replaced by what they stand for, and an expression refers to a column by its
 position below. The server follows it from the top to the tables (`crates/core/src/plan.rs`): for each column the columns its value is made
-from, and for the query the columns that decide its rows. The text is read as a stream; of an expression only the positions it refers to are kept.
+from, and for the query the columns that decide its rows; what it sorts by is among them, since a `LIMIT` in a view above takes its rows in that order. The text is read as a stream; of an expression only the positions it refers to are kept.
 
 A plan on the lake itself would go through every view below, to its tables: up to 70 MB for a lake of 350 views. So each view is
 planned over **stand-ins**: `gloss_shape`, an in-memory database with every table and view of the lake again as an empty table with its columns, and
@@ -110,7 +110,8 @@ The views are read side by side, each on one of several connections, on threads 
 
 Compared on 45 lakes (16 December 2026): one step at a time and followed through, the same sources as the full plan of each view on the lake for 20,571 of
 20,575 columns of 1,342 views, and the same columns that decide the rows for all of them. The four come from constants in a view of their own: the server names
-that view, where the full plan has no name for it. Changing the values of a column and looking at what changes (22,000 trials) found no column that the plan lacks.
+that view, where the full plan has no name for it. That comparison walks both plans alike, so it does not show an error of the walk. Changing the values of a column does: where a view's rows change, the column has to be
+in its lineage. Found in 22,000 trials on the lakes and, on 17 December, in 170,000 on 1,200 made queries (60 forms, each read by 10 others, as a view and as a subquery): none missing.
 
 What it does not do: the engine writes no plan of a query that reads a file, so a column ends at the build view that reads it (#326), and a view that
 reads a file and a table is `not read`. A subquery that aggregates over rows matched to the outer one, `(SELECT max(r) FROM d WHERE d.k = t.k)`, is a join
@@ -149,9 +150,9 @@ with every replacement, and identifies nothing here. An edge goes from what depe
 An edge follows from one text or one comment, so it does not change when something else comes or goes; a name nothing belongs to is a
 thing that is not there, dropped or not filled yet. That holds because texts have full names. A name without
 its schema the engine looks up each time the view runs, beside the view and then in `main`, and in a macro beside the view that calls it; no setting
-of DuckDB turns that off (`search_path` adds to it). So the door binds a view's query once more by itself, where the engine does not look beside the view (not where the parser shows only full names and
+of DuckDB turns that off (`search_path` adds to it). So the door binds a view's query once more by itself, where the engine does not look beside the view (not where the parser shows no table and only
 the engine's functions: binding a view over a file opens the file again): it does not find the name, and its error is the
-answer, with the full name (`Did you mean "s.t"?`). A macro's names it looks for like that itself. And no macro has the name of an engine
+answer, with the full name (`Did you mean "s.t"?`). A view replaced by one that reads itself, which DuckLake takes, ends here too. A macro's names it looks for like that itself. And no macro has the name of an engine
 function, which would take the function's place in the views beside it. What is left: a table in `main` is found without its schema, which nothing here
 uses; a macro whose text cannot be bound without its arguments is seen when a view calls it; and a table named in a
 string (`query_table('…')`, `query('…')`) is in no edge, though column lineage follows it. The server's own macros are not in the graph.

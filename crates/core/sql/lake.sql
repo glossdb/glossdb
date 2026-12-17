@@ -69,12 +69,11 @@ FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coale
       FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
 WHERE s <> '';
 
--- Whether a query, as the engine's parser has it, can name something of the lake beside its full table names: a table without a
--- schema (one of its own WITH, a file, or one of the lake), a table in a string, or a function that is not the engine's. The
--- last whatever its schema: the parser has `k.f()`, a call on the column k, as f in a schema k.
-CREATE MACRO gloss._lib.unclear(tree) AS EXISTS (
+-- Whether a query, as the engine's parser has it, can name something of the lake: it names a table, or calls a function that is
+-- not the engine's or one that takes a table's name as a string.
+CREATE MACRO gloss._lib.names_any(tree) AS EXISTS (
   FROM json_tree(tree) WHERE type = 'OBJECT'
-  AND ((value->>'type' = 'BASE_TABLE' AND coalesce(value->>'schema_name', value->>'schema', '') = '')
+  AND (value->>'type' = 'BASE_TABLE'
     OR (value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function) OR lower(value->>'function_name') IN ('query', 'query_table')))));
 
 -- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.
