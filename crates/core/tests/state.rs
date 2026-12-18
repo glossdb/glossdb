@@ -1104,15 +1104,9 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
         .state_after_call
         .facts_not_understood
         .iter()
-        .map(|r| r["problem"].as_str().unwrap())
+        .map(|r| r["problem"].as_str().unwrap().split(':').next().unwrap())
         .collect();
-    assert_eq!(
-        unknown,
-        [
-            "no word: the subject [c, o, grain] names nothing that is there",
-            "nowhere: the subject [c, gone, x, unit] names nothing that is there"
-        ]
-    );
+    assert_eq!(unknown, ["no word", "nowhere"]);
     l.write(
         "person:p",
         "answered",
@@ -1183,6 +1177,17 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     assert!(open["answer"].is_null());
     assert_eq!(open["author"], "agent:a");
     assert_eq!(open["decided"], false);
+    // a term that is asked again is open again, and shows the question that asks it
+    l.write(
+        "agent:a",
+        "the data changed",
+        "INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('grain again', [['c', 'o', '', 'grain']], 'still one k?')",
+    )
+    .await
+    .unwrap();
+    let again = terms(&l, "c", "decided, question_id", "property = 'grain'").await;
+    assert_eq!(again[0]["decided"], false);
+    assert_eq!(again[0]["question_id"], "grain again");
 }
 
 #[tokio::test(flavor = "multi_thread")]

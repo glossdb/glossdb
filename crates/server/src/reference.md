@@ -87,7 +87,8 @@ INSERT INTO <source>._gloss.remark VALUES ('<question id>', '<what you can say w
 
 - `subjects`: what it is about, one or several. A table or view, a column, or one term: the property after the column,
   and `''` for the column where the term is the table's or view's (`['<output>', '<view>', '', 'grain']`). The person's
-  answer decides the terms it names, and no others; an answer to a `proposal` decides which columns there are and their names.
+  answer decides the terms it names, and no others; a term that is asked again is open until that question is answered. An
+  answer to a `proposal` decides which columns there are and their names.
 - `form`: the fields the person settles, `string`, `number`, `integer`, `boolean`, a choice (`enum`) or several (`array` of
   `enum`). `default` is your reading.
 - `proposal`: a view or table. The card shows it column by column with what is stated; the person keeps, leaves out, renames

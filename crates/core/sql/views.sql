@@ -75,9 +75,11 @@ f AS (
   SELECT of AS schema_name, s.part, s.object_name, s.column_name, k.key AS property, k.value, s.snapshot_id, w.author, w.commit_message AS reason
   FROM said s JOIN __ducklake_metadata_lake.ducklake_snapshot_changes w USING (snapshot_id),
        json_each(CASE WHEN s.comment IS NULL THEN '{}' WHEN coalesce(TRY(json_type(s.comment)), '') = 'OBJECT' THEN s.comment ELSE json_object('description', s.comment) END) k),
--- each term a question names that asked about a term, not about a table to look at
+-- each term a question names that asked about a term, not about a table to look at: the newest question on it
+-- counts, so a term that is asked again is open again
 about AS (
-  SELECT u.path, arg_max(u.question_id, (u.snapshot_id, u.question_id)) AS question_id, bool_or(coalesce(u.answer <> 'unknown', false)) AS decided
+  SELECT u.path, arg_max(u.question_id, (u.snapshot_id, u.question_id)) AS question_id,
+         arg_max(coalesce(u.answer <> 'unknown', false), (u.snapshot_id, u.question_id)) AS decided
   FROM (SELECT question_id, snapshot_id, answer, unnest(subjects) AS path FROM gloss.questions(of) WHERE proposal IS NULL) u
   GROUP BY 1)
 SELECT f.*, g.question_id,
@@ -192,13 +194,16 @@ SELECT DISTINCT o.schema_name, o.part, o.object_name, '', 'not read', NULL FROM 
 ORDER BY distance, schema_name, part, object_name, column_name, basis;
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
--- about. An output states it on itself; a table has the key of the view that fills it.
+-- about. An output states it on itself; a table on itself or on the view that fills it: where both do, one is chosen,
+-- the same in every read.
 CREATE MACRO gloss._lib.keys(of) AS TABLE
-WITH f AS (FROM gloss._lib.facts(of) WHERE column_name = '' AND object_name <> '' AND json_type(value) = 'ARRAY')
-SELECT object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM f WHERE part = '' AND property = 'key'
-UNION
-SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FROM f t JOIN f k USING (part, object_name)
-WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '';
+WITH f AS (FROM gloss._lib.facts(of) WHERE column_name = '' AND object_name <> '' AND json_type(value) = 'ARRAY'),
+k AS (
+  SELECT object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM f WHERE part = '' AND property = 'key'
+  UNION ALL
+  SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FROM f t JOIN f k USING (part, object_name)
+  WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '')
+SELECT object_name, arg_min(key, list_sort(key)::VARCHAR) AS key FROM k GROUP BY 1;
 
 -- 3. State.
 -- Each check of a source or contract, a view in _checks, with its rule where one is stated, and the statement that gives

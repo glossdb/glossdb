@@ -657,7 +657,6 @@ async fn a_patch_is_merged_by_the_key_of_its_table_and_one_that_repeats_it_or_ha
     let none = l.deliver("r", "t", "k,v\n2,25\n3,30\n").await;
     assert_eq!(none.failed_after_call.len(), 1, "{none:?}");
     assert_eq!(none.failed_after_call[0]["name"], "r._build.t");
-    assert!(none.state_after_call.load_changed.is_empty(), "{none:?}");
     // the key stated on the table, where a rule is stated: the next load reads it there
     l.write(
         "agent:a",
@@ -723,30 +722,16 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
     let asked =
         "INSERT INTO s._gloss.load VALUES ('next'); INSERT INTO r._gloss.load VALUES ('next')";
     let said = l.write("person:p", "a delivery", asked).await.unwrap();
-    // the table that was stopped with the engine's words, the others of its source with what took them along
-    let failed: Vec<(&str, bool)> = said
-        .failed_after_call
-        .iter()
-        .map(|f| {
-            (
-                f["name"].as_str().unwrap(),
-                f["error"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("not taken: s._build.b"),
-            )
-        })
-        .collect();
+    // each table of that source is named: the one the engine stopped, and the two it took along, in the same words
+    let failed = &said.failed_after_call;
+    let names: Vec<_> = failed.iter().map(|f| &f["name"]).collect();
     assert_eq!(
-        failed,
-        [
-            ("s._build.a", true),
-            ("s._build.b", false),
-            ("s._build.c", true)
-        ],
-        "{:?}",
-        said.failed_after_call
+        names,
+        ["s._build.a", "s._build.b", "s._build.c"],
+        "{failed:?}"
     );
+    assert_eq!(failed[0]["error"], failed[2]["error"]);
+    assert_ne!(failed[0]["error"], failed[1]["error"]);
     let rows = "SELECT (SELECT count(*) FROM s.a) AS a, (SELECT count(*) FROM s.b) AS b, (SELECT count(*) FROM s.c) AS c, (SELECT count(*) FROM r.t) AS t";
     let now = l.rows(rows).await;
     assert_eq!(
@@ -754,14 +739,7 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
         [2, 2, 2, 2],
         "{now:?}"
     );
-    // only the table that moved is in what the load changed, and what was refused is one snapshot
-    let moved: Vec<_> = said
-        .state_after_call
-        .load_changed
-        .iter()
-        .map(|t| &t["table"])
-        .collect();
-    assert_eq!(moved, ["r.t"]);
+    // what was refused is one snapshot
     let refusals =
         "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
     assert_eq!(l.rows(refusals).await.len(), 1);

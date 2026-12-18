@@ -326,8 +326,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 }))
                 .collect())),
             ("tables", Err(e)) => state.tables.push(row(vec![("table", name), ("error", e)])),
-            // no row: the load of this table was stopped, and what failed says so
-            ("load_changed", Ok(rows)) if rows.is_empty() => {}
             ("load_changed", Ok(rows)) => {
                 let count = |measure: &str| {
                     rows.iter()
@@ -556,14 +554,6 @@ fn each_or_its_refusal<'a>(
             stopped,
             format!("{}: {}", e.engine.unwrap_or_default(), e.message),
         ));
-        let name = |step: &Step| {
-            [&step.schema_name, &step.part, &step.object_name]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(".")
-        };
         for (_, with) in rest
             .iter()
             .enumerate()
@@ -571,10 +561,8 @@ fn each_or_its_refusal<'a>(
         {
             refused.push((
                 with,
-                format!(
-                    "not taken: {} was stopped, and a delivery is taken whole",
-                    name(stopped)
-                ),
+                "not taken: another table of this delivery was stopped, and a delivery is taken whole"
+                    .to_string(),
             ));
         }
         rest = rest[at + 1..]
