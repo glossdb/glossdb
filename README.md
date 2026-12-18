@@ -100,22 +100,23 @@ Any MCP client with the streamable HTTP transport:
 claude mcp add --transport http glossdb http://127.0.0.1:8080/mcp
 ```
 
-The server has two tools for SQL, `read` and `write`, the tool `ask`
-that puts open questions before a person.
+The server has two tools. `sql` runs DuckDB SQL: without a `reason` in a
+read-only transaction, with a `reason` as a change that is recorded with the
+caller's name. `ask` shows the open questions of a schema to its owner.
 
-Its instructions say how the lake works, what stands in it at the end
-of a piece of work and what is not the agent's to decide. How a source, a
-fact, a check or a question is written, and what a call answers, is one
-page, the resource
-[`doc://glossdb/reference.md`](crates/server/src/reference.md). What there is
-to read is a table, `gloss.reads`.
+The server's instructions describe the lake: its objects, what a source and an
+output contract contain, and what is expected when a schema is created and when
+a later delivery is loaded. The task itself comes from the user. The SQL for
+each object and the format of each result are on one page, the resource
+[`doc://glossdb/reference.md`](crates/server/src/reference.md). The table
+`gloss.reads` lists the lake's views and macros.
 
-Work takes two agents. One builds or takes in a delivery. Before it says it is
-finished, it starts a second one, who has only the lake and checks whether what
-stands there is right and whether anything is missing. The first corrects the
-lake, and the second looks again, until nothing is left. Its assignment is the
-one skill the server brings, served over MCP (the skills extension) and
-readable as a resource: [`skill://grill-the-lake/SKILL.md`](skills/grill-the-lake/SKILL.md).
+The server brings one skill, [`review`](skills/review/SKILL.md), served over MCP
+(the skills extension). The user starts it, in Claude Code with
+`/glossdb:review <schema>`. The reviewing agent compares the data contract with
+the data and records each finding as a data quality check or a question to the
+owner. A review in a new session is independent of the session that built the
+schema.
 
 `--skills <dir>` serves the skills of a folder beside it, one folder
 per skill. `kits/` holds skills for a line of business: `finance`,
@@ -125,10 +126,10 @@ be held against a contract that exists. Serve them with `--skills kits`.
 
 ## As a person
 
-Statements go to `/read`, or to `/write` with the reason as `?reason=`:
+Statements go to `/sql`. Add the reason as `?reason=` to change the lake:
 
 ```bash
-curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.contract('<schema>')"
+curl -s -X POST 'http://127.0.0.1:8080/sql' --data-binary "FROM gloss.contract('<schema>')"
 ```
 
 What arrives here is recorded as a person's. On either interface a

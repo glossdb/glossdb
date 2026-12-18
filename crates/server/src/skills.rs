@@ -7,8 +7,8 @@ use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// The core's own skill: its file by its path, and its text.
 const CORE: (&str, &str) = (
-    "grill-the-lake/SKILL.md",
-    include_str!("../../../skills/grill-the-lake/SKILL.md"),
+    "review/SKILL.md",
+    include_str!("../../../skills/review/SKILL.md"),
 );
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -76,9 +76,9 @@ mod tests {
         )
         .expect("a file");
         let core = catalog(&dir.path().join("a"), &[]).expect("the core's skill");
-        assert_eq!(names(&core), ["grill-the-lake"]);
+        assert_eq!(names(&core), ["review"]);
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
-        assert_eq!(names(&with), ["extra", "grill-the-lake"]);
+        assert_eq!(names(&with), ["extra", "review"]);
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
     }
 }

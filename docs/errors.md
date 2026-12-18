@@ -61,8 +61,8 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
 
 The instructions (`crates/server/src/instructions.md`) are loaded in every session. One page says how each thing is written and
 what a call answers (`crates/server/src/reference.md`), the table `gloss.reads` what there is to read, the table
-`gloss.vocabulary` what a fact may say. A second agent looks over what was left:
-`skills/grill-the-lake/SKILL.md`.
+`gloss.vocabulary` what a fact may say. The user starts a review with the skill
+`skills/review/SKILL.md`.
 
 ## By design: fail fast and loud
 
@@ -96,8 +96,8 @@ words. None of these is softened by a default or a special path.
 
 ## Decided by the lead
 
-1. A call either reads or writes, and says which. A writing call carries who and
-why; the interface requires both. A reading call carries neither and runs in a
+1. One tool and one route run SQL. A call with a reason is a writing call: it carries who and
+why. A call without a reason is a reading call and runs in a
 read-only transaction (`BEGIN TRANSACTION READ ONLY`): the engine itself stops a write
 to the lake in it, with the code `statement`; a temporary table and `AT (VERSION => n)`
 work (walk 18). A reading call commits nothing and

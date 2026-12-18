@@ -1,5 +1,5 @@
-//! The interfaces of one lake: `/mcp` for agents, `/read` and `/write` for people and programs, and the
-//! card a person answers questions in.
+//! The interfaces of one lake: `/mcp` for agents, `/sql` for people and programs, and the card a person
+//! answers questions in.
 //!
 //! The interface says what kind of caller speaks: the agent interface stamps an agent, the others a
 //! person. This build serves the interfaces open (`GLOSSDB_INSECURE_OPEN=true`): a caller is named by
@@ -41,7 +41,7 @@ pub const ACTOR_HEADER: &str = "x-glossdb-actor";
 pub struct Caller(pub String);
 
 #[derive(serde::Deserialize)]
-struct WriteParams {
+struct SqlParams {
     reason: Option<String>,
 }
 
@@ -49,37 +49,32 @@ fn failed(e: &glossdb_engine::Error) -> Response {
     (wire::status(e), Json(wire::error(e))).into_response()
 }
 
-/// A reading call: statements in the body, the rows of each in the answer.
-async fn read(State(lake): State<Arc<Lake>>, body: String) -> Response {
-    // the engine's token is cancelled when this future is dropped: a caller that goes stops its read
-    match lake
-        .read_for_caller(glossdb_engine::Caller::new(), &body)
-        .await
-    {
-        Ok(results) => Json(wire::Read { results }).into_response(),
-        Err(e) => failed(&e),
-    }
-}
-
-/// A writing call: statements in the body, why as `?reason=`.
-async fn write(
+/// A call over HTTP: statements in the body. With `?reason=` the call may change the lake; without
+/// it the engine runs it in a read-only transaction.
+async fn sql(
     State(lake): State<Arc<Lake>>,
-    Query(params): Query<WriteParams>,
+    Query(params): Query<SqlParams>,
     Extension(Caller(actor)): Extension<Caller>,
     body: String,
 ) -> Response {
-    let Some(reason) = params
+    let reason = params
         .reason
         .as_deref()
         .map(str::trim)
-        .filter(|r| !r.is_empty())
-    else {
-        let message = "a writing call says why: add ?reason=";
-        return (StatusCode::BAD_REQUEST, Json(json!({ "message": message }))).into_response();
-    };
-    match lake.write(&actor, reason, &body).await {
-        Ok(answer) => Json(wire::answer(&answer)).into_response(),
-        Err(e) => failed(&e),
+        .filter(|r| !r.is_empty());
+    match reason {
+        Some(reason) => match lake.write(&actor, reason, &body).await {
+            Ok(answer) => Json(wire::answer(&answer)).into_response(),
+            Err(e) => failed(&e),
+        },
+        // the engine's token is cancelled when this future is dropped: a caller that goes stops its read
+        None => match lake
+            .read_for_caller(glossdb_engine::Caller::new(), &body)
+            .await
+        {
+            Ok(results) => Json(wire::Read { results }).into_response(),
+            Err(e) => failed(&e),
+        },
     }
 }
 
@@ -197,8 +192,7 @@ pub fn router(
         )
     };
     let person = Router::new()
-        .route("/read", post(read))
-        .route("/write", post(write))
+        .route("/sql", post(sql))
         .route("/{schema}/ask", get(card_page).post(card_tool))
         .with_state(lake)
         .layer(axum::middleware::from_fn(|request, next| {
