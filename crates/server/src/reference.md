@@ -109,7 +109,7 @@ positive`, `accepted`, `rows left out`, `value corrected`) and the check in `sub
 | `snapshot_id` | the state this call left. Any table, view or check as of it: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` |
 | `rows_changed` | per statement the rows it changed |
 | `state_after_call` | how what the call touched stands now: |
-| `.load_changed` | per table that was filled, the rows that came, went and changed, the lines left out, and in `read` the statement that sets what came against what stood |
+| `.load_changed` | per table that was filled, the rows that came, went and changed (a `full` delivery: came and went), the lines left out, and in `read` the statement that sets what came against what stood |
 | `.tables` | each table whose rows changed and each view above it, read to the end |
 | `.checks` | the rows each check finds, of those that read what changed |
 | `.filters_broken` | per rule the rows that break it. A table with rules and no entry holds them all |
