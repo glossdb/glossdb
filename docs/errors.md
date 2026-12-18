@@ -53,7 +53,7 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
 | a temporary table or view, a file outside a load, a kept table written by hand | 35 | the statement runs (a temporary table: walk 11; the other two not run) |
 | a comment that is not JSON, or of the wrong shape | 36 | a comment in plain words is a description (walk 17); a property that is misspelt and a value of the wrong type are named in `state_after_call` of the same call (walk 17) |
 | a fact a person stated, changed by an agent | 16 | it is changed; the lake keeps both, with who and why. Who may is access control, later |
-| a view, check or load that cannot run | 14 | in `state_after_call` (a dropped column: walk 8) or in `failed_after_call` (a key repeated in a delivery: walk 9) |
+| a view, check or load that cannot run | 14 | in `state_after_call` (a dropped column: walk 8) or in `failed_after_call` (a patch that repeats its key, a value that does not fit its column; every table of that source's delivery is named, none moved) |
 | a name that does not exist | 8 | the engine's error, `statement` (walk 7 and 11) |
 | a call without a reason | 8 | open, see decisions |
 

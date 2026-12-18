@@ -303,7 +303,8 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- A row is a stated fact (gloss._lib.facts) with what it rests on; the type the engine gives a column (`type`); what
 -- nobody stated yet, without a value (gloss._lib.not_stated); a question at each thing it is about (gloss._lib.subjects),
 -- with the property where it names one and the answer where a person gave one (`question`; all of a question is in
--- gloss.questions); and whether its owner accepted it (`status`, gloss._lib.accepted).
+-- gloss.questions); whether its owner accepted it (`status`, gloss._lib.accepted); and at each table of a source the
+-- outcome of its newest load (`load`, gloss.results): its rows, or `stopped` with the words, and then a `problem`.
 -- `changed_since`: stated, written, asked or answered after its owner accepted the contract. The status stays; the owner
 -- sees what is new. Nothing is rolled into one figure: that is the owner's to say.
 CREATE MACRO gloss.contract(of) AS TABLE
@@ -324,6 +325,12 @@ term AS (
   UNION ALL
   SELECT c.part, c.object_name, c.column_name, 'type', to_json(c.column_type), false, true, NULL, NULL, o.snapshot_id, NULL, NULL
   FROM c JOIN o USING (part, object_name) WHERE c.part = ''
+  UNION ALL
+  -- the newest load of each table: the rows its delivery held, or the words it was stopped with
+  SELECT '', gloss._lib.asked(t.value).object_name, '', 'load', json_merge_patch('{}', json_object('rows', r.value::BIGINT, 'stopped', r.error, 'snapshot_id', r.built_snapshot_id)),
+         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load was stopped: the table stands as it was' END
+  FROM f t JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
+  WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL
   SELECT '', u.object_name, u.column_name, u.property, NULL, false, false, NULL, NULL, NULL,
          (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q

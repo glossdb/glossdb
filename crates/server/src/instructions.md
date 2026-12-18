@@ -8,7 +8,9 @@ You bring the trade. This data is new to you: what such data usually is elsewher
 
 **How it is kept**
 - A top-level schema is a source (tables, filled from files by a load) or an output (views on sources: what someone asked
-  for). Each has an owner, a person, and a contract: everything that is stated on it, which its owner accepts.
+  for). Each has an owner, a person, and a contract: everything that is stated on it, which its owner accepts. A source's
+  contract says what the data is and how it arrives, and its owner is who delivers it. An output's says what was asked for
+  and what was built for it, and its owner is who asked.
 - A fact is one term of it, what is known about a table, a view or a column: JSON in its comment, in the words of
   `gloss.vocabulary`. `FROM gloss.contract('<schema>')` is the contract: each term with what it rests on, what nobody
   stated yet, the questions and their answers.

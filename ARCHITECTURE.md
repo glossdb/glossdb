@@ -26,7 +26,7 @@ catalog. The catalog for several processes is PostgreSQL 18.
 
 | Event | What the server does after the call |
 |---|---|
-| A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: merged by the stated key, or inserted; a new column is added), then stores the outcome of the load |
+| A load is asked for (`INSERT INTO <source>._gloss.load`; think of a cron job) | reads the source's files into its tables (a delivery is `full`, `patch` or `append`: the table becomes the delivery, or it is merged by the table's key, or inserted; a new column is added; where one table is stopped, no table of that source moves), then stores the outcome of the load |
 | An agent changes a source's build view | rebuilds that table at once from the file as it is |
 | An agent or a person states a filter or a key | rewrites the row view (its text holds the values, so it reads as of a snapshot), and answers with the rows that break it |
 | Rows of a table change (a load, an insert, a rebuild) | answers with the table's rows, the rows that break each stated filter, the checks that read the table through any views between, and each view of an output above it, read to the end: its rows or the engine's error |
@@ -51,7 +51,8 @@ table is filled after the tables its view reads; then the row views to write, wh
 table has none or its stated filters give another text. The tables are one
 transaction, the row views a second. The engine's
 error ends a transaction, so where it refuses a step, those before it run once more and
-are committed, and the work goes on after it: a step runs twice at most. What was refused
+are committed, and the work goes on after it: a step runs twice at most. With a refused table go the
+other tables of its source or output: none of them is committed. What was refused
 is stored in one snapshot at the end, each as that thing's result with the engine's words.
 A refused row view is tried again after each call that concerns its source or output; when
 it is no longer refused, that is stored as its outcome. Nothing
@@ -244,10 +245,14 @@ Spike size: 375 lines of SQL in 18 files, 251 lines of Rust for the call and the
    everyone who reads it. That is the red output. The call that dropped the column
    gets every view above it back as broken, without a row being read (walk 8), and
    `gloss.broken_views('<schema>')` lists such views with who dropped the column and why.
-2. **A `full` or `patch` delivery that repeats its key stops the load, the first as every later one.** DuckDB removed that check from
+2. **A `patch` whose delivery repeats its key, or whose table has no key, is not applied**: it cannot say which row
+   it changes. DuckDB removed the check for a repeated key from
    `MERGE` in 2.0.1 on purpose, for speed (duckdb/duckdb#28701: "trades correctness for
    performance", a proper fix planned for 2.1; our report is #29861). Until then one
-   generated statement before the `MERGE` raises the error.
+   generated statement before the `MERGE` raises the error. A `full` delivery reads no key: the table becomes the
+   delivery by the difference of whole rows, and a key that repeats is a rule the row view marks (18 December).
+   **A delivery is taken whole**: where the load of one table is stopped, no table of that source or output moves, and
+   the outcome of each is stored.
    **A value that does not fit the type its column has stops the load the same way**: the
    engine would round it without a word. **A stated key with a column the table does not have**,
    new, renamed or misspelled, is the engine's own error on the `MERGE`: a new column of a
@@ -292,8 +297,8 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 3. We do not refuse what is wrong with the data or with what was stated. Checks turn red; the
    business decides. Two things do not enter the lake (16 December): a view or a macro that names a table, view or macro of the lake without its
    schema, where the engine's error is the answer, and a macro with the name of a function of the engine. The rule of 10 December, that a `CREATE` enters only if
-   the server can read it, has no case since the engine's own plan is what the server reads. A repeated key is an error
-   of the load.
+   the server can read it, has no case since the engine's own plan is what the server reads. A repeated key is red
+   and stops no load; only a `patch` that repeats it in its delivery cannot be applied (18 December, before: an error of every load).
 4. What DuckLake knows is read from DuckLake. Facts hold by name. A caller types a name
    as an engine list or struct; we parse nothing. DuckLake records a table's columns and
    not a view's: a view's columns are read from the engine's catalog (`duckdb_columns()`),

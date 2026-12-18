@@ -9,7 +9,7 @@ CREATE SCHEMA <source>; CREATE SCHEMA <source>._build; CREATE SCHEMA <source>._c
 INSERT INTO <source>._gloss.schema_comment VALUES
   ($${"source": {"location": "<where the files come from>", "delivery": "full"}, "owner": "<owner>"}$$);
 CREATE VIEW <source>._build.<table> AS FROM read_csv('<file>');
-COMMENT ON VIEW <source>._build.<table> IS $${"table": ["<source>", "<table>"], "key": ["<key>"]}$$;
+COMMENT ON VIEW <source>._build.<table> IS $${"table": ["<source>", "<table>"]}$$;
 INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
@@ -18,17 +18,19 @@ view loads too. A column that is new in the file is added to the table. `_gloss`
 
 | `delivery` | A file holds | Rows already in the table |
 |---|---|---|
-| `full` | the whole table | changed where the file differs, removed where the file no longer has them |
-| `patch` | only new and changed rows | changed where the file has them, the others kept; it cannot say that a row is gone |
-| `append` | new rows, as in a log | never touched; no `key` is used |
+| `full` | the whole table | the table becomes the file, row for row: no key is read, a row that differs went and came |
+| `patch` | only new and changed rows | changed where the file has their key, the others kept; it cannot say that a row is gone |
+| `append` | new rows, as in a log | never touched |
 
-A value that does not convert stops the load of that table. With `store_rejects = true` in the build view's reader the line
-is left out instead, and listed by `gloss.rejected`.
+A patch needs the table's `key`, and a file that holds each key once. A delivery is taken whole: where the load of one table
+is stopped (a value that does not convert, a patch that cannot be applied), no table of that source moves, and
+`failed_after_call` names each. With `store_rejects = true` in the build view's reader a line that does not convert is left
+out instead, and listed by `gloss.rejected`.
 
-A key of several columns is the fewest that say together which thing a row is. Start with the column the thing is known by;
-`gloss.key_repeats` lists the values several rows share; add the column that says why they are different things, until
-nothing repeats; then try without each. A measure that happens to differ is no key. A table that stands needs a new key
-column, filled in every row, before its key names it.
+A key is a rule: the lake marks the rows that repeat it, and stops nothing. One of several columns is the fewest that say
+together which thing a row is. Start with the column the thing is known by; `gloss.key_repeats` lists the values several rows
+share; add the column that says why they are different things, or the identifier another table gives through a join, until
+nothing repeats; then try without each. A measure that happens to differ is no key. A list of entries may have none.
 
 ## A fact
 

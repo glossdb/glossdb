@@ -69,11 +69,17 @@ The answers are the same rows as before (lineage and impact compared by a checks
 every row). `gloss.checks` is slower than before: it is read from the facts of its
 schema now, one definition, where it had a read of its own.
 
-`gloss.contract` (18 December 2026, another lake: one schema of 260 views and 40 checks, 60 questions, 2,972 terms):
-57 ms, read to the end. The three reads it replaced took 17, 34 and 36 ms there, in three calls. A writing call costs
-what it did. A read sends 45,000 characters at most, about 200 terms: a larger contract is read view by view
-(`WHERE object_name = '<view>'`); the error of the call says to read less. One view of it costs what the whole does,
-56 ms: the contract is made first and the condition applied after.
+`gloss.contract` (18 December 2026, another lake: one schema of 260 views and 40 checks with 1,600 facts, and a source of
+one table): 77 ms for the schema, 74 ms for the source, read to the end. It does not grow with the contract: the facts of
+a schema cost 18 ms whatever their number, and the contract reads them three times (itself, what nobody stated, the keys).
+The three reads it replaced took 17, 34 and 36 ms, in three calls. A read sends 45,000 characters at most, about 200
+terms: a larger contract is read view by view (`WHERE object_name = '<view>'`), at the cost of the whole; the error of
+the call says to read less. A question asked on that schema: 23 ms, 16 ms before the call said whether its subject
+names something.
+
+A load of a `full` source, one table of 300,000 rows and six columns (the same day): 210 ms where the delivery is the
+table already (194 ms when it was merged by the key), 245 ms where one row in a hundred changed, one went and one came
+(239 ms). The first load: 453 ms (442 ms).
 
 | Writing call | Before | Now |
 |---|---|---|
