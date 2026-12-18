@@ -146,7 +146,7 @@ questions of a source or output, as a page.
 | Which rows break a stated filter? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and filled table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
-| What waits for a person? | `gloss.open_questions('<schema>')` |
+| What was a person asked, what did they answer, and what still waits? | `gloss.questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout

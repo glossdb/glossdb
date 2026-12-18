@@ -130,7 +130,7 @@ it, in the caller's transaction, so the statements after it can write there. Tha
 the only way a schema gets it.
 
 **A read of the metadata names its schema first.** The reads on it (`gloss.contract`,
-`gloss.checks`, `gloss.open_questions`, `gloss.results`,
+`gloss.checks`, `gloss.questions`, `gloss.results`,
 `gloss.broken_views`) are macros in `gloss`, one definition
 each, that take the source or output. A table of the metadata is read like any other,
 `<schema>._gloss.<table>`; where the schema is a value, through the engine's `query(...)`
@@ -186,9 +186,10 @@ rows changed and the tables are still to be filled. It says whose columns to rea
 read for the answer. A table is filled after all it depends on that is filled too, by `gloss.upstream`.
 
 **The reads are five layers, each reading only those before it.** Names: `gloss.schemas`,
-`gloss.objects`, `gloss.columns` (never asks the engine). Facts: `gloss._lib.facts(schema)`.
+`gloss.objects`, `gloss.columns` (never asks the engine). Questions and facts: `gloss.questions`, what each is
+about (`gloss._lib.subjects`), `gloss._lib.facts(schema)`.
 The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`,
-`gloss.column_impact`. State: `gloss.checks`, `gloss.open_questions`,
+`gloss.column_impact`. State: `gloss.checks`,
 `gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`, every fact as one term with what
 it rests on, the terms nobody stated (`gloss._lib.not_stated`), the questions and their answers. From
 the facts up each takes its schema. The graph does not read the facts: a row view's edges

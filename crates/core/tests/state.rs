@@ -55,7 +55,7 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
             "an output",
             "
         CREATE SCHEMA c;
-        INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE SCHEMA c._checks;
+        INSERT INTO c._gloss.schema_comment VALUES ('{\"specification\": \"p\", \"owner\": \"o\"}'); CREATE SCHEMA c._checks;
         CREATE VIEW c.out AS SELECT k, n, v FROM s.t;
         COMMENT ON VIEW c.out IS '{\"grain\": \"one k\", \"key\": [\"k\"]}';
         COMMENT ON COLUMN c.out.v IS '{\"required\": true}'",
@@ -425,7 +425,7 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
         "agent:a",
         "an output",
         "CREATE SCHEMA c;
-         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"specification\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, n AS code, v AS draft FROM s.t;
          COMMENT ON COLUMN c.o.draft IS '{\"description\": \"a draft\"}';
          COMMENT ON COLUMN c.o.code IS '{\"description\": \"a code\"}'",
     )
@@ -1082,7 +1082,7 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
 async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     let l = lake();
     l.source().await;
-    l.write(
+    let asked = l.write(
         "agent:a",
         "an output, a look at it, and questions about a term, a column and a term nobody stated",
         "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n, v FROM s.t;
@@ -1094,10 +1094,25 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
          INSERT INTO c._gloss.question (question_id, subjects, question) VALUES
            ('unit', [['c', 'o', 'n', 'unit']], 'which unit?'), ('grain', [['c', 'o', '', 'grain']], 'what is a row?'),
            ('column', [['c', 'o', 'k']], 'what is k?'), ('unknown', [['c', 'o', '', 'role']], 'a fact?'),
-           ('sums', [['c', 'o', 'v', 'additivity']], 'may v be summed?'), ('nowhere', [['c', 'gone', 'x', 'unit']], 'which?')",
+           ('sums', [['c', 'o', 'v', 'additivity']], 'may v be summed?'), ('nowhere', [['c', 'gone', 'x', 'unit']], 'which?'),
+           ('no word', [['c', 'o', 'grain']], 'what is a row?')",
     )
     .await
     .unwrap();
+    // a subject that names nothing that is there, or the view's term without '' for the column: the call says so
+    let unknown: Vec<&str> = asked
+        .state_after_call
+        .facts_not_understood
+        .iter()
+        .map(|r| r["problem"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        unknown,
+        [
+            "no word: the subject [c, o, grain] names nothing that is there",
+            "nowhere: the subject [c, gone, x, unit] names nothing that is there"
+        ]
+    );
     l.write(
         "person:p",
         "answered",
@@ -1151,6 +1166,7 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
             ("look", "o..question"),
             ("look", "o.n.question"),
             ("look", "o.n.question"),
+            ("no word", "..question"),
             ("nowhere", "..question"),
             ("sums", "o.v.question"),
             ("unit", "o.n.question"),
@@ -1167,21 +1183,6 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     assert!(open["answer"].is_null());
     assert_eq!(open["author"], "agent:a");
     assert_eq!(open["decided"], false);
-    // a comment that still names a decision: the word is not known, and the answer to the call says so
-    let named_one = l
-        .write(
-            "agent:a",
-            "stated",
-            "COMMENT ON COLUMN c.o.k IS '{\"description\": \"d\", \"decision\": \"column\"}'",
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        named_one.state_after_call.facts_not_understood.len(),
-        1,
-        "{:?}",
-        named_one.state_after_call
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

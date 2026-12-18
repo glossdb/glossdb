@@ -181,7 +181,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     let answer = json!({"method": "POST", "question_id": "q1", "token": token, "f.u": "y"});
     // the token of one schema's question does not answer the other's
     s.send(card("c", answer.clone())).await;
-    let open = "SELECT (SELECT count(*) FROM gloss.open_questions('s')) AS s, (SELECT count(*) FROM gloss.open_questions('c')) AS c";
+    let open = "SELECT (SELECT count(*) FROM gloss.questions('s') WHERE answer IS NULL) AS s, (SELECT count(*) FROM gloss.questions('c') WHERE answer IS NULL) AS c";
     let (_, read) = s.post("/read", open).await;
     assert_eq!(read["results"][0][0], json!({"s": 1, "c": 1}));
     let (status, _) = s.send(card("s", answer)).await;

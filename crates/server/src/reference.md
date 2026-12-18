@@ -111,7 +111,7 @@ positive`, `accepted`, `rows left out`, `value corrected`) and the check in `sub
 | `.tables` | each table whose rows changed and each view above it, read to the end |
 | `.checks` | the rows each check finds, of those that read what changed |
 | `.filters_broken` | per rule the rows that break it. A table with rules and no entry holds them all |
-| `.facts_not_understood` | a property or a value `gloss.vocabulary` does not know: nothing watches it |
+| `.facts_not_understood` | a property or a value `gloss.vocabulary` does not know: nothing watches it. A question's subject that names nothing: its answer decides nothing |
 | `.views_broken` | each view the engine no longer accepts |
 | `failed_after_call` | a load that was stopped or had nothing to read: the table stands as before. The call itself is stored |
 

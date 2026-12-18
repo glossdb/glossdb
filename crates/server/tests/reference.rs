@@ -34,6 +34,7 @@ async fn every_statement_of_the_served_page_and_the_kits_runs() {
         ("<other key>", "k"),
         ("<time>", "k"),
         ("<from>", "k"),
+        ("<property>", "unit"),
     ];
     // the page first, then the kits, the skills of a line of business that a server may serve beside them
     let kits = ["finance", "supply-chain", "marketing"].map(|name| {

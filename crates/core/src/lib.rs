@@ -291,7 +291,12 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     model::sync(s, &mark.model)?;
     s.set("since", &since)?;
     let mut state = State::default();
-    if !work(s, mark)? {
+    let worked = work(s, mark)?;
+    // a question the call asked about nothing that is there: nothing else is read for a question
+    for read in s.read::<Run>(sql!("answer/asked"), &[])? {
+        state.facts_not_understood.extend(s.rows(&read.run, &[])?);
+    }
+    if !worked {
         return Ok((state, Vec::new()));
     }
     note(t, "after: the server's work");

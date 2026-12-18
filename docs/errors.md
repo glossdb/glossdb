@@ -39,7 +39,7 @@ is a field beside the code.
 | `.tables` | each table whose rows the call changed, a load's tables among them, and each view above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
-| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
+| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type; and a question the call asked whose subject names nothing that is there: `on`, `problem` |
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
 | `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a load with nothing to read, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
