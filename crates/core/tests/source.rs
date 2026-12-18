@@ -73,8 +73,8 @@ async fn a_delivery_that_changes_no_row_answers_that_nothing_came() {
     let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n").await;
     let changed = &answer.state_after_call.load_changed;
     assert_eq!(changed.len(), 1, "{changed:?}");
-    assert_eq!(changed[0]["rows_came"], 0);
-    assert!(changed[0].get("read").is_none());
+    assert_eq!(changed[0]["rows_added"], 0);
+    assert!(changed[0].get("query").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,11 +95,11 @@ async fn a_key_that_repeats_in_an_appended_source_is_a_broken_filter_in_the_answ
     l.source_of("r", "t", "append", &["k"], "k,v\n1,10\n").await;
     // the same file once more
     let again = l.deliver("r", "t", "k,v\n1,10\n").await;
-    let broken = &again.state_after_call.filters_broken;
+    let broken = &again.state_after_call.rules_violated;
     assert!(
         broken
             .iter()
-            .any(|r| r["table"] == "r.t" && r["filter"] == "key: repeats" && r["rows"] == 2),
+            .any(|r| r["table"] == "r.t" && r["rule"] == "key: repeats" && r["rows"] == 2),
         "{:?}",
         again.state_after_call
     );
@@ -132,7 +132,7 @@ async fn a_key_of_the_wrong_shape_shows_red_and_later_calls_go_on() {
         )
         .await
         .unwrap();
-    assert_eq!(said.state_after_call.facts_not_understood.len(), 1);
+    assert_eq!(said.state_after_call.metadata_invalid.len(), 1);
     l.write("agent:a", "a later call", "CREATE TABLE s.other (a INT)")
         .await
         .unwrap();
@@ -147,7 +147,7 @@ async fn a_limit_and_a_list_of_values_compare_numbers_as_numbers() {
          COMMENT ON COLUMN s.t.d IS '{\"allowed_values\": [1, 2, 3]}';
          COMMENT ON COLUMN s.t.q IS '{\"maximum\": 2.5, \"minimum\": 1.4}'").await.unwrap();
     let rows = l
-        .rows("SELECT k, breaks::VARCHAR AS b FROM s._rows.t ORDER BY k")
+        .rows("SELECT k, violations::VARCHAR AS b FROM s._rows.t ORDER BY k")
         .await;
     assert_eq!(rows[0]["b"], "['q: maximum']");
     assert_eq!(rows[1]["b"], "['d: allowed_values', 'q: minimum']");
@@ -161,7 +161,8 @@ async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() 
          COMMENT ON TABLE s.t IS '{\"key\": [\"k\"]}';
          COMMENT ON COLUMN s.t.q IS '{\"minimum\": 1, \"maximum\": 8, \"leave_out\": [\"minimum\"]}';
          COMMENT ON COLUMN s.t.c IS '{\"required\": true}'").await.unwrap();
-    let read = "SELECT q, breaks::VARCHAR AS b, left_out::VARCHAR AS o FROM s._rows.t ORDER BY q";
+    let read =
+        "SELECT q, violations::VARCHAR AS b, left_out::VARCHAR AS o FROM s._rows.t ORDER BY q";
     let rows = l.rows(read).await;
     let got = |rows: &[glossdb_engine::Row], i: usize| {
         format!(
@@ -179,12 +180,12 @@ async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() 
     // the answer says of each broken filter whether it leaves its rows out
     let out: Vec<String> = said
         .state_after_call
-        .filters_broken
+        .rules_violated
         .iter()
         .map(|r| {
             format!(
                 "{} {} {}",
-                r["filter"].as_str().unwrap(),
+                r["rule"].as_str().unwrap(),
                 r["rows"],
                 r["leaves_out"]
             )
@@ -228,7 +229,7 @@ async fn a_rule_marks_its_rows_and_leaves_them_out_only_where_that_was_stated() 
         .await
         .unwrap();
     let state = &said.state_after_call;
-    assert_eq!(state.facts_not_understood.len(), 1, "{state:?}");
+    assert_eq!(state.metadata_invalid.len(), 1, "{state:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -324,7 +325,9 @@ async fn two_sources_that_reference_each_other_each_have_their_row_view_and_stil
     l.deliver("c", "u", "k,t\n1,1\n2,9\n3,3\n").await;
     assert_eq!(l.rows("FROM c.u").await.len(), 3);
     assert_eq!(
-        l.rows("FROM c._rows.u WHERE len(breaks) > 0").await.len(),
+        l.rows("FROM c._rows.u WHERE len(violations) > 0")
+            .await
+            .len(),
         1
     );
 }
@@ -341,8 +344,8 @@ async fn the_read_a_load_names_runs_for_a_table_whose_name_holds_a_dot() {
          INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     let answer = l.load("k,n\n1,a\n2,b\n3,c\n").await;
     let changed = &answer.state_after_call.load_changed;
-    assert_eq!(changed[0]["rows_came"], 1, "{changed:?}");
-    let lines = l.rows(changed[0]["read"].as_str().unwrap()).await;
+    assert_eq!(changed[0]["rows_added"], 1, "{changed:?}");
+    let lines = l.rows(changed[0]["query"].as_str().unwrap()).await;
     assert!(
         lines
             .iter()
@@ -489,9 +492,9 @@ async fn the_servers_work_follows_what_was_committed_and_only_in_a_source_or_con
         .await
         .unwrap();
     assert!(
-        said.state_after_call.facts_not_understood.is_empty(),
+        said.state_after_call.metadata_invalid.is_empty(),
         "{:?}",
-        said.state_after_call.facts_not_understood
+        said.state_after_call.metadata_invalid
     );
 }
 
@@ -508,7 +511,7 @@ async fn the_lines_a_load_leaves_out_are_counted_in_the_answer_and_read_afterwar
          INSERT INTO s._gloss.load VALUES ('first')")).await.unwrap();
     assert!(answer.failed_after_call.is_empty(), "{answer:?}");
     let changed = &answer.state_after_call.load_changed;
-    assert_eq!(changed[0]["rows_came"], 2, "{changed:?}");
+    assert_eq!(changed[0]["rows_added"], 2, "{changed:?}");
     assert_eq!(changed[0]["rows_rejected"], 2);
     let read = "SELECT object_name, line, column_name, csv_line FROM gloss.rejected('s')";
     let lines = l.rows(read).await;
@@ -541,7 +544,7 @@ async fn the_lines_a_load_leaves_out_are_counted_in_the_answer_and_read_afterwar
         "CREATE OR REPLACE VIEW s._build.t AS FROM read_csv('{file}', columns = {{'k': 'INTEGER', 'n': 'VARCHAR', 'v': 'DOUBLE'}}, store_rejects = true)")).await.unwrap();
     let changed = &anew.state_after_call.load_changed[0];
     assert_eq!(
-        (&changed["rows_went"], &changed["rows_rejected"]),
+        (&changed["rows_removed"], &changed["rows_rejected"]),
         (&2.into(), &1.into())
     );
     // another source, read without the option, on the same connections: its load stores no line of this one
@@ -568,8 +571,8 @@ async fn a_load_with_nothing_to_read_and_an_unknown_fact_on_a_schema_are_answere
     assert_eq!(said.failed_after_call.len(), 1, "{said:?}");
     assert_eq!(said.failed_after_call[0]["kind"], "load");
     assert_eq!(said.failed_after_call[0]["name"], "s");
-    assert_eq!(said.state_after_call.facts_not_understood.len(), 1);
-    assert_eq!(said.state_after_call.facts_not_understood[0]["on"], "s");
+    assert_eq!(said.state_after_call.metadata_invalid.len(), 1);
+    assert_eq!(said.state_after_call.metadata_invalid[0]["object"], "s");
     // a view fills a table now, and nobody said yet that the schema is a source: its load is answered
     let file = l.file("t.csv", "k,v\n1,0.2\n");
     let said = l
@@ -585,12 +588,12 @@ async fn a_load_with_nothing_to_read_and_an_unknown_fact_on_a_schema_are_answere
         .await
         .unwrap();
     assert!(said.failed_after_call.is_empty(), "{said:?}");
-    assert_eq!(said.state_after_call.load_changed[0]["rows_came"], 1);
+    assert_eq!(said.state_after_call.load_changed[0]["rows_added"], 1);
     // the same on a schema that stands, and then corrected
     for (comment, problems) in [("{\"purpos\": \"p\"}", 1), ("{\"owner\": \"p\"}", 0)] {
         let stated = format!("INSERT INTO s._gloss.schema_comment VALUES ('{comment}')");
         let said = l.write("agent:a", "stated", &stated).await.unwrap();
-        let found = &said.state_after_call.facts_not_understood;
+        let found = &said.state_after_call.metadata_invalid;
         assert_eq!(found.len(), problems, "{said:?}");
         assert!(said.failed_after_call.is_empty());
     }
@@ -614,9 +617,9 @@ async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
     let changed = &answer.state_after_call.load_changed;
     assert_eq!(changed.len(), 1, "{changed:?}");
     assert_eq!(changed[0]["table"], "r.t");
-    assert_eq!(changed[0]["rows_came"], 3);
-    assert_eq!(changed[0]["rows_went"], 2);
-    let lines = l.rows(changed[0]["read"].as_str().unwrap()).await;
+    assert_eq!(changed[0]["rows_added"], 3);
+    assert_eq!(changed[0]["rows_removed"], 2);
+    let lines = l.rows(changed[0]["query"].as_str().unwrap()).await;
     assert!(
         lines.iter().any(|r| r["column_name"] == "k"
             && r["line"] == "share of a value"
@@ -635,9 +638,9 @@ async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
     let repeats = |answer: &glossdb_core::Answer| {
         answer
             .state_after_call
-            .filters_broken
+            .rules_violated
             .iter()
-            .find(|r| r["table"] == "r.t" && r["filter"] == "key: repeats")
+            .find(|r| r["table"] == "r.t" && r["rule"] == "key: repeats")
             .map(|r| r["rows"].clone())
     };
     assert_eq!(repeats(&stated), Some(2.into()), "{stated:?}");
@@ -668,8 +671,8 @@ async fn a_patch_is_merged_by_the_key_of_its_table_and_one_that_repeats_it_or_ha
     let merged = l.deliver("r", "t", "k,v\n2,25\n3,30\n").await;
     assert!(merged.failed_after_call.is_empty(), "{merged:?}");
     let changed = &merged.state_after_call.load_changed;
-    assert_eq!(changed[0]["rows_came"], 1);
-    assert_eq!(changed[0]["rows_went"], 0);
+    assert_eq!(changed[0]["rows_added"], 1);
+    assert_eq!(changed[0]["rows_removed"], 0);
     assert_eq!(changed[0]["rows_changed"], 1);
     assert_eq!(changed[0]["columns_changed"]["v"], 1);
     let values = "SELECT list(v ORDER BY k) AS v FROM r.t";
@@ -744,14 +747,14 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
         "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
     assert_eq!(l.rows(refusals).await.len(), 1);
     // the contract of the source says it at each table, for whoever comes next
-    let loads = "SELECT object_name, value->>'rows' AS rows, value->>'stopped' IS NOT NULL AS stopped, problem IS NOT NULL AS red
+    let loads = "SELECT object_name, value->>'rows' AS rows, value->>'error' IS NOT NULL AS failed, problem IS NOT NULL AS red
                  FROM gloss.contract('s') WHERE property = 'load' ORDER BY object_name";
     let stands = l.rows(loads).await;
     assert_eq!(stands.len(), 3);
     assert!(
         stands
             .iter()
-            .all(|t| t["stopped"] == true && t["red"] == true),
+            .all(|t| t["failed"] == true && t["red"] == true),
         "{stands:?}"
     );
     // the delivery corrected: all of it is taken, and the contract says the rows of each table
@@ -761,7 +764,7 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
     assert!(
         stands
             .iter()
-            .all(|t| t["rows"] == "3" && t["stopped"] == false && t["red"] == false),
+            .all(|t| t["rows"] == "3" && t["failed"] == false && t["red"] == false),
         "{stands:?}"
     );
 }

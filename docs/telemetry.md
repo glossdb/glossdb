@@ -27,7 +27,7 @@ attributes follow the OpenTelemetry semantic conventions where a convention exis
 | `transaction` | every call | `rows_changed` |
 | `after` | a writing call that committed | `tables_built`, `row_views_written` |
 | `build` | each table that a load or a changed build view loads | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
-| `state_after_call` | a writing call that changed an object | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
+| `state_after_call` | a writing call that changed an object | `reads_run`, `checks_with_rows`, `rules_violated`, `metadata_invalid`, `views_broken` (counts) |
 
 All these attributes are logged. They are object names, counts, codes and durations. They contain no data rows and
 no statement text. Two attributes can contain personal data or a data value: `actor` is a name, and DuckDB's error

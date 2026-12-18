@@ -48,7 +48,7 @@ applies. `FROM gloss.contract('<schema>')` returns each property as one term wit
 not stated yet.
 
 `key` and the rule properties (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`) are validated.
-The row view `<schema>._rows.<table>` returns every row with the rules it violates in the column `breaks`. A violating row
+The row view `<schema>._rows.<table>` returns every row with the rules it violates in the column `violations`. A violating row
 is flagged and still flows into the outputs. If the owner decided that such rows do not belong in an output, add
 `"leave_out": ["minimum"]` next to the rule (`["key"]` on the table). The rule then appears in the column `left_out`, and
 the output reads the row view:
@@ -120,11 +120,11 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `snapshot_id` | the snapshot this call created. To read a table, view or check as of that snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` |
 | `rows_changed` | per statement, the number of rows it changed |
 | `state_after_call` | the current state of the objects the call affected: |
-| `.load_changed` | per loaded table: the rows added, removed and changed (a `full` delivery reports rows added and removed), the skipped lines, and in `read` a statement that compares the delivery with the previous snapshot |
+| `.load_changed` | per loaded table: the rows added, removed and changed (a `full` delivery reports rows added and removed), the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
 | `.tables` | each table whose rows changed and each view that depends on it, with its row count |
 | `.checks` | each check that reads a changed object, with the number of rows it returns |
-| `.filters_broken` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
-| `.facts_not_understood` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
+| `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
+| `.metadata_invalid` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
 | `.views_broken` | each view that DuckDB can no longer bind |
 | `failed_after_call` | a load that failed or found no file: the table is unchanged. The call itself is committed |
 

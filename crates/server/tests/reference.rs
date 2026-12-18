@@ -70,7 +70,7 @@ async fn every_statement_of_the_served_page_and_the_kits_runs() {
                     answer.failed_after_call
                 );
                 assert!(
-                    answer.state_after_call.facts_not_understood.is_empty(),
+                    answer.state_after_call.metadata_invalid.is_empty(),
                     "block {i}"
                 );
                 assert!(answer.state_after_call.views_broken.is_empty(), "block {i}");
@@ -91,7 +91,7 @@ async fn every_statement_of_the_served_page_and_the_kits_runs() {
     let listed = lake
         .read(
             Caller::new(),
-            "SELECT call, gives, (SELECT max(snapshot_id) FROM lake.snapshots()) AS n FROM gloss.reads",
+            "SELECT call, returns, (SELECT max(snapshot_id) FROM lake.snapshots()) AS n FROM gloss.reads",
         )
         .await
         .unwrap();
@@ -114,6 +114,6 @@ async fn every_statement_of_the_served_page_and_the_kits_runs() {
             .iter()
             .map(|c| c["column_name"].as_str().unwrap())
             .collect();
-        assert_eq!(columns.join(", "), row["gives"], "{call}");
+        assert_eq!(columns.join(", "), row["returns"], "{call}");
     }
 }

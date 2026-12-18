@@ -31,11 +31,11 @@ async fn a_stated_filter_and_a_new_check_are_red_in_the_answer_of_the_call_that_
         Some(1),
         "{state:?}"
     );
-    assert_eq!(state.filters_broken.len(), 1, "{state:?}");
-    assert_eq!(state.filters_broken[0]["rows"], 1);
+    assert_eq!(state.rules_violated.len(), 1, "{state:?}");
+    assert_eq!(state.rules_violated[0]["rows"], 1);
     // each row of the table with the filters it breaks, as a view
     let rows = l
-        .rows("SELECT k, len(breaks) AS n FROM s._rows.t ORDER BY k")
+        .rows("SELECT k, len(violations) AS n FROM s._rows.t ORDER BY k")
         .await;
     assert_eq!(
         rows.iter()
@@ -63,7 +63,7 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
         .await
         .unwrap();
     assert_eq!(
-        made.state_after_call.filters_broken[0]["rows"], 1,
+        made.state_after_call.rules_violated[0]["rows"], 1,
         "{:?}",
         made.state_after_call
     );
@@ -72,13 +72,13 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
     // the load touched the source's table: the output above it is in the answer only if it broke
     assert!(loaded.state_after_call.views_broken.is_empty());
     assert_eq!(
-        l.rows("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out")
+        l.rows("SELECT count(*) FILTER (len(violations) > 0) AS n FROM c._rows.out")
             .await[0]["n"],
         0
     );
     // the row view as of the snapshot that wrote it: the filter of then on the rows of then
     let written = l.rows("SELECT max(snapshot_id) AS n FROM lake.snapshots() WHERE snapshot_id < (SELECT max(snapshot_id) FROM lake.snapshots() WHERE author = 'person:p')").await[0]["n"].as_i64().unwrap();
-    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(breaks) > 0) AS n FROM c._rows.out AT (VERSION => {written})")).await[0]["n"], 1);
+    assert_eq!(l.rows(&format!("SELECT count(*) FILTER (len(violations) > 0) AS n FROM c._rows.out AT (VERSION => {written})")).await[0]["n"], 1);
     let missing = "SELECT count(*) AS n FROM c.out";
     assert_eq!(
         l.rows(&format!("{missing} WHERE v IS NULL")).await[0]["n"],
@@ -182,7 +182,7 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         )
         .await
         .unwrap();
-    assert!(words.state_after_call.facts_not_understood.is_empty());
+    assert!(words.state_after_call.metadata_invalid.is_empty());
     let fact = l.rows("SELECT property FROM gloss.contract('s') WHERE part = '' AND object_name = 't' AND column_name = '' AND value IS NOT NULL").await;
     assert_eq!(fact[0]["property"], "description");
     let wrong = l
@@ -194,7 +194,7 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         .await
         .unwrap();
     assert_eq!(
-        wrong.state_after_call.facts_not_understood.len(),
+        wrong.state_after_call.metadata_invalid.len(),
         2,
         "{:?}",
         wrong.state_after_call
@@ -208,9 +208,9 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         )
         .await
         .unwrap();
-    assert!(fixed.state_after_call.facts_not_understood.is_empty());
+    assert!(fixed.state_after_call.metadata_invalid.is_empty());
     assert_eq!(
-        fixed.state_after_call.filters_broken.len(),
+        fixed.state_after_call.rules_violated.len(),
         1,
         "{:?}",
         fixed.state_after_call
@@ -231,7 +231,7 @@ async fn a_filter_may_name_another_column_of_the_row() {
         .await
         .unwrap();
     assert_eq!(
-        answer.state_after_call.filters_broken[0]["rows"], 1,
+        answer.state_after_call.rules_violated[0]["rows"], 1,
         "{:?}",
         answer.state_after_call
     );
@@ -294,17 +294,17 @@ async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side
         .await
         .unwrap();
     let state = &made.state_after_call;
-    assert!(state.facts_not_understood.is_empty(), "{state:?}");
+    assert!(state.metadata_invalid.is_empty(), "{state:?}");
     // the source's rows hold a, b and c: one finds no code
-    assert_eq!(state.filters_broken.len(), 1, "{state:?}");
-    assert_eq!(state.filters_broken[0]["rows"], 1);
+    assert_eq!(state.rules_violated.len(), 1, "{state:?}");
+    assert_eq!(state.rules_violated[0]["rows"], 1);
     // the other side changes: the answer of that call gives the relationship's state
     let fixed = l
         .write("agent:a", "a code more", "INSERT INTO s.c VALUES ('c')")
         .await
         .unwrap();
     assert!(
-        fixed.state_after_call.filters_broken.is_empty(),
+        fixed.state_after_call.rules_violated.is_empty(),
         "{:?}",
         fixed.state_after_call
     );
@@ -312,7 +312,7 @@ async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side
     let then = fixed.snapshot_id.unwrap() - 1;
     let was = l
         .rows(&format!(
-            "SELECT count(*) FILTER (len(breaks) > 0) AS n FROM s._rows.t AT (VERSION => {then})"
+            "SELECT count(*) FILTER (len(violations) > 0) AS n FROM s._rows.t AT (VERSION => {then})"
         ))
         .await;
     assert_eq!(was[0]["n"], 1);
@@ -376,11 +376,11 @@ async fn an_output_whose_stated_key_repeats_breaks_it_in_the_answer() {
         )
         .await
         .unwrap();
-    let broken = &answer.state_after_call.filters_broken;
+    let broken = &answer.state_after_call.rules_violated;
     assert!(
         broken
             .iter()
-            .any(|r| r["table"] == "c.out" && r["filter"] == "key: repeats" && r["rows"] == 3),
+            .any(|r| r["table"] == "c.out" && r["rule"] == "key: repeats" && r["rows"] == 3),
         "{:?}",
         answer.state_after_call
     );
@@ -624,7 +624,7 @@ async fn a_check_runs_when_rows_below_it_changed_and_not_for_a_fact_or_an_unchan
         .unwrap();
     let state = &said.state_after_call;
     assert!(
-        state.checks.is_empty() && state.tables.is_empty() && state.filters_broken.is_empty(),
+        state.checks.is_empty() && state.tables.is_empty() && state.rules_violated.is_empty(),
         "{state:?}"
     );
     // rows of the table changed: the check reads them through the output
@@ -675,7 +675,7 @@ async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_r
         .unwrap();
     let state = &same.state_after_call;
     assert_eq!(
-        number(&state.filters_broken, "table", "o", "rows"),
+        number(&state.rules_violated, "table", "o", "rows"),
         Some(1),
         "{state:?}"
     );
@@ -694,7 +694,7 @@ async fn a_replaced_output_answers_with_its_broken_filters_and_the_checks_that_r
         .await
         .unwrap();
     let state = &fewer.state_after_call;
-    assert!(state.filters_broken.is_empty(), "{state:?}");
+    assert!(state.rules_violated.is_empty(), "{state:?}");
     assert_eq!(
         number(&state.checks, "check", "v_missing", "rows_found"),
         Some(0),
@@ -1105,7 +1105,7 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     // a subject that names nothing that is there, or the view's term without '' for the column: the call says so
     let unknown: Vec<&str> = asked
         .state_after_call
-        .facts_not_understood
+        .metadata_invalid
         .iter()
         .map(|r| r["problem"].as_str().unwrap().split(':').next().unwrap())
         .collect();

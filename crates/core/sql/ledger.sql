@@ -28,9 +28,9 @@ INSERT INTO gloss.vocabulary VALUES
   ('leave_out', 'ARRAY', 'the rules whose violating rows an output excludes: on a column the names of its rules, ["minimum"]; on a table ["key"] for a repeated key. Rows that violate a rule not listed here are flagged and kept'),
   ('references', 'OBJECT', 'rule: a foreign key; the value must exist in a column of another table: {"table": "<schema>.<table>", "column": c}');
 
--- The views and macros an agent reads, one row each. `call`: how to call it; `answers`: its purpose; `gives`: its columns.
+-- The views and macros an agent reads, one row each. `call`: how to call it; `purpose`: its purpose; `returns`: its columns.
 -- The lineage of columns is for the screen and is not listed.
-CREATE TABLE gloss.reads (call VARCHAR, answers VARCHAR, gives VARCHAR);
+CREATE TABLE gloss.reads (call VARCHAR, purpose VARCHAR, returns VARCHAR);
 INSERT INTO gloss.reads VALUES
   ('gloss.vocabulary', 'the metadata properties, each with the JSON types of its value', 'name, shape, description'),
   ('gloss.schemas', 'every schema with its parts. A source or an output has part ''''', 'schema_id, schema_name, part'),
@@ -42,13 +42,13 @@ INSERT INTO gloss.reads VALUES
   ('gloss.broken_views(''<schema>'')', 'the views that reference a dropped or renamed column, and who changed the column', 'schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason'),
   ('gloss.results(''<schema>'')', 'the latest result of each load, with the error of a failed load', 'schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id'),
   ('gloss.rejected(''<source>'')', 'the lines the latest load skipped, with the reason', 'schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id'),
-  ('gloss.load_change(''<schema>.<table>'', <from snapshot>, <to snapshot>)', 'the rows a load changed between two snapshots, compared with the previous state column by column, largest difference first. It does not judge a change, and it does not show rows that are missing from the delivery', 'column_name, line, value, before, in_what_came, difference'),
+  ('gloss.load_change(''<schema>.<table>'', <from snapshot>, <to snapshot>)', 'the rows a load changed between two snapshots, compared with the previous state column by column, largest difference first. It does not judge a change, and it does not show rows that are missing from the delivery', 'column_name, line, value, before, in_delivery, difference'),
   ('gloss.slices(''<schema>.<table>'', per := <period>, measure := <measure>)', 'a table or view grouped by each low-cardinality column: rows per value and per period, with the sum of the measure. per and measure are columns or expressions without quotes; both are optional', 'column_name, member, period, rows, total'),
   ('gloss.key_candidate(''<schema>.<table>'')', 'the columns that are filled in every row and have no repeated value', 'column_name, row_count'),
   ('gloss.key_repeats(''<schema>.<table>'', <column>)', 'the values that several rows share; several columns as (<column>, <column>)', 'key, rows'),
   ('gloss.value_overlap(''<schema>.<table>'', <column>, ''<schema>.<table>'', <column>)', 'how many values two columns share, and the largest number of rows per value on each side', 'a_values, b_values, shared_values, a_most_rows_per_value, b_most_rows_per_value, a_rows_outside, a_only, b_only'),
   ('gloss.orphans(''<schema>.<table>'', <column>, ''<schema>.<table>'', <column>)', 'the values of the first column that are missing in the second', 'key, rows'),
-  ('gloss.text_shape(''<schema>.<table>'')', 'per text column: how many values are empty, numbers or dates, and the most common formats of the rest', 'column_name, filled, commonest_value, empty_texts, numbers, numbers_with_comma, dates_iso, dates_compact, dates_day_first, dates_month_first, dates_month_named, dates_two_readings, other, other_shapes, other_commonest'),
+  ('gloss.text_shape(''<schema>.<table>'')', 'per text column: how many values are empty, numbers or dates, and the most common formats of the rest', 'column_name, filled, most_common_value, empty_texts, numbers, numbers_with_comma, dates_iso, dates_compact, dates_day_first, dates_month_first, dates_month_named, dates_ambiguous, other, other_shapes, other_most_common'),
   ('gloss.downstream(''<schema>'', ''<table, view or macro>'')', 'every object that depends on it', 'schema_name, part, object_name, kind, distance'),
   ('lake.snapshots()', 'every snapshot: author, time and reason', 'snapshot_id, snapshot_time, schema_version, changes, author, commit_message, commit_extra_info');
 

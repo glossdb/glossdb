@@ -118,7 +118,7 @@ async fn a_renamed_view_is_traced_under_its_new_name_and_the_servers_row_view_li
         })
     };
     // each column of the table, and the filter's own from the column it is stated on; nothing is left unread
-    for (column, from) in [("k", "k"), ("n", "n"), ("v", "v"), ("breaks", "v")] {
+    for (column, from) in [("k", "k"), ("n", "n"), ("v", "v"), ("violations", "v")] {
         assert!(has(column, from), "{column} from {from} in {checked:?}");
     }
     assert!(
