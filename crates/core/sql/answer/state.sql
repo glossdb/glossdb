@@ -6,7 +6,6 @@
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
 -- anything else stated, a question asked or decided: nothing.
 WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
-checked AS (SELECT schema_name, part, object_name FROM _gloss_fact WHERE property = 'check' AND column_name = '' AND object_name <> ''),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              FROM (SELECT schema_name, object_name, object_id FROM gloss.objects
@@ -14,11 +13,10 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')))
-SELECT 'checks' AS list, concat_ws('.', c.schema_name, nullif(c.part, ''), c.object_name) AS name,
-       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(c.schema_name, c.part, c.object_name) AS run
-FROM checked c
-WHERE EXISTS (FROM _gloss_reached r WHERE r.kind = 'view' AND (r.schema_name, r.part, r.object_name) = (c.schema_name, c.part, c.object_name)
-              AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined)))
+SELECT 'checks' AS list, concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name) AS name,
+       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run
+FROM _gloss_reached r
+WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.
@@ -41,7 +39,7 @@ WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_n
    OR r.object_id IN (SELECT object_id FROM o WHERE defined)
    OR r.object_id IN (SELECT object_id FROM _gloss_reached WHERE by_rows)
 UNION ALL
--- each table of a source the call asked a load for: what DuckLake's change feed holds between the call and now.
+-- each table the server filled, because a load was asked for or its view came: what DuckLake's change feed holds between the call and now.
 -- Rows that came, went and changed, the columns of the changed rows, and the read that sets what came against what stood.
 SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        'WITH c AS (FROM ducklake_table_changes(''lake'', ' || gloss._lib.lit(t.schema_name) || ', ' || gloss._lib.lit(t.object_name) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')), '
@@ -54,13 +52,16 @@ SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
                     FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
        || 'UNION ALL SELECT ''read'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')')
-FROM gloss.objects t WHERE t.kind = 'table' AND t.part = '' AND t.schema_name IN (FROM _gloss_loaded)
+FROM gloss.objects t WHERE t.kind = 'table' AND [t.schema_name, t.part, t.object_name] IN (SELECT target FROM _gloss_due)
 UNION ALL
--- a fact on something the call defined (a comment is a definition) whose property or value the vocabulary does not know
+-- a fact on something the call defined (a comment is a definition), or on a schema whose comment it wrote, whose property
+-- or value the vocabulary does not know
 SELECT 'facts_not_understood', o.schema_name,
-       'SELECT concat_ws(''.'', schema_name, nullif(part, ''''), object_name) AS "on", concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM _gloss_fact'
+       'SELECT concat_ws(''.'', schema_name, nullif(part, ''''), nullif(object_name, '''')) AS "on", concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM _gloss_fact'
        || ' WHERE problem IS NOT NULL AND schema_name = ' || gloss._lib.lit(o.schema_name) || ' AND list_contains([' || string_agg(DISTINCT '[' || gloss._lib.lit(o.part) || ', ' || gloss._lib.lit(o.object_name) || ']', ', ') || '], [part, object_name]) ORDER BY 1, 2'
-FROM o WHERE o.defined GROUP BY o.schema_name
+FROM (SELECT schema_name, part, object_name FROM o WHERE defined
+      UNION ALL SELECT schema_name, '', '' FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'schema_comment') AND rows_changed) o
+GROUP BY o.schema_name
 UNION ALL
 -- a view the call defined, or one above something it defined, that the engine no longer accepts: such a view has no
 -- columns in the server's model. The engine's own words are asked for it; no row is read.

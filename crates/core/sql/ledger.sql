@@ -18,7 +18,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('status', 'VARCHAR', 'on a contract: active once its owner accepted it. It counts where a person wrote it; without it a contract is a draft'),
   ('usage', 'VARCHAR', 'how a contract is meant to be used'), ('limitations', 'VARCHAR', 'what a contract does not cover, in words that hold after the next delivery: a count is a rule or a check'),
   ('sla', 'OBJECT', 'how fresh a contract is kept'), ('source', 'OBJECT', 'where a source''s files are and what a delivery is: full, patch or append'),
-  ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view: its rows break this rule; rule, severity and the dimension of quality it measures'),
+  ('table', 'ARRAY', 'on a build view: the table it fills'), ('check', 'OBJECT', 'on a view in _checks, whose rows break this rule: rule, severity and the dimension of quality it measures'),
   ('decision', 'VARCHAR', 'the decision of a person a fact rests on'),
   ('required', 'BOOLEAN|OBJECT', 'filter: a value is there; or {"when": {"column": c, "is": v}}'),
   ('allowed_values', 'ARRAY', 'filter: the values a column may take'),
@@ -27,6 +27,32 @@ INSERT INTO gloss.vocabulary VALUES
   ('pattern', 'VARCHAR', 'filter: a regular expression the text matches'),
   ('leave_out', 'ARRAY', 'which rules leave a row out of an output: on a column its filters by name, ["minimum"]; on a table ["key"] for a key that repeats. A rule not named marks its rows and passes them on'),
   ('references', 'OBJECT', 'filter: a relationship, the value is a value of another table''s column: {"table": "<schema>.<table>", "column": c}');
+
+-- What there is to read, one row per read. `call`: how it is called; `gives`: its columns.
+-- The lineage of columns is for the screen and is not listed.
+CREATE TABLE gloss.reads (call VARCHAR, answers VARCHAR, gives VARCHAR);
+INSERT INTO gloss.reads VALUES
+  ('gloss.vocabulary', 'what a fact may say: each property with the JSON types of its value', 'name, shape, description'),
+  ('gloss.schemas', 'every schema by its parts; a source or an output has part ''''', 'schema_id, schema_name, part'),
+  ('gloss.objects', 'every table, view and macro. DuckDB''s own catalogs show a part (_build, _checks) without its schema', 'object_id, kind, schema_name, part, object_name, snapshot_id'),
+  ('gloss.columns', 'their columns with types', 'schema_name, part, object_name, column_name, column_order, column_type, kind'),
+  ('gloss.facts(''<schema>'')', 'everything stated on a source or output. decided: a person said it; measured: the lake watches it; neither: assumed. problem: not understood. The text of a value is value->>''$''', 'schema_name, part, object_name, column_name, property, value, snapshot_id, author, reason, decision, decided, measured, problem'),
+  ('gloss.contract(''<schema>'')', 'how the contract of a source or output stands: accepted or draft, and what changed since', 'schema_name, status, accepted_by, accepted_snapshot, changed_since, terms_decided, terms_measured, terms_assumed, checks, questions_open'),
+  ('gloss.checks(''<schema>'')', 'every check with its rule; sql counts the rows it finds', 'schema_name, part, object_name, rule, severity, dimension, sql'),
+  ('gloss.open_questions(''<schema>'')', 'the questions nobody decided yet, with their remarks', 'schema_name, question_id, subjects, question, evidence, form, proposal, asked_by, snapshot_id, remarks'),
+  ('gloss.unspecified(''<schema>'')', 'what nobody stated yet of grain, key and role, and of the columns a view names', 'schema_name, object_name, column_name, property'),
+  ('gloss.broken_views(''<schema>'')', 'the views that name a column that was dropped or renamed, and who did it', 'schema_name, part, object_name, in_schema, in_part, in_object, column_name, renamed_to, snapshot_id, author, reason'),
+  ('gloss.results(''<schema>'')', 'the newest outcome of each load, with the error of one that stopped', 'schema_name, kind, part, object_name, column_name, measure, value, error, built_snapshot_id'),
+  ('gloss.rejected(''<source>'')', 'the lines the newest load left out, with the reason', 'schema_name, part, object_name, file, line, column_name, error_type, csv_line, error_message, built_snapshot_id'),
+  ('gloss.load_change(''<schema>.<table>'', <from snapshot>, <to snapshot>)', 'what came between two snapshots against what stood, column by column, the biggest difference first. It marks nothing as wrong, and does not show rows that should have come and did not', 'column_name, line, value, before, in_what_came, difference'),
+  ('gloss.slices(''<schema>.<table>'', per := <period>, measure := <measure>)', 'a table or view by each column with few values: rows per value, by period and with the measure''s sum. per and measure are columns or expressions, without quotes, and may be left out', 'column_name, member, period, rows, total'),
+  ('gloss.key_candidate(''<schema>.<table>'')', 'the columns filled in every row with no value twice', 'column_name, row_count'),
+  ('gloss.key_repeats(''<schema>.<table>'', <column>)', 'the values several rows share; several columns as (<column>, <column>)', 'key, rows'),
+  ('gloss.value_overlap(''<schema>.<table>'', <column>, ''<schema>.<table>'', <column>)', 'how far two columns hold the same values, and how many rows one value has on each side', 'a_values, b_values, shared_values, a_most_rows_per_value, b_most_rows_per_value, a_rows_outside, a_only, b_only'),
+  ('gloss.orphans(''<schema>.<table>'', <column>, ''<schema>.<table>'', <column>)', 'the values of the first column the second does not hold', 'key, rows'),
+  ('gloss.text_shape(''<schema>.<table>'')', 'per text column how many values read as empty, as a number, as a date, and the commonest shapes of the rest', 'column_name, filled, commonest_value, empty_texts, numbers, numbers_with_comma, dates_iso, dates_compact, dates_day_first, dates_month_first, dates_month_named, dates_two_readings, other, other_shapes, other_commonest'),
+  ('gloss.downstream(''<schema>'', ''<table, view or macro>'')', 'everything that depends on it', 'schema_name, part, object_name, kind, distance'),
+  ('lake.snapshots()', 'every change: who, when and why', 'snapshot_id, snapshot_time, schema_version, changes, author, commit_message, commit_extra_info');
 
 -- The metadata about one source or contract: these tables, in its part `<schema>._gloss`. The part is made with
 -- the schema. Each is read as any table, `<schema>._gloss.<table>`, with `snapshot_id` and `rowid` beside its columns.

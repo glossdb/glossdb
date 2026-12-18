@@ -98,26 +98,24 @@ claude mcp add --transport http glossdb http://127.0.0.1:8080/mcp
 ```
 
 The server has two tools for SQL, `read` and `write`, the tool `ask`
-that puts open questions before a person. Its instructions say how the
-lake works and who works in it.
+that puts open questions before a person.
 
-How to do one job in it is a skill, served over MCP (the skills
-extension) and readable as a resource at `skill://<name>/SKILL.md`. A
-skill does not teach data engineering: it says where each part of the
-trade goes here and what the lake answers. What to look up (statements,
-reads, the answer's fields) is
-the resource [`doc://glossdb/reference.md`](crates/server/src/reference.md).
-The skills:
+Its instructions say how the lake works, what stands in it at the end
+of a piece of work and what is not the agent's to decide. How a source, a
+fact, a check or a question is written, and what a call answers, is one
+page, the resource
+[`doc://glossdb/reference.md`](crates/server/src/reference.md). What there is
+to read is a table, `gloss.reads`.
 
-| Skill | The job |
-|---|---|
-| [`source`](skills/source/SKILL.md) | get to know delivered data and write its contract: what it is, the rules it holds |
-| [`contract`](skills/contract/SKILL.md) | build an output someone asked for, to its contract |
-| [`maintain`](skills/maintain/SKILL.md) | the next delivery, or a change to what stands: what moved, what no longer holds |
-| [`use`](skills/use/SKILL.md) | figures and analysis on an output, and how a figure came about |
+Work takes two agents. One builds or takes in a delivery. Before it says it is
+finished, it starts a second one, who has only the lake and checks whether what
+stands there is right and whether anything is missing. The first corrects the
+lake, and the second looks again, until nothing is left. Its assignment is the
+one skill the server brings, served over MCP (the skills extension) and
+readable as a resource: [`skill://grill-the-lake/SKILL.md`](skills/grill-the-lake/SKILL.md).
 
-`--skills <dir>` serves the skills of a folder beside these, one folder
-per skill. `kits/` holds such skills for a line of business: `finance`,
+`--skills <dir>` serves the skills of a folder beside it, one folder
+per skill. `kits/` holds skills for a line of business: `finance`,
 `supply-chain` and `marketing`. Each says what the tables usually are, what
 always holds, which words mean two things and how the figures add up, and can
 be held against a contract that exists. Serve them with `--skills kits`.
@@ -157,7 +155,7 @@ questions of a source or output, as a page.
 - `crates/core`: a call, writing or reading; the server's work after a
   writing call; the answer. Its SQL is in `crates/core/sql`.
 - `crates/server`: MCP, HTTP, the cards, the instructions served to agents.
-- `skills/`: the skills served to agents. `kits/`: skills for a line
+- `skills/`: the skill served to agents. `kits/`: skills for a line
   of business, served with `--skills kits`.
 - `ARCHITECTURE.md`: the design and what was measured. `docs/`: what a
   caller receives; logs and traces.

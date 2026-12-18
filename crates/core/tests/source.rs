@@ -645,6 +645,15 @@ async fn the_lines_a_load_leaves_out_are_counted_in_the_answer_and_read_afterwar
             .is_none()
     );
     assert!(l.rows(read).await.is_empty());
+    // a build view written anew loads without being asked to: the answer names what it left out as well
+    let file = l.file("u.csv", "k,n,v\n1,a,0.2\n3,c,-\n");
+    let anew = l.write("agent:a", "another file", &format!(
+        "CREATE OR REPLACE VIEW s._build.t AS FROM read_csv('{file}', columns = {{'k': 'INTEGER', 'n': 'VARCHAR', 'v': 'DOUBLE'}}, store_rejects = true)")).await.unwrap();
+    let changed = &anew.state_after_call.load_changed[0];
+    assert_eq!(
+        (&changed["rows_went"], &changed["rows_rejected"]),
+        (&2.into(), &1.into())
+    );
     // another source, read without the option, on the same connections: its load stores no line of this one
     l.source_of("r", "u", "full", &["k"], "k,v\n7,1\n").await;
     assert!(
@@ -652,4 +661,47 @@ async fn the_lines_a_load_leaves_out_are_counted_in_the_answer_and_read_afterwar
             .await
             .is_empty()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_with_nothing_to_read_and_an_unknown_fact_on_a_schema_are_answered() {
+    let l = lake();
+    let said = l
+        .write(
+            "agent:a",
+            "a load of what has no build view",
+            "CREATE SCHEMA s; INSERT INTO s._gloss.schema_comment VALUES ('{\"ownr\": \"p\"}');
+             INSERT INTO s._gloss.load VALUES ('first')",
+        )
+        .await
+        .unwrap();
+    assert_eq!(said.failed_after_call.len(), 1, "{said:?}");
+    assert_eq!(said.failed_after_call[0]["kind"], "load");
+    assert_eq!(said.failed_after_call[0]["name"], "s");
+    assert_eq!(said.state_after_call.facts_not_understood.len(), 1);
+    assert_eq!(said.state_after_call.facts_not_understood[0]["on"], "s");
+    // a view fills a table now, and nobody said yet that the schema is a source: its load is answered
+    let file = l.file("t.csv", "k,v\n1,0.2\n");
+    let said = l
+        .write(
+            "agent:a",
+            "a build view",
+            &format!(
+                "CREATE SCHEMA s._build; CREATE VIEW s._build.t AS FROM read_csv('{file}');
+                 COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": [\"k\"]}}';
+                 INSERT INTO s._gloss.load VALUES ('first')"
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(said.failed_after_call.is_empty(), "{said:?}");
+    assert_eq!(said.state_after_call.load_changed[0]["rows_came"], 1);
+    // the same on a schema that stands, and then corrected
+    for (comment, problems) in [("{\"purpos\": \"p\"}", 1), ("{\"owner\": \"p\"}", 0)] {
+        let stated = format!("INSERT INTO s._gloss.schema_comment VALUES ('{comment}')");
+        let said = l.write("agent:a", "stated", &stated).await.unwrap();
+        let found = &said.state_after_call.facts_not_understood;
+        assert_eq!(found.len(), problems, "{said:?}");
+        assert!(said.failed_after_call.is_empty());
+    }
 }

@@ -1,14 +1,14 @@
 ---
 name: supply-chain
-description: Supply chain and operations for a small or mid-sized company - items, sites, stock, orders, deliveries and plans, the figures planners and controllers read, the rules that always hold, and the definitions to settle with them. Use beside source and contract when the sources are ERP, warehouse or planning data, or to hold an existing contract against what supply chain expects.
+description: Supply chain and operations for a small or mid-sized company - items, sites, stock, orders, deliveries and plans, the figures planners and controllers read, the rules that always hold, and the definitions to settle with them. Use when the sources are ERP, warehouse or planning data, or to hold an existing contract against what supply chain expects.
 ---
 
 # Supply chain
 
 For data whose readers plan and control the flow of goods: purchasing, stock,
-production, delivery. It adds the business to the skills `source` and `contract`: what the
-tables usually are, what must hold, and which words mean two things. The company's
-own definitions are the owner's.
+production, delivery. It adds the business to how the lake is kept: what the tables
+usually are, what must hold, and which words mean two things. The company's own
+definitions are the owner's.
 
 ## What the tables usually are
 

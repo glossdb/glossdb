@@ -161,8 +161,7 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
     let l = lake_with(limits(2));
     let said = l
         .write("agent:a", "a check that takes long to read",
-               "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c._checks.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b;
-                COMMENT ON VIEW c._checks.slow IS '{\"check\": {\"rule\": \"r\", \"severity\": \"major\"}}'")
+               "CREATE SCHEMA c; CREATE SCHEMA c._checks; CREATE VIEW c._checks.slow AS SELECT count(*) AS n FROM range(100000000000) a, range(1000) b")
         .await
         .unwrap();
     assert!(said.snapshot_id.is_some());

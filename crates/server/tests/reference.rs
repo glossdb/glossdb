@@ -1,4 +1,5 @@
-//! What agents are served: every statement on the page and in the skills runs, in their order, on a new lake.
+//! What agents are served: every statement on the page and in the kits runs, in their order, on a new lake,
+//! and every read listed in `gloss.reads` gives the columns it names.
 
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use glossdb_core::Lake;
 use glossdb_engine::{Caller, Limits};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_statement_of_the_served_page_and_the_skills_runs() {
+async fn every_statement_of_the_served_page_and_the_kits_runs() {
     let dir = tempfile::tempdir().unwrap();
     let limits = Limits {
         connections: 4,
@@ -34,25 +35,12 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         ("<time>", "k"),
         ("<from>", "k"),
     ];
-    // the reference first, then the skills in the order of the work
-    let skills = [
-        "source/SKILL.md",
-        "contract/SKILL.md",
-        "maintain/SKILL.md",
-        "use/SKILL.md",
-    ]
-    .map(|file| {
-        let path = format!("{}/../../skills/{file}", env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(path).unwrap()
-    });
-    // and the kits, the skills of a line of business that a server may serve beside them
+    // the page first, then the kits, the skills of a line of business that a server may serve beside them
     let kits = ["finance", "supply-chain", "marketing"].map(|name| {
         let path = format!("{}/../../kits/{name}/SKILL.md", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).unwrap()
     });
-    let served = std::iter::once(glossdb_server::REFERENCE)
-        .chain(skills.iter().map(String::as_str))
-        .chain(kits.iter().map(String::as_str));
+    let served = std::iter::once(glossdb_server::REFERENCE).chain(kits.iter().map(String::as_str));
     let mut blocks = 0;
     for (i, part) in served.flat_map(|text| text.split("```").enumerate()) {
         // the odd parts are fenced; the first line says what kind of call the block is
@@ -97,5 +85,34 @@ async fn every_statement_of_the_served_page_and_the_skills_runs() {
         }
         blocks += 1;
     }
-    assert!(blocks >= 20);
+    assert!(blocks > 0);
+
+    let listed = lake
+        .read(
+            Caller::new(),
+            "SELECT call, gives, (SELECT max(snapshot_id) FROM lake.snapshots()) AS n FROM gloss.reads",
+        )
+        .await
+        .unwrap();
+    for row in &listed[0] {
+        let mut call = row["call"].as_str().unwrap().to_string();
+        let newest = row["n"].to_string();
+        for (placeholder, name) in names.into_iter().chain([
+            ("<schema>", "s"),
+            ("<table, view or macro>", "t"),
+            ("<from snapshot>", newest.as_str()),
+            ("<to snapshot>", newest.as_str()),
+        ]) {
+            call = call.replace(placeholder, name);
+        }
+        let columns = lake
+            .read(Caller::new(), &format!("DESCRIBE FROM {call}"))
+            .await
+            .unwrap_or_else(|e| panic!("{call}: {e}"));
+        let columns: Vec<&str> = columns[0]
+            .iter()
+            .map(|c| c["column_name"].as_str().unwrap())
+            .collect();
+        assert_eq!(columns.join(", "), row["gives"], "{call}");
+    }
 }

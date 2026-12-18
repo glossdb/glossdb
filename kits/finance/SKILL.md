@@ -1,14 +1,14 @@
 ---
 name: finance
-description: Finance and controlling for a small or mid-sized company - the ledger, receivables and payables, plan against actual, the figures a CFO and their controllers read, the rules that always hold, and the definitions to settle with them. Use beside source and contract when the sources are accounting or ERP data, or to hold an existing contract against what finance expects.
+description: Finance and controlling for a small or mid-sized company - the ledger, receivables and payables, plan against actual, the figures a CFO and their controllers read, the rules that always hold, and the definitions to settle with them. Use when the sources are accounting or ERP data, or to hold an existing contract against what finance expects.
 ---
 
 # Finance
 
-For data whose readers are a CFO and their controllers. It adds the business to
-the skills `source` and `contract`: what the tables usually are, what must hold, and which
-words mean two things. It names what to look for and to ask. It decides nothing: the
-company's own definitions are the owner's.
+For data whose readers are a CFO and their controllers. It adds the business to how the
+lake is kept: what the tables usually are, what must hold, and which words mean two
+things. It names what to look for and to ask. It decides nothing: the company's own
+definitions are the owner's.
 
 ## What the tables usually are
 

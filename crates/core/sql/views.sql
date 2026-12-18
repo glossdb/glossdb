@@ -49,7 +49,7 @@ SELECT f.*, d.value->>'$' AS decision,
        f.author LIKE 'person:%' OR g.question_id IS NOT NULL AS decided,
        (f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
          SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')))
-         OR (f.column_name = '' AND f.object_name <> '' AND (f.property = 'check'
+         OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
        CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
             WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape
@@ -168,12 +168,14 @@ SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FRO
 WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '';
 
 -- 3. State.
--- Each check of a source or contract with its rule, and the statement that gives its state when it is run.
+-- Each check of a source or contract, a view in _checks, with its rule where one is stated, and the statement that gives
+-- its state when it is run.
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
 CREATE MACRO gloss.checks(of) AS TABLE
-SELECT f.schema_name, f.part, f.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
-       'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(f.schema_name, f.part, f.object_name) AS sql
-FROM gloss.facts(of) f WHERE f.property = 'check' AND f.column_name = '' AND f.object_name <> '';
+SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
+       'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
+FROM gloss.objects o LEFT JOIN (FROM gloss.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
+WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
 
 -- What of the model of a source or an output nobody stated yet. For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
@@ -272,15 +274,14 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- `changed_since`: the tables, views and columns of it on which something was stated, and the views that were
 -- written, after its owner accepted it. The status stays; the owner sees what is new.
 CREATE MACRO gloss.contract(of) AS TABLE
-WITH f AS MATERIALIZED (FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason', 'status') AND (part = '' OR property = 'check')),
+WITH f AS MATERIALIZED (FROM gloss.facts(of) WHERE property NOT IN ('decision', 'reason', 'status') AND part = ''),
 a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
 terms AS (
-  SELECT count(*) FILTER (part = '' AND decided) AS terms_decided, count(*) FILTER (part = '' AND measured) AS terms_measured,
-         count(*) FILTER (part = '' AND NOT decided AND NOT measured) AS terms_assumed,
-         count(*) FILTER (property = 'check' AND column_name = '' AND object_name <> '') AS checks
+  SELECT count(*) FILTER (decided) AS terms_decided, count(*) FILTER (measured) AS terms_measured,
+         count(*) FILTER (NOT decided AND NOT measured) AS terms_assumed
   FROM f)
 SELECT of AS schema_name, a.status, a.accepted_by, a.accepted_snapshot,
-       (SELECT count(DISTINCT (object_name, column_name)) FROM f WHERE part = '' AND object_name <> '' AND snapshot_id > a.accepted_snapshot)
+       (SELECT count(DISTINCT (object_name, column_name)) FROM f WHERE object_name <> '' AND snapshot_id > a.accepted_snapshot)
          + (SELECT count(*) FROM gloss._lib.tables o WHERE o.schema_name = of AND o.part = '' AND o.snapshot_id > a.accepted_snapshot) AS changed_since,
-       terms.*, (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
+       terms.*, (SELECT count(*) FROM gloss.checks(of)) AS checks, (SELECT count(*) FROM gloss.open_questions(of)) AS questions_open
 FROM terms, a;
