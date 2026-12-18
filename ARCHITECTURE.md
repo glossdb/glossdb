@@ -73,7 +73,7 @@ could have changed; it now reads no data (measured below).
 | `<output>` (top level, e.g. `planning`) | its views: what its owner asked for; later a table | none; later `planning/<table>/…` |
 | `<output>._build`, `<output>._checks` | steps towards its views; its checks | none |
 | `<source>._gloss`, `<output>._gloss` | our metadata about this one source or output: what is stated on the schema, its loads, the questions about it with their decisions and remarks, what the server did for it (results, and the lines of a file a load left out). 7 tables, made by the server in the call that creates the schema | a directory of its own under a generated id (small; inlined in the catalog by default) |
-| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), the reads an agent or a person calls and the table that lists them (`gloss.reads`). No stored object reads the metadata of every schema: a read takes the schema (`gloss.facts('<schema>')`), and the server generates its statements for the schemas a call concerns. `gloss._lib` holds what our own statements and the generated row views call (names, the rules of the filters), apart from what agents call | `gloss/…` (small; inlined in the catalog by default) |
+| `gloss` | what belongs to no source: the vocabulary (the names a stated fact may carry), the reads an agent or a person calls and the table that lists them (`gloss.reads`). No stored object reads the metadata of every schema: a read takes the schema (`gloss.contract('<schema>')`), and the server generates its statements for the schemas a call concerns. `gloss._lib` holds what our own statements and the generated row views call (names, the rules of the filters), apart from what agents call | `gloss/…` (small; inlined in the catalog by default) |
 
 One rule follows from DuckLake: **a delivered table belongs in a top-level schema.** DuckLake
 puts a top-level schema's files under its name and a nested schema's under a generated
@@ -129,9 +129,9 @@ end. They are recursive reads over the model's column edges of what is on the wa
 it, in the caller's transaction, so the statements after it can write there. That is
 the only way a schema gets it.
 
-**A read of the metadata names its schema first.** The reads on it (`gloss.facts`,
-`gloss.checks`, `gloss.unspecified`, `gloss.open_questions`, `gloss.results`,
-`gloss.broken_views`, `gloss.contract`) are macros in `gloss`, one definition
+**A read of the metadata names its schema first.** The reads on it (`gloss.contract`,
+`gloss.checks`, `gloss.open_questions`, `gloss.results`,
+`gloss.broken_views`) are macros in `gloss`, one definition
 each, that take the source or output. A table of the metadata is read like any other,
 `<schema>._gloss.<table>`; where the schema is a value, through the engine's `query(...)`
 (`gloss._lib.rows`). After a call the server reads the
@@ -186,10 +186,11 @@ rows changed and the tables are still to be filled. It says whose columns to rea
 read for the answer. A table is filled after all it depends on that is filled too, by `gloss.upstream`.
 
 **The reads are five layers, each reading only those before it.** Names: `gloss.schemas`,
-`gloss.objects`, `gloss.columns` (never asks the engine). Facts: `gloss.facts(schema)`.
+`gloss.objects`, `gloss.columns` (never asks the engine). Facts: `gloss._lib.facts(schema)`.
 The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`,
-`gloss.column_impact`. State: `gloss.checks`, `gloss.unspecified`, `gloss.open_questions`,
-`gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`. From
+`gloss.column_impact`. State: `gloss.checks`, `gloss.open_questions`,
+`gloss.results`, `gloss.broken_views`. The contract: `gloss.contract`, every fact as one term with what
+it rests on, the terms nobody stated (`gloss._lib.not_stated`), the questions and their answers. From
 the facts up each takes its schema. The graph does not read the facts: a row view's edges
 come from its text like any view's.
 
@@ -198,10 +199,10 @@ come from its text like any view's.
 | Structure | Leans on | Ours |
 |---|---|---|
 | The call: writing, with who and why; or reading, in a read-only transaction | DuckDB transaction, `set_commit_message(author, reason)`; `BEGIN TRANSACTION READ ONLY` | 4 statements; 1 |
-| Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss.facts('<schema>')`, one definition |
+| Stated facts, now and as they were, with who and why | `ducklake_tag`, `ducklake_column_tag`, `ducklake_view_column_tag`; `json_each` | `gloss._lib.facts('<schema>')`, one definition, served as the terms of `gloss.contract('<schema>')` |
 | Schema comment, question, remark, decision, load request, result, rejected line, per source and output; the vocabulary and the list of reads, one each for the lake | the engine's plan of a statement, to see a schema being made | 7 tables per schema and the empty part `_rows` and 2 in `gloss`, written by inserts |
 | **The names in a view**: each of the lake with its schema | the engine, which binds the view's query once more by itself, inside the caller's transaction | one fixed sentence under the engine's error |
-| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | `gloss.unspecified('<schema>')`: what of it nobody stated for a source's tables and the columns a view names, and for an output's views |
+| The model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | stated facts, their names and shapes in `gloss.vocabulary` | the terms of `gloss.contract('<schema>')` without a value: what of it nobody stated for a source's tables and the columns a view names, and for an output's views |
 | Stated filter (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may name another column of the row) | JSON in the column's comment; macros. `leave_out` beside them names the filters, on the table the key, whose rows an output leaves out: without it a rule marks its rows and passes them on | 1 generated view per table: each row with the filters it breaks (`breaks`) and those of them that leave it out (`left_out`) |
 | **The graph: who depends on whom, and column by column**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over the text of each view and macro, once; `DESCRIBE` of each view; `json_serialize_plan` over the stand-ins for the columns' sources; DuckLake's record of what began and ended | `gloss_model.edge`, `gloss_model.column`, `gloss_model.column_edge`, `gloss_model.gone` and the stand-ins, in memory; the walk of a plan in Rust; `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact` |
 | What did a load change | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the answer, `gloss.load_change` |
@@ -303,7 +304,10 @@ What a caller receives is in `docs/errors.md`; logs and traces in `docs/telemetr
 6. An output is views. Tables are where sources land. A source and an output each have an owner, a
    person, and a contract: what is stated on the schema and its tables or views, which its owner accepts
    (`status` `active`, stated by a person). A source's contract says what the data is; an output's what is wanted. State is computed when asked;
-   no measurement is stored. Filters are per row of one table.
+   no measurement is stored. Filters are per row of one table. The contract is one read, `gloss.contract('<schema>')`, a row per
+   term; `gloss.facts`, `gloss.unspecified` and the counts of a contract are gone, and an output states what was asked for as it
+   was given (`specification`). A person's answer decides the term its question names in `subjects`, and no other: a fact no
+   longer names a decision (18 December).
 7. The served context tells an agent to run a check's query
    before adding it. OpenTelemetry for logs and traces.
 8. Access control later; no partial steps now. The roles are the actor model and are not part of that; how they work is ordinary work.

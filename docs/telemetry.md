@@ -59,10 +59,7 @@ call where a column is added to the table most views read, against 440 to 560 ms
 |---|---|---|
 | `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
 | `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
-| `gloss.facts` of a contract (864 facts) | 337 ms | 55 ms |
 | `gloss.checks` of a contract | 10 ms | 54 ms |
-| `gloss.unspecified` of a contract | 332 ms | 63 ms |
-| `gloss.contract` | 392 ms | 78 ms |
 | `gloss.broken_views` of a contract | 36 ms | 13 ms |
 | `gloss.column_lineage` of an output over six sources | 66 ms | 9 ms |
 | `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 9 ms |
@@ -71,6 +68,12 @@ call where a column is added to the table most views read, against 440 to 560 ms
 The answers are the same rows as before (lineage and impact compared by a checksum of
 every row). `gloss.checks` is slower than before: it is read from the facts of its
 schema now, one definition, where it had a read of its own.
+
+`gloss.contract` (18 December 2026, another lake: one schema of 260 views and 40 checks, 60 questions, 2,972 terms):
+57 ms, read to the end. The three reads it replaced took 17, 34 and 36 ms there, in three calls. A writing call costs
+what it did. A read sends 45,000 characters at most, about 200 terms: a larger contract is read view by view
+(`WHERE object_name = '<view>'`); the error of the call says to read less. One view of it costs what the whole does,
+56 ms: the contract is made first and the condition applied after.
 
 | Writing call | Before | Now |
 |---|---|---|

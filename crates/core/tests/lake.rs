@@ -51,7 +51,7 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT property, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
+    let fact = l.rows("SELECT property, author, reason FROM gloss.contract('s') WHERE object_name = 't' AND column_name = 'n' AND author IS NOT NULL").await;
     assert_eq!(fact.len(), 1);
     assert_eq!(fact[0]["property"], "required");
     assert_eq!(fact[0]["author"], "agent:a");
@@ -237,7 +237,7 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.facts('b.c')")
+        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.contract('b.c') WHERE property = 'purpose'")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");

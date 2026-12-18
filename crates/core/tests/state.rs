@@ -89,11 +89,6 @@ async fn a_contract_is_a_view_whose_state_is_read_when_asked_now_or_as_of_a_snap
             .await[0]["n"],
         1
     );
-    assert_eq!(
-        l.rows("SELECT count(*) AS n FROM gloss.contract('c')")
-            .await[0]["n"],
-        1
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -188,7 +183,7 @@ async fn nothing_is_refused_a_fact_the_vocabulary_does_not_know_is_in_the_answer
         .await
         .unwrap();
     assert!(words.state_after_call.facts_not_understood.is_empty());
-    let fact = l.rows("SELECT property FROM gloss.facts('s') WHERE part = '' AND object_name = 't' AND column_name = ''").await;
+    let fact = l.rows("SELECT property FROM gloss.contract('s') WHERE part = '' AND object_name = 't' AND column_name = '' AND value IS NOT NULL").await;
     assert_eq!(fact[0]["property"], "description");
     let wrong = l
         .write(
@@ -264,7 +259,7 @@ async fn a_replaced_view_and_a_renamed_table_keep_their_facts() {
         l.rows("SELECT rule FROM gloss.checks('s')").await[0]["rule"],
         "r"
     );
-    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.facts('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
+    assert_eq!(l.rows("SELECT count(*) AS n FROM gloss.contract('s') WHERE object_name = 'y' AND property = 'description'").await[0]["n"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -423,66 +418,6 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_of_the_model_is_not_stated_is_listed_for_an_output_and_for_a_source_where_it_is_read()
-{
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract",
-        "CREATE SCHEMA c;
-         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, v FROM s.t;
-         COMMENT ON VIEW c.o IS '{\"grain\": \"one row per k\", \"role\": \"fact\"}';
-         COMMENT ON COLUMN c.o.k IS '{\"role\": \"key\"}';
-         COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}'",
-    )
-    .await
-    .unwrap();
-    let missing = "SELECT column_name, property FROM gloss.unspecified('c') WHERE object_name = 'o' ORDER BY ALL";
-    let rows = l.rows(missing).await;
-    let said: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|r| {
-            (
-                r["column_name"].as_str().unwrap(),
-                r["property"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(said, [("", "fact_type"), ("", "key"), ("v", "additivity")]);
-    // a source: its table, whose key the build view states, and the columns the output names; `n` nothing reads
-    let rows = l
-        .rows("SELECT column_name, property FROM gloss.unspecified('s') WHERE object_name = 't' ORDER BY ALL")
-        .await;
-    let said: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|r| {
-            (
-                r["column_name"].as_str().unwrap(),
-                r["property"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        said,
-        [
-            ("", "grain"),
-            ("", "role"),
-            ("k", "description"),
-            ("k", "role"),
-            ("v", "description"),
-            ("v", "role")
-        ]
-    );
-    // a key is measured: the lake watches it
-    let watched = l
-        .rows("SELECT property, measured FROM gloss.facts('s') WHERE property = 'key'")
-        .await;
-    assert_eq!(watched.len(), 1);
-    assert_eq!(watched[0]["measured"], true);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     let l = lake();
     l.source().await;
@@ -497,7 +432,7 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     .await
     .unwrap();
     let terms =
-        "SELECT column_name FROM gloss.facts('c') WHERE part = '' AND column_name <> '' ORDER BY 1";
+        "SELECT column_name FROM gloss.contract('c') WHERE property = 'description' ORDER BY 1";
     assert_eq!(l.rows(terms).await.len(), 2);
     l.write(
         "agent:a",
@@ -807,139 +742,6 @@ async fn a_load_answers_with_each_output_above_its_tables_and_with_the_error_of_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_decision_reaches_only_what_its_question_asked() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "an output, a look at it and one question about a column",
-        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n FROM s.t; \
-         INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('look', [['c', 'o'], ['c', 'o', 'k'], ['c', 'o', 'n']], 'the output?', 'c.o'); \
-         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('unit', [['c', 'o', 'n']], 'which unit?'); \
-         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('open', [['c', 'o', 'k']], 'what is k?')",
-    )
-    .await
-    .unwrap();
-    l.write(
-        "person:p",
-        "answered",
-        "INSERT INTO c._gloss.decision (question_id, answer) VALUES ('look', 'confirmed'), ('unit', 'answered'), ('open', 'unknown')",
-    )
-    .await
-    .unwrap();
-    let decided = |comment_on: &'static str, facts: &'static str| {
-        let l = &l;
-        async move {
-            l.write(
-                "agent:a",
-                "stated",
-                &format!("COMMENT ON {comment_on} IS '{facts}'"),
-            )
-            .await
-            .unwrap();
-            l.rows("SELECT object_name || '.' || column_name AS place, decided FROM gloss.facts('c') WHERE property = 'description'")
-                .await
-        }
-    };
-    let on = |rows: &[glossdb_engine::Row], place: &str| {
-        rows.iter()
-            .find(|r| r["place"] == place)
-            .map(|r| r["decided"].clone())
-    };
-    // a look at the output decides nothing that is stated on it
-    let rows = decided("VIEW c.o", r#"{"description": "d", "decision": "look"}"#).await;
-    assert_eq!(on(&rows, "o."), Some(false.into()), "{rows:?}");
-    let rows = decided(
-        "COLUMN c.o.k",
-        r#"{"description": "d", "decision": "look"}"#,
-    )
-    .await;
-    assert_eq!(on(&rows, "o.k"), Some(false.into()), "{rows:?}");
-    // a question about the column, answered by a person, does
-    let rows = decided(
-        "COLUMN c.o.n",
-        r#"{"description": "d", "decision": "unit"}"#,
-    )
-    .await;
-    assert_eq!(on(&rows, "o.n"), Some(true.into()), "{rows:?}");
-    // not on another column, not where the person did not know, not a decision nobody gave
-    for named in ["unit", "open", "none"] {
-        let rows = decided(
-            "COLUMN c.o.k",
-            Box::leak(format!(r#"{{"description": "d", "decision": "{named}"}}"#).into_boxed_str()),
-        )
-        .await;
-        assert_eq!(on(&rows, "o.k"), Some(false.into()), "{named}: {rows:?}");
-    }
-    let stands = l.rows("FROM gloss.contract('c')").await;
-    assert_eq!(stands[0]["terms_decided"], 1, "{stands:?}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_contract_is_active_by_its_owners_word_and_a_delivery_does_not_change_that() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "a contract, and its agent calls it active",
-        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
-         INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
-    )
-    .await
-    .unwrap();
-    let stands = "SELECT status, accepted_by, changed_since FROM gloss.contract('c')";
-    // an agent's word accepts nothing
-    assert_eq!(l.rows(stands).await[0]["status"], "draft");
-    l.write(
-        "person:o",
-        "accepted",
-        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
-    )
-    .await
-    .unwrap();
-    let now = l.rows(stands).await;
-    assert_eq!(now[0]["status"], "active");
-    assert_eq!(now[0]["accepted_by"], "person:o");
-    assert_eq!(now[0]["changed_since"], 0);
-    // a delivery changes rows, not the contract
-    l.load("k,n,v\n1,a,0.2\n7,x,0.7\n").await;
-    let now = l.rows(stands).await;
-    assert_eq!(now[0]["status"], "active");
-    assert_eq!(now[0]["changed_since"], 0);
-    // a term stated after: still active, and the owner sees that something is new
-    l.write(
-        "agent:a",
-        "a term",
-        "COMMENT ON COLUMN c.o.v IS '{\"unit\": \"u\"}'",
-    )
-    .await
-    .unwrap();
-    let now = l.rows(stands).await;
-    assert_eq!(now[0]["status"], "active");
-    assert_eq!(now[0]["changed_since"], 1);
-    // the status withdrawn on the schema: a draft again
-    l.write(
-        "agent:a",
-        "reworked",
-        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\"}')",
-    )
-    .await
-    .unwrap();
-    assert_eq!(l.rows(stands).await[0]["status"], "draft");
-    // and an agent that says active after that does not bring the owner's word back
-    l.write(
-        "agent:a",
-        "called active again",
-        "INSERT INTO c._gloss.schema_comment VALUES ('{\"purpose\": \"p2\", \"owner\": \"o\", \"status\": \"active\"}')",
-    )
-    .await
-    .unwrap();
-    let now = l.rows(stands).await;
-    assert_eq!(now[0]["status"], "draft");
-    assert!(now[0]["accepted_by"].is_null());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_servers() {
     let l = lake();
     l.write("agent:a", "a schema", "CREATE SCHEMA s")
@@ -961,7 +763,7 @@ async fn what_was_stated_is_read_where_the_catalogs_clock_is_ahead_of_the_server
         .await
         .unwrap();
     let rows = l
-        .rows("SELECT value->>'$' AS said FROM gloss.facts('s') WHERE property = 'description'")
+        .rows("SELECT value->>'$' AS said FROM gloss.contract('s') WHERE property = 'description'")
         .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["said"], "second");
@@ -1191,4 +993,261 @@ async fn a_table_asked_for_in_another_case_is_filled_again() {
         said.failed_after_call
     );
     assert_eq!(l.rows("SELECT count(*) AS n FROM c.f").await[0]["n"], 0);
+}
+
+/// The terms of a contract as `place.property`, with the columns a test asks for.
+async fn terms(l: &common::Scratch, schema: &str, columns: &str, which: &str) -> Vec<Row> {
+    l.rows(&format!(
+        "SELECT concat_ws('.', nullif(part, ''), object_name, column_name, property) AS term, {columns} \
+         FROM gloss.contract('{schema}') WHERE {which}"
+    ))
+    .await
+}
+
+fn named<'a>(rows: &'a [Row], term: &str) -> &'a Row {
+    rows.iter()
+        .find(|r| r["term"] == term)
+        .unwrap_or_else(|| panic!("{term} in {rows:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody_stated() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output",
+        "CREATE SCHEMA c;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"owner\": \"o\"}'); CREATE VIEW c.o AS SELECT k, v FROM s.t;
+         COMMENT ON VIEW c.o IS '{\"grain\": \"one row per k\", \"role\": \"fact\"}';
+         COMMENT ON COLUMN c.o.k IS '{\"role\": \"key\"}';
+         COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    // the contract's own terms first, then the view and its columns in their order
+    let all = terms(&l, "c", "value->>'$' AS says, measured, author", "true").await;
+    let order: Vec<&str> = all.iter().map(|r| r["term"].as_str().unwrap()).collect();
+    assert_eq!(
+        order,
+        [
+            "..owner",
+            "..specification",
+            "..status",
+            "o..fact_type",
+            "o..grain",
+            "o..key",
+            "o..role",
+            "o.k.role",
+            "o.k.type",
+            "o.v.additivity",
+            "o.v.role",
+            "o.v.type",
+            "o.v.unit"
+        ]
+    );
+    // stated, with who; the engine's type; and without a value what nobody stated: what was asked for, a key
+    assert_eq!(named(&all, "o.v.unit")["says"], "u");
+    assert_eq!(named(&all, "o.v.unit")["author"], "agent:a");
+    assert_eq!(named(&all, "o.v.type")["says"], "double");
+    assert_eq!(named(&all, "o.v.type")["measured"], true);
+    for nobody in [
+        "..specification",
+        "o..key",
+        "o..fact_type",
+        "o.v.additivity",
+    ] {
+        assert!(named(&all, nobody)["says"].is_null(), "{nobody}: {all:?}");
+    }
+    // a source: nobody asked for it; its table's key is the one its build view states, and watched there;
+    // of its columns those an output reads, and `n` nothing reads
+    let source = terms(&l, "s", "measured", "value IS NULL OR property = 'key'").await;
+    let open: Vec<&str> = source.iter().map(|r| r["term"].as_str().unwrap()).collect();
+    assert_eq!(
+        open,
+        [
+            "t..grain",
+            "t..role",
+            "t.k.description",
+            "t.k.role",
+            "t.v.description",
+            "t.v.role",
+            "_build.t..key"
+        ]
+    );
+    assert_eq!(named(&source, "_build.t..key")["measured"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_decides_the_term_its_question_names_and_no_other() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "an output, a look at it, and questions about a term, a column and a term nobody stated",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n, v FROM s.t;
+         COMMENT ON VIEW c.o IS '{\"grain\": \"one k\", \"role\": \"fact\"}';
+         COMMENT ON COLUMN c.o.n IS '{\"description\": \"d\", \"unit\": \"u\"}';
+         COMMENT ON COLUMN c.o.k IS '{\"description\": \"d\"}';
+         COMMENT ON COLUMN c.o.v IS '{\"role\": \"measure\", \"unit\": \"u\"}';
+         INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('look', [['c', 'o'], ['c', 'o', 'n'], ['c', 'o', 'n', 'description']], 'the output?', 'c.o');
+         INSERT INTO c._gloss.question (question_id, subjects, question) VALUES
+           ('unit', [['c', 'o', 'n', 'unit']], 'which unit?'), ('grain', [['c', 'o', '', 'grain']], 'what is a row?'),
+           ('column', [['c', 'o', 'k']], 'what is k?'), ('unknown', [['c', 'o', '', 'role']], 'a fact?'),
+           ('sums', [['c', 'o', 'v', 'additivity']], 'may v be summed?'), ('nowhere', [['c', 'gone', 'x', 'unit']], 'which?')",
+    )
+    .await
+    .unwrap();
+    l.write(
+        "person:p",
+        "answered",
+        "INSERT INTO c._gloss.decision (question_id, answer, note) VALUES ('look', 'confirmed', NULL), ('unit', 'u', 'always'),
+           ('grain', 'one k', NULL), ('column', 'a number', NULL), ('unknown', 'unknown', NULL)",
+    )
+    .await
+    .unwrap();
+    let all = terms(
+        &l,
+        "c",
+        "decided, question_id, author, value",
+        "property NOT IN ('type', 'question')",
+    )
+    .await;
+    // the term a question names, on a column and on the view
+    assert_eq!(named(&all, "o.n.unit")["decided"], true);
+    assert_eq!(named(&all, "o.n.unit")["question_id"], "unit");
+    assert_eq!(named(&all, "o..grain")["decided"], true);
+    // not the term beside it in the same comment, not through a question about the column, not through a look
+    // at the output, not where the person did not know
+    for assumed in ["o.n.description", "o.k.description", "o..role", "o.v.unit"] {
+        assert_eq!(named(&all, assumed)["decided"], false, "{assumed}: {all:?}");
+    }
+    // a term nobody stated shows the question that asks it
+    assert!(named(&all, "o.v.additivity")["value"].is_null());
+    assert_eq!(named(&all, "o.v.additivity")["question_id"], "sums");
+    // each question stands at what it is about, with the answer in the person's words; one that names nothing
+    // that is there stands with the contract itself
+    let asked = terms(
+        &l,
+        "c",
+        "question_id, decided, author, value->>'property' AS property, value->>'answer' AS answer, value->>'note' AS note",
+        "property = 'question' ORDER BY question_id, term",
+    )
+    .await;
+    let at: Vec<(&str, &str)> = asked
+        .iter()
+        .map(|r| {
+            (
+                r["question_id"].as_str().unwrap(),
+                r["term"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("column", "o.k.question"),
+            ("grain", "o..question"),
+            ("look", "o..question"),
+            ("look", "o.n.question"),
+            ("look", "o.n.question"),
+            ("nowhere", "..question"),
+            ("sums", "o.v.question"),
+            ("unit", "o.n.question"),
+            ("unknown", "o..question")
+        ]
+    );
+    let unit = asked.iter().find(|r| r["question_id"] == "unit").unwrap();
+    assert_eq!(unit["property"], "unit");
+    assert_eq!(unit["answer"], "u");
+    assert_eq!(unit["note"], "always");
+    assert_eq!(unit["author"], "person:p");
+    assert_eq!(unit["decided"], true);
+    let open = asked.iter().find(|r| r["question_id"] == "sums").unwrap();
+    assert!(open["answer"].is_null());
+    assert_eq!(open["author"], "agent:a");
+    assert_eq!(open["decided"], false);
+    // a comment that still names a decision: the word is not known, and the answer to the call says so
+    let named_one = l
+        .write(
+            "agent:a",
+            "stated",
+            "COMMENT ON COLUMN c.o.k IS '{\"description\": \"d\", \"decision\": \"column\"}'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        named_one.state_after_call.facts_not_understood.len(),
+        1,
+        "{:?}",
+        named_one.state_after_call
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contract_is_active_by_its_owners_word_and_shows_what_was_stated_since() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a contract, and its agent calls it active",
+        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t;
+         INSERT INTO c._gloss.schema_comment VALUES ('{\"specification\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let status = "value->>'$' AS says, decided, author";
+    // an agent's word accepts nothing
+    let now = terms(&l, "c", status, "property = 'status'").await;
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0]["says"], "draft");
+    assert_eq!(now[0]["decided"], false);
+    l.write(
+        "person:o",
+        "accepted",
+        "INSERT INTO c._gloss.schema_comment VALUES ('{\"specification\": \"p\", \"owner\": \"o\", \"status\": \"active\"}')",
+    )
+    .await
+    .unwrap();
+    let now = terms(&l, "c", status, "property = 'status'").await;
+    assert_eq!(now[0]["says"], "active");
+    assert_eq!(now[0]["author"], "person:o");
+    // a delivery changes rows, not the contract
+    l.load("k,n,v\n1,a,0.2\n7,x,0.7\n").await;
+    assert!(
+        terms(&l, "c", "changed_since", "changed_since")
+            .await
+            .is_empty()
+    );
+    // a term stated after: still active, and the owner sees which one is new
+    l.write(
+        "agent:a",
+        "a term",
+        "COMMENT ON COLUMN c.o.v IS '{\"unit\": \"u\"}'",
+    )
+    .await
+    .unwrap();
+    let new = terms(&l, "c", "changed_since", "changed_since").await;
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0]["term"], "o.v.unit");
+    assert_eq!(
+        terms(&l, "c", status, "property = 'status'").await[0]["says"],
+        "active"
+    );
+    // the status withdrawn on the schema: a draft again, and an agent that says active does not bring the owner's word back
+    for said in [
+        "{\"owner\": \"o\"}",
+        "{\"owner\": \"o\", \"status\": \"active\"}",
+    ] {
+        l.write(
+            "agent:a",
+            "reworked",
+            &format!("INSERT INTO c._gloss.schema_comment VALUES ('{said}')"),
+        )
+        .await
+        .unwrap();
+        let now = terms(&l, "c", status, "property = 'status'").await;
+        assert_eq!(now[0]["says"], "draft", "{said}");
+        assert!(now[0]["author"].is_null());
+    }
 }
