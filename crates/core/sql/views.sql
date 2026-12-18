@@ -88,10 +88,10 @@ SELECT f.*, g.question_id,
          SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')))
          OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
-       CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
-            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape
+       CASE WHEN p.name IS NULL THEN 'gloss.vocabulary does not define this property'
+            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'the value has the JSON type ' || json_type(f.value) || '; gloss.vocabulary defines ' || p.shape
             WHEN f.property = 'leave_out' AND len(list_filter(TRY_CAST(f.value AS VARCHAR[]), lambda x: NOT list_contains(b.stated, x))) > 0
-            THEN 'names a rule that is not stated here' END AS problem
+            THEN 'lists a rule that is not defined on this table or column' END AS problem
 FROM f
 LEFT JOIN about g ON g.path = list_concat(list_filter([of, f.part], lambda x: x <> ''), [f.object_name, f.column_name, f.property])
 -- the rules stated on a name; a table's key is also the one stated on the view that fills it
@@ -333,7 +333,7 @@ term AS (
   UNION ALL
   -- the newest load of each table: the rows its delivery held, or the words it was stopped with
   SELECT '', gloss._lib.asked(t.value).object_name, '', 'load', json_merge_patch('{}', json_object('rows', r.value::BIGINT, 'stopped', r.error, 'snapshot_id', r.built_snapshot_id)),
-         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load was stopped: the table stands as it was' END
+         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END
   FROM f t JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL

@@ -1,128 +1,132 @@
-# Logs, traces, metrics: OpenTelemetry
+# Logs, traces and metrics: OpenTelemetry
 
-On the design of `ARCHITECTURE.md` and `docs/errors.md`. Nothing of this is run: the spike
-only prints step times. The stack is the one the earlier product ran. Crate versions checked on crates.io on 2026-12-06.
+This page follows the design in `ARCHITECTURE.md` and `docs/errors.md`. None of it has been run: the spike only
+prints the duration of each step. The stack is the one that the earlier product ran. The crate versions were
+checked on crates.io on 2026-12-06.
 
-## For whom, and what it is not for
+## Readers, and what telemetry is not for
 
 | Reader | Question | Answered by |
 |---|---|---|
-| Operator | is the server up, what fails, what is slow | telemetry |
-| The lead, us | does the design hold in use: how long the server works after a call, what the fresh state costs | telemetry |
-| Auditor, owner, agent | who changed what and why; what is red | the lake, not telemetry |
+| Operator | Is the server running? What fails? What is slow? | telemetry |
+| The lead and the developers | Does the design work in use: how long does the server work after a call, and what does computing the current state cost? | telemetry |
+| Auditor, owner, agent | Who changed what, and why? Which rules and checks fail? | the lake, not telemetry |
 
-Telemetry holds no fact about the data. Who and why are the snapshot's author and
-message. A span carries the snapshot id, which is the join to the lake.
+Telemetry contains no information about the data. The author and the reason of a change are the author and the
+commit message of its snapshot. A span carries the snapshot id, which links the span to the lake.
 
 ## What a call emits
 
-One span per call, with children for the parts that cost time. The names are ours; the
-attributes follow OpenTelemetry's conventions where one exists (`error.type`,
+A call emits one span, with child spans for the parts that take time. The span names are specific to glossdb. The
+attributes follow the OpenTelemetry semantic conventions where a convention exists (`error.type`,
 `otel.status_code`).
 
 | Span | When | Attributes |
 |---|---|---|
-| `call` | every call | `call_kind` (read, write), `actor`, `interface`, `statement_count`, `snapshot_id`, `code`, `error.type` (the engine's kind), `statement_number` of a failure |
+| `call` | every call | `call_kind` (read, write), `actor`, `interface`, `statement_count`, `snapshot_id`, `code`, `error.type` (DuckDB's error kind), `statement_number` of the failed statement |
 | `transaction` | every call | `rows_changed` |
 | `after` | a writing call that committed | `tables_built`, `row_views_written` |
-| `build` | per table a load or a changed build view fills | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
-| `state_after_call` | a writing call that touched something | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
+| `build` | each table that a load or a changed build view loads | `schema`, `table`, `rows_delivered`, `columns_added`, `error.type` |
+| `state_after_call` | a writing call that changed an object | `reads_run`, `checks_with_rows`, `filters_broken`, `facts_not_understood`, `views_broken` (counts) |
 
-All of these attributes are logged. They are names of objects, counts, codes and
-times: no row of data and no statement text. Two can carry something personal or a
-value: `actor` is a name, and the engine's message of a failed statement can quote a
-value. Both stay for now.
+All these attributes are logged. They are object names, counts, codes and durations. They contain no data rows and
+no statement text. Two attributes can contain personal data or a data value: `actor` is a name, and DuckDB's error
+message for a failed statement can quote a value. Both are kept for now.
 
-- A span is an error (`otel.status_code = ERROR`) only for `internal` and `deadline`.
-  A `statement` error is the caller's and is not a server error.
-- Logs are events inside these spans, so each carries the trace id: an engine error
-  with its code and the statement's number; a load the engine stopped.
-- Metrics: two, calls by `kind` and `code`, and the duration of a call. More are added
-  where a bottleneck is found (an issue).
-- The steps of bringing the model up to the lake are debug events, `step`, with `ms`: the columns and stand-ins, the macros,
-  the plans, the columns that are gone.
+- A span has the status error (`otel.status_code = ERROR`) only for the codes `internal` and `deadline`. A
+  `statement` error is an error of the caller, not of the server.
+- Logs are events inside these spans, so each log record carries the trace id. The events are: a DuckDB error with
+  its code and the statement number; a load that failed.
+- There are two metrics: the number of calls by `kind` and `code`, and the duration of a call. More metrics are
+  added when a bottleneck is found (tracked as an issue).
+- The steps that update the server's model after a definition in the lake changed are debug events named `step`,
+  with `ms`: the columns and the placeholder table of each table and view, the macros, the query plans, the
+  dropped columns.
 
 ## Measured: the six-system lake (10 December 2026)
 
-A release build on a laptop, on a lake made by this code from the recorded calls of a
-test run: six sources and one contract, 187 tables, 363 views (outputs over six sources
-each, with `UNION ALL BY NAME` and stars; 72 checks). Each call in a process of its own.
-"Before" is the code before the server kept a model (the graph worked out per question,
-a view's columns asked from the engine by every read, passes after a call).
+Measured with a release build on a laptop. The lake was built by this code from the recorded calls of a test run:
+six sources and one output schema, 187 tables and 363 views (output views that each read six sources, with
+`UNION ALL BY NAME` and `*`; 72 checks). Each call ran in a separate process. "Before" is the code before the
+server kept a model: it computed the dependency graph for each query, every read requested the columns of a view
+from DuckDB, and the server made several passes after a call.
 
-Opening the lake fills the model: about 0.35 s on a lake of 358 views (16 December 2026), of which 130 ms are the views'
-columns, asked from the engine on several connections, 45 ms the macros and 26 ms the plans of the views; on one connection 1 s. No call
-pays for it. After a commit that moved a definition, the views above the change are read again: 250 to 400 ms for the whole
-call where a column is added to the table most views read, against 440 to 560 ms with polyglot-sql.
+Opening the lake builds the model. On a lake of 358 views this takes about 0.35 s (16 December 2026): 130 ms for
+the columns of the views, requested from DuckDB on several connections, 45 ms for the macros and 26 ms for the
+query plans of the views. On one connection it takes 1 s. No call bears this cost. After a commit that changes a
+definition, the server reads the views that depend on the changed object again. A call that adds a column to the
+table that most views read takes 250 to 400 ms in total, compared with 440 to 560 ms with polyglot-sql.
 
 | Read | Before | Now |
 |---|---|---|
-| `gloss.columns` of a contract (1,028 columns) | 310 ms | 4 ms |
+| `gloss.columns` of an output (1,028 columns) | 310 ms | 4 ms |
 | `gloss.downstream` of a source table (27 views) | (a join on the whole graph) | 6 ms |
-| `gloss.checks` of a contract | 10 ms | 54 ms |
-| `gloss.broken_views` of a contract | 36 ms | 13 ms |
-| `gloss.column_lineage` of an output over six sources | 66 ms | 9 ms |
+| `gloss.checks` of an output | 10 ms | 54 ms |
+| `gloss.broken_views` of an output | 36 ms | 13 ms |
+| `gloss.column_lineage` of an output view that reads six sources | 66 ms | 9 ms |
 | `gloss.column_lineage` of a check of 28,000 characters | 191 ms | 9 ms |
-| `gloss.column_impact` of a source table's column | 357 ms | 8 ms |
+| `gloss.column_impact` of a column of a source table | 357 ms | 8 ms |
 
-The answers are the same rows as before (lineage and impact compared by a checksum of
-every row). `gloss.checks` is slower than before: it is read from the facts of its
-schema now, one definition, where it had a read of its own.
+The results contain the same rows as before (lineage and impact were compared by a checksum over all rows).
+`gloss.checks` is slower than before: it now reads the metadata of its schema through the one shared definition,
+where it had a separate query before.
 
-`gloss.contract` (18 December 2026, another lake: one schema of 260 views and 40 checks with 1,600 facts, and a source of
-one table): 77 ms for the schema, 74 ms for the source, read to the end. It does not grow with the contract: the facts of
-a schema cost 18 ms whatever their number, and the contract reads them three times (itself, what nobody stated, the keys).
-The three reads it replaced took 17, 34 and 36 ms, in three calls. A read sends 45,000 characters at most, about 200
-terms: a larger contract is read view by view (`WHERE object_name = '<view>'`), at the cost of the whole; the error of
-the call says to read less. A question asked on that schema: 23 ms, 16 ms before the call said whether its subject
-names something.
+`gloss.contract` (18 December 2026, on another lake: one schema with 260 views, 40 checks and 1,600 metadata
+entries, and a source with one table): 77 ms for the schema and 74 ms for the source, with all rows read. The
+duration does not grow with the size of the contract: reading the metadata of a schema takes 18 ms regardless of
+the number of entries, and the contract reads it three times (for the contract itself, for the terms that are not
+stated yet, and for the keys). The three queries that it replaced took 17, 34 and 36 ms, in three calls. A reading
+call returns at most 45,000 characters, about 200 terms. A larger contract is read one view at a time
+(`WHERE object_name = '<view>'`), and each such read costs as much as reading the whole contract. The error message
+of the call says to reduce the result. Asking a question on that schema takes 23 ms. It took 16 ms before the
+result reported whether the subject of the question matches an object.
 
-A load of a `full` source, one table of 300,000 rows and six columns (the same day): 210 ms where the delivery is the
-table already (194 ms when it was merged by the key), 245 ms where one row in a hundred changed, one went and one came
-(239 ms). The first load: 453 ms (442 ms).
+A load of a source with `full` delivery, one table of 300,000 rows and six columns (the same day): 210 ms when the
+delivery equals the table (194 ms when the load merged by the key), and 245 ms when one row in a hundred changed,
+one row was removed and one row was added (239 ms). The first load takes 453 ms (442 ms).
 
 | Writing call | Before | Now |
 |---|---|---|
-| a row into a table of the metadata (a remark) | 528 ms | 24 ms |
-| a new view over an output | 1,344 ms | 246 ms |
-| a fact on a column of an output | 3,208 ms | 163 ms |
-| a fact on a column of a source table | 1,318 ms | 219 ms |
-| ten rows into a source table | 1,042 ms | 2,980 ms |
+| one row inserted into a metadata table (a remark) | 528 ms | 24 ms |
+| a new view on an output | 1,344 ms | 246 ms |
+| metadata on a column of an output | 3,208 ms | 163 ms |
+| metadata on a column of a source table | 1,318 ms | 219 ms |
+| ten rows inserted into a source table | 1,042 ms | 2,980 ms |
 | a load of all six sources (143 tables) | 9.2 s | 11.9 s |
 | the 19 calls that build this lake | 24.2 s | 15.9 s |
 
-The two that got slower run more checks than before, on purpose: every check that reads
-a table whose rows changed, through any views between (20 after the ten rows), where
-before only the checks that name the table ran (2). One of the 20 takes 0.7 s.
+The two calls that became slower run more checks than before, by design. They run every check that reads a table
+whose rows changed, directly or through other views (20 checks after the ten rows). Before, only the checks that
+name the table ran (2 checks). One of the 20 checks takes 0.7 s.
 
-On a generated lake of 10,000 views in ten layers (a spike, 10 December): filling the
-edges takes 83 ms, everything above one table (2,661 views) is read in 3 ms. The engine
-binds a view ten layers deep in 44 ms and the 500 views of one schema in 2 s, so the
-start of the server on such a lake is of the order of a minute, and a changed column under 2,661
-views about 2.7 s, once, on one connection. Accepted as rare (the lead, 10 December).
+On a generated lake of 10,000 views in ten layers (a spike, 10 December): building the edges of the dependency
+graph takes 83 ms, and reading everything that depends on one table (2,661 views) takes 3 ms. DuckDB binds a view
+that is ten layers deep in 44 ms and the 500 views of one schema in 2 s. The server therefore takes about a minute
+to start on such a lake, and a changed column that 2,661 views depend on costs about 2.7 s, once, on one
+connection. The lead accepted this as a rare case (10 December).
 
 ## The stack
 
-| Crate | Version | For |
+| Crate | Version | Purpose |
 |---|---|---|
 | `tracing`, `tracing-subscriber` | 0.1.44, 0.3.23 | spans and events in the code; JSON lines on stdout |
-| `tracing-opentelemetry` | 0.34.0 | spans to traces; its metrics layer |
+| `tracing-opentelemetry` | 0.34.0 | converts spans to traces; its metrics layer |
 | `opentelemetry`, `opentelemetry_sdk`, `opentelemetry-otlp` | 0.33.1 | export over OTLP |
-| `opentelemetry-appender-tracing` | 0.33.1 | events to logs with the trace id |
+| `opentelemetry-appender-tracing` | 0.33.1 | converts events to logs with the trace id |
 
-Export happens only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it the server
-writes JSON lines to stdout and nothing else. A client's `traceparent` is taken up, so
-an agent's trace continues into the server. No file of ours is written per call.
+The server exports telemetry only if `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it, the server only writes JSON
+lines to stdout. The server accepts the `traceparent` header of a client, so the trace of an agent continues in
+the server. The server writes no file of its own per call.
 
-## Where it is weak
+## Limitations
 
-1. Not run on this design. The old product ran the stack without metrics.
-2. The cost per call is not measured.
-3. `actor` on a span is a name. Where telemetry goes to an outside service, that is the
-   operator's decision; the page for it has to say so.
+1. The stack has not been run on this design. The earlier product ran it without metrics.
+2. The cost of telemetry per call has not been measured.
+3. `actor` on a span is a name. Sending telemetry to an external service is the operator's decision, and the
+   documentation for operators must say so.
 
 ## Decided by the lead
 
-1. No statement text in telemetry. Keeping an agent's statements to follow how it came
-   to a result is a separate design, later (an issue).
-2. Metrics: only calls and their duration to start.
+1. Telemetry contains no statement text. Storing the statements of an agent, to trace how it reached a result, is
+   a separate design for later (tracked as an issue).
+2. Metrics: initially only the number of calls and their duration.

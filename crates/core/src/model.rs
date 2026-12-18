@@ -163,8 +163,12 @@ fn side_by_side<I: Sync, O: Send>(
             done.push((at, work(&own, item)?));
         }
     };
-    let failed =
-        |why: &str| Error::new(Code::Internal, format!("a thread that reads views: {why}"));
+    let failed = |why: &str| {
+        Error::new(
+            Code::Internal,
+            format!("A thread that reads view definitions failed: {why}"),
+        )
+    };
     let mut done = std::thread::scope(|scope| {
         let mut running = Vec::new();
         for _ in 0..threads.min(items.len().div_ceil(8)) {
@@ -175,7 +179,7 @@ fn side_by_side<I: Sync, O: Send>(
         }
         let mut done = Vec::new();
         for thread in running {
-            done.extend(thread.join().map_err(|_| failed("it stopped"))??);
+            done.extend(thread.join().map_err(|_| failed("it panicked"))??);
         }
         Ok::<_, Error>(done)
     })?;
@@ -277,7 +281,7 @@ fn lineage(s: &Session, query: &str, columns: usize) -> Result<Vec<Edge>, Error>
             }
             return Ok(edges);
         }
-        Ok(_) => "the plan has other columns than the view".into(),
+        Ok(_) => "the plan has a different number of columns than the view".into(),
         Err(why) => why,
     };
     let basis = match plan.error {

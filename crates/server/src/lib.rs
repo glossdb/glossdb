@@ -212,7 +212,7 @@ pub fn router(
             get(move || async move {
                 match health.read(glossdb_engine::Caller::new(), "SELECT 1").await {
                     Ok(_) => (StatusCode::OK, "ok"),
-                    Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "the lake does not answer"),
+                    Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "the lake is not available"),
                 }
             }),
         )
