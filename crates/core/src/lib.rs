@@ -291,7 +291,12 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     model::sync(s, &mark.model)?;
     s.set("since", &since)?;
     let mut state = State::default();
-    if !work(s, mark)? {
+    let worked = work(s, mark)?;
+    // a question the call asked about nothing that is there: nothing else is read for a question
+    for read in s.read::<Run>(sql!("answer/asked"), &[])? {
+        state.facts_not_understood.extend(s.rows(&read.run, &[])?);
+    }
+    if !worked {
         return Ok((state, Vec::new()));
     }
     note(t, "after: the server's work");
@@ -470,7 +475,9 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         &[],
     )?;
     let mut refused = Vec::new();
-    let mut wrote = each_or_its_refusal(s, &builds, &mut refused, &|build| {
+    // a delivery is taken whole: where one table of a source or an output is refused, none of its tables moves
+    let one_delivery = |a: &Step, b: &Step| a.schema_name == b.schema_name;
+    let mut wrote = each_or_its_refusal(s, &builds, &mut refused, &one_delivery, &|build| {
         // what the view delivers is read first: the statements after it depend on its columns
         s.set("delivered", &build.run.as_str())?;
         generated(s, sql!("plan/build_in"))?;
@@ -483,7 +490,9 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     // a table that came is in the model before its row view is written
     model::sync(s, &mark.model)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
-    wrote += each_or_its_refusal(s, &views, &mut refused, &|view| s.run(&view.run, &[]))?;
+    wrote += each_or_its_refusal(s, &views, &mut refused, &|_, _| false, &|view| {
+        s.run(&view.run, &[])
+    })?;
     // a row view is tried whenever its text is not the one its rules give: refused before and not now, it is over
     let before = s.read::<Step>(
         "SELECT 'filters' AS kind, schema_name, part, object_name, '' AS run FROM _gloss_refused",
@@ -504,10 +513,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     store_outcomes(s, "brought up to date", &over)?;
     let refused: Vec<_> = refused
         .into_iter()
-        .map(|(step, e)| {
-            let words = format!("{}: {}", e.engine.unwrap_or_default(), e.message);
-            (step, Some(words))
-        })
+        .map(|(step, words)| (step, Some(words)))
         .collect();
     store_outcomes(s, "could not be brought up to date", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
@@ -527,21 +533,43 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
 
 /// Steps of the server, in their order: the rows they wrote. They are one transaction. The engine's error ends it,
 /// so where it refuses a step, those before it run once more and are committed without it, and the work goes on
-/// after it: a step runs twice at most. What was refused is added to `refused`.
+/// after it: a step runs twice at most. `together` says which steps stand or fall with one another: with the
+/// refused step go those, before it and after it, and none of them is committed. What was refused is added to
+/// `refused`, with the engine's words or with the step that took it along.
 fn each_or_its_refusal<'a>(
     s: &Session,
     steps: &'a [Step],
-    refused: &mut Vec<(&'a Step, Error)>,
+    refused: &mut Vec<(&'a Step, String)>,
+    together: &dyn Fn(&Step, &Step) -> bool,
     run: &dyn Fn(&Step) -> Result<usize, Error>,
 ) -> Result<usize, Error> {
     let mut wrote = 0;
-    let mut rest = steps;
+    let mut rest: Vec<&Step> = steps.iter().collect();
     while !rest.is_empty() {
-        let (rows, stopped) = up_to_a_refusal(s, rest, run)?;
+        let (rows, stopped) = up_to_a_refusal(s, &rest, together, run)?;
         wrote += rows;
         let Some((at, e)) = stopped else { break };
-        refused.push((&rest[at], e));
-        rest = &rest[at + 1..];
+        let stopped = rest[at];
+        refused.push((
+            stopped,
+            format!("{}: {}", e.engine.unwrap_or_default(), e.message),
+        ));
+        for (_, with) in rest
+            .iter()
+            .enumerate()
+            .filter(|(i, step)| *i != at && together(step, stopped))
+        {
+            refused.push((
+                with,
+                "not taken: another table of this delivery was stopped, and a delivery is taken whole"
+                    .to_string(),
+            ));
+        }
+        rest = rest[at + 1..]
+            .iter()
+            .filter(|step| !together(step, stopped))
+            .copied()
+            .collect();
     }
     Ok(wrote)
 }
@@ -568,22 +596,34 @@ fn store_outcomes(
     s.run("COMMIT", &[]).map(|_| ())
 }
 
-/// The steps up to the first one the engine refuses, committed: the rows they wrote, and which was refused, why.
+/// The steps up to the first one the engine refuses, committed without those that go with it: the rows they wrote,
+/// and which was refused, why.
 fn up_to_a_refusal(
     s: &Session,
-    steps: &[Step],
+    steps: &[&Step],
+    together: &dyn Fn(&Step, &Step) -> bool,
     run: &dyn Fn(&Step) -> Result<usize, Error>,
 ) -> Result<(usize, Option<(usize, Error)>), Error> {
     let mut stopped: Option<(usize, Error)> = None;
     loop {
         let before = stopped.as_ref().map_or(steps.len(), |(at, _)| *at);
-        if before == 0 {
+        let left: Vec<(usize, &Step)> = steps[..before]
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, step)| {
+                stopped
+                    .as_ref()
+                    .is_none_or(|(at, _)| !together(step, steps[*at]))
+            })
+            .collect();
+        if left.is_empty() {
             return Ok((0, stopped));
         }
         begin(s, "server", "brought up to date", "")?;
         let mut wrote = 0;
         let mut refusal = None;
-        for (at, step) in steps[..before].iter().enumerate() {
+        for (at, step) in left {
             let t = std::time::Instant::now();
             let ran = run(step);
             note(

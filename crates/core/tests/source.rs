@@ -4,21 +4,6 @@ mod common;
 use common::lake;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_fills_the_table_and_a_full_delivery_updates_inserts_and_deletes_by_the_key() {
-    let l = lake();
-    l.source().await;
-    let rows = l.rows("SELECT k, n, v FROM s.t ORDER BY k").await;
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0]["n"], "a");
-    assert!(rows[1]["v"].is_null());
-    l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
-    let rows = l.rows("SELECT k, v FROM s.t ORDER BY k").await;
-    let keys: Vec<i64> = rows.iter().map(|r| r["k"].as_i64().unwrap()).collect();
-    assert_eq!(keys, [1, 2, 4]);
-    assert_eq!(rows[1]["v"], 0.05);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_source_that_is_appended_keeps_the_rows_it_had() {
     let l = lake();
     l.source_of("r", "t", "append", &[], "k,v\n1,10\n").await;
@@ -35,51 +20,6 @@ async fn a_patch_changes_and_adds_rows_and_keeps_the_rows_its_file_does_not_hold
     let rows = l.rows("SELECT k, v FROM r.t ORDER BY k").await;
     let values: Vec<i64> = rows.iter().map(|r| r["v"].as_i64().unwrap()).collect();
     assert_eq!(values, [10, 25, 30]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_first_delivery_that_repeats_its_key_is_not_loaded_and_only_its_sources_calls_are_told() {
-    let l = lake();
-    let answer = l
-        .source_of("r", "u", "full", &["k"], "k,v\n7,1\n7,2\n")
-        .await;
-    assert_eq!(answer.failed_after_call.len(), 1);
-    assert_eq!(answer.failed_after_call[0]["name"], "r._build.u");
-    // the error names the read that lists the keys, and that read runs as it stands
-    let error = answer.failed_after_call[0]["error"].as_str().unwrap();
-    let read = &error[error.find("FROM gloss.key_repeats").unwrap()..];
-    let repeats = l.rows(read.lines().next().unwrap()).await;
-    assert_eq!(repeats.len(), 1);
-    assert_eq!(repeats[0]["rows"], 2);
-    assert!(
-        l.rows("SELECT 1 AS x FROM gloss.objects WHERE schema_name = 'r' AND part = '' AND object_name = 'u'")
-            .await
-            .is_empty()
-    );
-    // a call about another source: the server does not work on `r`, and the answer does not name it
-    let other = l.source().await;
-    assert!(other.failed_after_call.is_empty());
-    // the failure still stands and is read by the source's name
-    let stands = l
-        .rows("SELECT kind FROM gloss.results('r') WHERE error IS NOT NULL")
-        .await;
-    assert_eq!(stands.len(), 1);
-    // a call that asks for the load again is told again
-    let again = l.deliver("r", "u", "k,v\n7,1\n7,2\n").await;
-    assert_eq!(again.failed_after_call.len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_later_delivery_that_repeats_its_key_stops_the_load_and_leaves_the_table() {
-    let l = lake();
-    l.source().await;
-    let answer = l.load("k,n,v\n1,a,0.2\n7,x,1\n7,y,2\n").await;
-    assert_eq!(answer.failed_after_call.len(), 1);
-    assert_eq!(answer.failed_after_call[0]["name"], "s._build.t");
-    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 3);
-    let corrected = l.load("k,n,v\n1,a,0.2\n7,x,1\n").await;
-    assert!(corrected.failed_after_call.is_empty());
-    assert_eq!(l.rows("SELECT count(*) AS n FROM s.t").await[0]["n"], 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -127,32 +67,6 @@ async fn a_call_that_records_a_question_starts_no_work() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_answers_with_its_tables_rows_and_which_came_went_and_changed_in_which_columns() {
-    let l = lake();
-    l.source().await;
-    let answer = l.load("k,n,v\n1,a,0.2\n2,b,0.05\n4,d,0.3\n").await;
-    let tables = &answer.state_after_call.tables;
-    assert_eq!(tables.len(), 1, "{tables:?}");
-    assert_eq!(tables[0]["rows"], 3);
-    let changed = &answer.state_after_call.load_changed;
-    assert_eq!(changed.len(), 1, "{changed:?}");
-    assert_eq!(changed[0]["table"], "s.t");
-    assert_eq!(changed[0]["rows_came"], 1);
-    assert_eq!(changed[0]["rows_went"], 1);
-    assert_eq!(changed[0]["rows_changed"], 1);
-    assert_eq!(changed[0]["columns_changed"]["v"], 1);
-    // the read the answer names sets what came against what stood
-    let read = changed[0]["read"].as_str().unwrap();
-    let lines = l.rows(read).await;
-    assert!(
-        lines.iter().any(|r| r["column_name"] == "n"
-            && r["line"] == "share of a value"
-            && r["value"] == "d"),
-        "{lines:?}"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_delivery_that_changes_no_row_answers_that_nothing_came() {
     let l = lake();
     l.source().await;
@@ -166,7 +80,8 @@ async fn a_delivery_that_changes_no_row_answers_that_nothing_came() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_row_with_an_empty_key_is_matched_and_not_added_again() {
     let l = lake();
-    l.source().await;
+    l.source_of("s", "t", "patch", &["k"], "k,n,v\n1,a,0.2\n")
+        .await;
     l.load("k,n,v\n1,a,0.2\n,x,1\n").await;
     l.load("k,n,v\n1,a,0.2\n,x,2\n").await;
     let rows = l.rows("SELECT v FROM s.t WHERE k IS NULL").await;
@@ -191,9 +106,9 @@ async fn a_key_that_repeats_in_an_appended_source_is_a_broken_filter_in_the_answ
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_table_of_its_key_alone_takes_a_full_delivery() {
+async fn a_table_of_its_key_alone_takes_a_patch() {
     let l = lake();
-    l.source_of("s", "l", "full", &["a", "b"], "a,b\n1,10\n2,20\n")
+    l.source_of("s", "l", "patch", &["a", "b"], "a,b\n1,10\n2,20\n")
         .await;
     l.deliver("s", "l", "a,b\n1,10\n3,30\n").await;
     let rows = l.rows("SELECT a FROM s.l ORDER BY a").await;
@@ -201,7 +116,7 @@ async fn a_table_of_its_key_alone_takes_a_full_delivery() {
         rows.iter()
             .map(|r| r["a"].as_i64().unwrap())
             .collect::<Vec<_>>(),
-        [1, 3]
+        [1, 2, 3]
     );
 }
 
@@ -337,9 +252,10 @@ async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_the_table_no_longer_has_stops_the_load_and_leaves_the_table() {
+async fn a_key_the_table_no_longer_has_stops_a_patch_and_leaves_the_table() {
     let l = lake();
-    l.source().await;
+    l.source_of("s", "t", "patch", &["k"], "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n")
+        .await;
     l.write(
         "agent:a",
         "a rename",
@@ -355,7 +271,8 @@ async fn a_key_the_table_no_longer_has_stops_the_load_and_leaves_the_table() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_takes_a_new_column_once_the_table_has_it_and_a_refusal_ends_with_its_cause() {
     let l = lake();
-    l.source().await;
+    l.source_of("s", "t", "patch", &["k"], "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n")
+        .await;
     let key = async |key: &str| {
         let stated = format!(
             "COMMENT ON VIEW s._build.t IS '{{\"table\": [\"s\", \"t\"], \"key\": {key}}}'"
@@ -382,33 +299,6 @@ async fn a_key_takes_a_new_column_once_the_table_has_it_and_a_refusal_ends_with_
     key("[\"k\", \"w\"]").await;
     assert!(l.load(delivery).await.failed_after_call.is_empty());
     assert_eq!(l.rows("FROM s.t WHERE w IS NOT NULL").await.len(), 3);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn what_the_engine_refuses_after_a_call_is_one_snapshot_and_the_rest_is_done() {
-    let l = lake();
-    let mut made = "CREATE SCHEMA s; CREATE SCHEMA s._build; INSERT INTO s._gloss.schema_comment
-         VALUES ('{\"source\": {\"delivery\": \"full\"}}'); INSERT INTO s._gloss.load VALUES ('first');"
-        .to_string();
-    // b and d repeat their key
-    for (table, second) in [("a", 2), ("b", 1), ("c", 2), ("d", 1), ("e", 2)] {
-        let file = l.file(&format!("{table}.csv"), &format!("k\n1\n{second}\n"));
-        made += &format!(
-            "CREATE VIEW s._build.{table} AS FROM read_csv('{file}');
-             COMMENT ON VIEW s._build.{table} IS '{{\"table\": [\"s\", \"{table}\"], \"key\": [\"k\"]}}';"
-        );
-    }
-    let said = l.write("agent:a", "five tables", &made).await.unwrap();
-    let failed: Vec<_> = said.failed_after_call.iter().map(|f| &f["name"]).collect();
-    assert_eq!(failed, ["s._build.b", "s._build.d"]);
-    let filled =
-        "SELECT object_name FROM gloss.objects WHERE schema_name = 's' AND part = '' ORDER BY ALL";
-    let filled = l.rows(filled).await;
-    let filled: Vec<_> = filled.iter().map(|r| &r["object_name"]).collect();
-    assert_eq!(filled, ["a", "c", "e"]);
-    let refusals =
-        "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
-    assert_eq!(l.rows(refusals).await.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -704,4 +594,174 @@ async fn a_load_with_nothing_to_read_and_an_unknown_fact_on_a_schema_are_answere
         assert_eq!(found.len(), problems, "{said:?}");
         assert!(said.failed_after_call.is_empty());
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
+    let l = lake();
+    // no key is stated, and a row is there twice
+    l.source_of("r", "t", "full", &[], "k,v\n1,10\n1,10\n2,20\n")
+        .await;
+    let answer = l.deliver("r", "t", "k,v\n1,10\n2,21\n3,30\n3,30\n").await;
+    assert!(answer.failed_after_call.is_empty(), "{answer:?}");
+    let rows = l.rows("SELECT k, v FROM r.t ORDER BY ALL").await;
+    let held: Vec<(i64, i64)> = rows
+        .iter()
+        .map(|r| (r["k"].as_i64().unwrap(), r["v"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(held, [(1, 10), (2, 21), (3, 30), (3, 30)]);
+    // a row that differs went and came; the read the answer names sets what came against what stood
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["table"], "r.t");
+    assert_eq!(changed[0]["rows_came"], 3);
+    assert_eq!(changed[0]["rows_went"], 2);
+    let lines = l.rows(changed[0]["read"].as_str().unwrap()).await;
+    assert!(
+        lines.iter().any(|r| r["column_name"] == "k"
+            && r["line"] == "share of a value"
+            && r["value"] == "3"),
+        "{lines:?}"
+    );
+    // a key stated on the table afterwards is a rule: the row that repeats it is marked, and the next delivery is taken
+    let stated = l
+        .write(
+            "agent:a",
+            "what a row is known by",
+            "COMMENT ON TABLE r.t IS '{\"key\": [\"k\"]}'",
+        )
+        .await
+        .unwrap();
+    let repeats = |answer: &glossdb_core::Answer| {
+        answer
+            .state_after_call
+            .filters_broken
+            .iter()
+            .find(|r| r["table"] == "r.t" && r["filter"] == "key: repeats")
+            .map(|r| r["rows"].clone())
+    };
+    assert_eq!(repeats(&stated), Some(2.into()), "{stated:?}");
+    let next = l.deliver("r", "t", "k,v\n1,10\n3,30\n4,40\n4,41\n").await;
+    assert!(next.failed_after_call.is_empty(), "{next:?}");
+    assert_eq!(repeats(&next), Some(2.into()), "{next:?}");
+    assert_eq!(l.rows("FROM r.t").await.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_patch_is_merged_by_the_key_of_its_table_and_one_that_repeats_it_or_has_none_is_not_applied()
+ {
+    let l = lake();
+    l.source_of("r", "t", "patch", &[], "k,v\n1,10\n2,20\n")
+        .await;
+    // no key yet: the patch cannot say which row it changes
+    let none = l.deliver("r", "t", "k,v\n2,25\n3,30\n").await;
+    assert_eq!(none.failed_after_call.len(), 1, "{none:?}");
+    assert_eq!(none.failed_after_call[0]["name"], "r._build.t");
+    // the key stated on the table, where a rule is stated: the next load reads it there
+    l.write(
+        "agent:a",
+        "what a row is known by",
+        "COMMENT ON TABLE r.t IS '{\"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    let merged = l.deliver("r", "t", "k,v\n2,25\n3,30\n").await;
+    assert!(merged.failed_after_call.is_empty(), "{merged:?}");
+    let changed = &merged.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_came"], 1);
+    assert_eq!(changed[0]["rows_went"], 0);
+    assert_eq!(changed[0]["rows_changed"], 1);
+    assert_eq!(changed[0]["columns_changed"]["v"], 1);
+    let values = "SELECT list(v ORDER BY k) AS v FROM r.t";
+    assert_eq!(
+        l.rows(values).await[0]["v"],
+        serde_json::json!([10, 25, 30])
+    );
+    // a patch that repeats the key: not applied, the table stands, and the error names the read of the keys
+    let twice = l.deliver("r", "t", "k,v\n7,1\n7,2\n").await;
+    assert_eq!(twice.failed_after_call.len(), 1, "{twice:?}");
+    let error = twice.failed_after_call[0]["error"].as_str().unwrap();
+    let read = &error[error.find("FROM gloss.key_repeats").unwrap()..];
+    let repeats = l.rows(read.lines().next().unwrap()).await;
+    assert_eq!(repeats.len(), 1);
+    assert_eq!(repeats[0]["rows"], 2);
+    assert_eq!(
+        l.rows(values).await[0]["v"],
+        serde_json::json!([10, 25, 30])
+    );
+    // a call about another source is not told; the outcome stands, and a call that asks for the load again is told again
+    assert!(l.source().await.failed_after_call.is_empty());
+    let stands = "SELECT kind FROM gloss.results('r') WHERE error IS NOT NULL";
+    assert_eq!(l.rows(stands).await.len(), 1);
+    let again = l.deliver("r", "t", "k,v\n7,1\n7,2\n").await;
+    assert_eq!(again.failed_after_call.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_another_source_does()
+ {
+    let l = lake();
+    l.source_of("r", "t", "full", &[], "k\n1\n").await;
+    let mut made = "CREATE SCHEMA s; CREATE SCHEMA s._build; INSERT INTO s._gloss.schema_comment
+         VALUES ('{\"source\": {\"delivery\": \"full\"}}'); INSERT INTO s._gloss.load VALUES ('first');"
+        .to_string();
+    for table in ["a", "b", "c"] {
+        let file = l.file(&format!("{table}.csv"), "k,v\n1,1\n2,2\n");
+        made += &format!(
+            "CREATE VIEW s._build.{table} AS FROM read_csv('{file}');
+             COMMENT ON VIEW s._build.{table} IS '{{\"table\": [\"s\", \"{table}\"]}}';"
+        );
+    }
+    l.write("agent:a", "three tables", &made).await.unwrap();
+    // the next delivery of both sources in one call: every file has a new row, and `b` a value its column does not hold
+    for table in ["a", "c"] {
+        l.file(&format!("{table}.csv"), "k,v\n1,1\n2,2\n3,3\n");
+    }
+    l.file("b.csv", "k,v\n1,1\n2,2\n3,3.5\n");
+    l.file("t.csv", "k\n1\n2\n");
+    let asked =
+        "INSERT INTO s._gloss.load VALUES ('next'); INSERT INTO r._gloss.load VALUES ('next')";
+    let said = l.write("person:p", "a delivery", asked).await.unwrap();
+    // each table of that source is named: the one the engine stopped, and the two it took along, in the same words
+    let failed = &said.failed_after_call;
+    let names: Vec<_> = failed.iter().map(|f| &f["name"]).collect();
+    assert_eq!(
+        names,
+        ["s._build.a", "s._build.b", "s._build.c"],
+        "{failed:?}"
+    );
+    assert_eq!(failed[0]["error"], failed[2]["error"]);
+    assert_ne!(failed[0]["error"], failed[1]["error"]);
+    let rows = "SELECT (SELECT count(*) FROM s.a) AS a, (SELECT count(*) FROM s.b) AS b, (SELECT count(*) FROM s.c) AS c, (SELECT count(*) FROM r.t) AS t";
+    let now = l.rows(rows).await;
+    assert_eq!(
+        [&now[0]["a"], &now[0]["b"], &now[0]["c"], &now[0]["t"]],
+        [2, 2, 2, 2],
+        "{now:?}"
+    );
+    // what was refused is one snapshot
+    let refusals =
+        "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
+    assert_eq!(l.rows(refusals).await.len(), 1);
+    // the contract of the source says it at each table, for whoever comes next
+    let loads = "SELECT object_name, value->>'rows' AS rows, value->>'stopped' IS NOT NULL AS stopped, problem IS NOT NULL AS red
+                 FROM gloss.contract('s') WHERE property = 'load' ORDER BY object_name";
+    let stands = l.rows(loads).await;
+    assert_eq!(stands.len(), 3);
+    assert!(
+        stands
+            .iter()
+            .all(|t| t["stopped"] == true && t["red"] == true),
+        "{stands:?}"
+    );
+    // the delivery corrected: all of it is taken, and the contract says the rows of each table
+    let next = l.deliver("s", "b", "k,v\n1,1\n2,2\n3,3\n").await;
+    assert!(next.failed_after_call.is_empty(), "{next:?}");
+    let stands = l.rows(loads).await;
+    assert!(
+        stands
+            .iter()
+            .all(|t| t["rows"] == "3" && t["stopped"] == false && t["red"] == false),
+        "{stands:?}"
+    );
 }

@@ -41,6 +41,7 @@ WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_n
 UNION ALL
 -- each table the server filled, because a load was asked for or its view came: what DuckLake's change feed holds between the call and now.
 -- Rows that came, went and changed, the columns of the changed rows, and the read that sets what came against what stood.
+-- A full delivery changes no row: one that differs went and came.
 SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        'WITH c AS (FROM ducklake_table_changes(''lake'', ' || gloss._lib.lit(t.schema_name) || ', ' || gloss._lib.lit(t.object_name) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')), '
        || 'p AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_preimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))), '

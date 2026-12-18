@@ -11,7 +11,7 @@ async fn a_new_lake_has_the_vocabulary_and_nothing_else() {
     let l = lake();
     assert_eq!(
         l.rows("SELECT count(*) AS n FROM gloss.vocabulary").await[0]["n"],
-        30
+        29
     );
     assert!(
         l.rows("FROM gloss.objects WHERE schema_name <> 'gloss'")
@@ -51,7 +51,7 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT property, author, reason FROM gloss.facts('s') WHERE object_name = 't' AND column_name = 'n'").await;
+    let fact = l.rows("SELECT property, author, reason FROM gloss.contract('s') WHERE object_name = 't' AND column_name = 'n' AND author IS NOT NULL").await;
     assert_eq!(fact.len(), 1);
     assert_eq!(fact[0]["property"], "required");
     assert_eq!(fact[0]["author"], "agent:a");
@@ -224,20 +224,20 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     l.write(
         "agent:a",
         "two contracts",
-        "CREATE SCHEMA a; INSERT INTO a._gloss.schema_comment VALUES ('{\"purpose\": \"x\"}');
-         CREATE SCHEMA IF NOT EXISTS lake.\"b.c\"; INSERT INTO \"b.c\"._gloss.schema_comment VALUES ('{\"purpose\": \"y\"}')",
+        "CREATE SCHEMA a; INSERT INTO a._gloss.schema_comment VALUES ('{\"specification\": \"x\"}');
+         CREATE SCHEMA IF NOT EXISTS lake.\"b.c\"; INSERT INTO \"b.c\"._gloss.schema_comment VALUES ('{\"specification\": \"y\"}')",
     )
     .await
     .unwrap();
     // each is read by its name, a row with the snapshot that wrote it
     let a = l
-        .rows("SELECT c.schema_name, c.comment->>'purpose' AS purpose, n.author FROM (SELECT 'a' AS schema_name, snapshot_id, * FROM a._gloss.schema_comment) c JOIN lake.snapshots() n USING (snapshot_id)")
+        .rows("SELECT c.schema_name, c.comment->>'specification' AS asked_for, n.author FROM (SELECT 'a' AS schema_name, snapshot_id, * FROM a._gloss.schema_comment) c JOIN lake.snapshots() n USING (snapshot_id)")
         .await;
     assert_eq!(a.len(), 1);
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.facts('b.c')")
+        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.contract('b.c') WHERE property = 'specification'")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
@@ -320,7 +320,7 @@ async fn a_question_stays_open_through_a_remark_and_is_decided_in_its_schema_alo
     .await
     .unwrap();
     let open = l
-        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.open_questions('a')")
+        .rows("SELECT question_id, remarks[1].\"by\" AS said_by, len(remarks) AS n FROM gloss.questions('a') WHERE answer IS NULL")
         .await;
     assert_eq!(open.len(), 1);
     assert_eq!(open[0]["said_by"], "person:p");
@@ -332,8 +332,16 @@ async fn a_question_stays_open_through_a_remark_and_is_decided_in_its_schema_alo
     )
     .await
     .unwrap();
-    assert!(l.rows("FROM gloss.open_questions('a')").await.is_empty());
-    assert_eq!(l.rows("FROM gloss.open_questions('b')").await.len(), 1);
+    // answered, it stays listed with the answer and who gave it; the other schema's is open
+    let answered = l
+        .rows("SELECT answer, answered_by FROM gloss.questions('a')")
+        .await;
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0]["answer"], "this");
+    assert_eq!(answered[0]["answered_by"], "person:o");
+    let other = l.rows("SELECT answer FROM gloss.questions('b')").await;
+    assert_eq!(other.len(), 1);
+    assert!(other[0]["answer"].is_null());
 }
 
 #[tokio::test(flavor = "multi_thread")]

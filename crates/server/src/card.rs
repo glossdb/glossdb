@@ -158,18 +158,6 @@ fn stated<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
     row.get(key).filter(|v| !v.is_null())
 }
 
-fn list(row: &Value, key: &str) -> Vec<String> {
-    row.get(key)
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The rows of one read, as the person the card speaks for.
 pub(crate) async fn rows(lake: &Lake, person: &str, sql: &str) -> Result<Vec<Value>, String> {
     // a card reads as anyone does; `person` is who its answers are stored for
@@ -234,15 +222,13 @@ fn prose(written: &str, refs: &Refs) -> String {
 /// The questions of one source or output, each with its decision, in the order they were asked.
 fn questions_of(schema: &str, which: &str) -> String {
     format!(
-        "SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form, q.proposal, d.answer, d.note, \
-         d.value \
-         FROM gloss._lib.rows({0}, 'question') q LEFT JOIN gloss._lib.rows({0}, 'decision') d ON d.question_id = q.question_id \
-         {which} ORDER BY q.snapshot_id, q.rowid",
+        "SELECT schema_name, question_id, question, evidence, form, proposal, answer, note, value \
+         FROM gloss.questions({0}) {which}",
         quoted(schema)
     )
 }
 
-const OPEN: &str = "WHERE d.question_id IS NULL";
+const OPEN: &str = "WHERE answer IS NULL";
 
 /// One question as its template takes it.
 fn view(
@@ -253,7 +239,6 @@ fn view(
 ) -> Value {
     let id = text(row, "question_id").unwrap_or_default();
     let schema = text(row, "schema_name").unwrap_or_default();
-    let subjects = list(row, "subjects");
     // a form that does not read is shown as a question without one
     let form = stated(row, "form").and_then(|written| form::parse(written).ok());
     let value = stated(row, "value");
@@ -271,8 +256,6 @@ fn view(
         "problem": problem,
         "id": id,
         "schema": schema,
-        "about": subjects.iter().take(4).collect::<Vec<_>>(),
-        "more": subjects.len().saturating_sub(4),
         "question_html": prose(text(row, "question").unwrap_or_default(), refs),
         "evidence_html": text(row, "evidence").map(|e| prose(e, refs)),
         "answer": text(row, "answer"),
@@ -335,7 +318,7 @@ pub async fn answer(
     if id.is_empty() || field("token") != token(&asked(schema, id)) {
         return Err("this answer did not come from a card of this server".to_string());
     }
-    let one = questions_of(schema, &format!("WHERE q.question_id = {}", quoted(id)));
+    let one = questions_of(schema, &format!("WHERE question_id = {}", quoted(id)));
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
         return Err("the lake holds no such question".to_string());

@@ -35,11 +35,11 @@ is a field beside the code.
 | `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
 | `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
 | `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
-| `.load_changed` | each table the server filled, because a load was asked for or its view came, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood |
+| `.load_changed` | each table the server filled, because a load was asked for or its view came, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it; a `full` delivery changes no row, one that differs went and came), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood. A table whose load was stopped has nothing that came or went, and `failed_after_call` names it |
 | `.tables` | each table whose rows the call changed, a load's tables among them, and each view above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
 | `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
 | `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
-| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type: `on`, `problem` |
+| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type; and a question the call asked whose subject names nothing that is there: `on`, `problem` |
 | `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
 | `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a load with nothing to read, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
 
@@ -53,7 +53,7 @@ error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`,
 | a temporary table or view, a file outside a load, a kept table written by hand | 35 | the statement runs (a temporary table: walk 11; the other two not run) |
 | a comment that is not JSON, or of the wrong shape | 36 | a comment in plain words is a description (walk 17); a property that is misspelt and a value of the wrong type are named in `state_after_call` of the same call (walk 17) |
 | a fact a person stated, changed by an agent | 16 | it is changed; the lake keeps both, with who and why. Who may is access control, later |
-| a view, check or load that cannot run | 14 | in `state_after_call` (a dropped column: walk 8) or in `failed_after_call` (a key repeated in a delivery: walk 9) |
+| a view, check or load that cannot run | 14 | in `state_after_call` (a dropped column: walk 8) or in `failed_after_call` (a patch that repeats its key, a value that does not fit its column; every table of that source's delivery is named, none moved) |
 | a name that does not exist | 8 | the engine's error, `statement` (walk 7 and 11) |
 | a call without a reason | 8 | open, see decisions |
 

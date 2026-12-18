@@ -100,7 +100,7 @@ pub async fn read(lake: &Lake, person: &str, table: &str) -> Result<Option<Propo
         person,
         &format!(
             "SELECT concat_ws('.', schema_name, object_name, nullif(column_name, '')) AS subject, \
-               property AS key, value FROM gloss.facts({}) \
+               property AS key, value FROM gloss._lib.facts({}) \
              WHERE part = '' AND object_name = {} ORDER BY 1, 2",
             quoted(schema),
             quoted(name)

@@ -27,12 +27,12 @@ c AS (
          || CASE WHEN f.other IS NOT NULL THEN ', r := {' || gloss._lib.lit(f.other) || ': _gloss_t.' || gloss._lib.ident(f.other) || '}' ELSE '' END
          || ')' END || ' THEN ' || gloss._lib.lit(f.column_name || ': ' || f.property) || ' END' AS marks
   FROM f),
--- a key may be stated twice, on the build view and on the table: the columns in one order, and one key chosen the same way in every pass
+-- the columns of the key in one order: the same text in every pass
 k AS (
   SELECT schema_name, object_name, (schema_name, object_name, '', 'key') IN (FROM lo) AS out,
-         'CASE WHEN count(*) OVER (PARTITION BY ' || list_transform(list_sort(arg_min(key, list_sort(key)::VARCHAR)), lambda c: '_gloss_t.' || gloss._lib.ident(c)).list_aggr('string_agg', ', ')
+         'CASE WHEN count(*) OVER (PARTITION BY ' || list_transform(list_sort(key), lambda c: '_gloss_t.' || gloss._lib.ident(c)).list_aggr('string_agg', ', ')
          || ') > 1 THEN ''key: repeats'' END' AS marks
-  FROM _gloss_key GROUP BY 1, 2),
+  FROM _gloss_key),
 -- A rule that leaves out is written into both lists. The engine refuses `breaks` narrowed in the same select where
 -- a relationship's subquery is in it, and a select around this one would hide the table's columns from the lineage.
 g AS (

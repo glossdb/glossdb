@@ -15,9 +15,12 @@ the lake and makes that work answerable:
 - **The model is stated too.** What one row is, whether a table is a
   fact or a dimension, which column is a measure, its unit and how it
   adds up, what an empty value means. An agent reads it before it sums
-  anything, and `gloss.unspecified('<schema>')` lists what nobody said yet.
-- **What an agent works towards is a data contract**: a schema whose
-  outputs are views, with their meaning, their rules and their owner.
+  anything.
+- **What an agent works towards is a data contract**: everything that is
+  stated on a source or an output, which its owner accepts.
+  `gloss.contract('<schema>')` lists it term by term: what each rests on
+  (a person decided it, the lake measures it, or it is assumed), what
+  nobody said yet, and the questions with their answers.
 - **A rule is a filter or a check.** A filter is stated on a column
   and shows, row by row, what breaks it. A check is a view that returns
   the rows breaking a rule.
@@ -31,8 +34,8 @@ the lake and makes that work answerable:
 - **The state is a query.** No measurement is stored beside the data. A
   table, an output or a check is read now or as of an earlier snapshot.
 - **What only a person knows is a question.** An agent writes it into
-  the lake; the person answers in a card, and the answer is a decision
-  a fact can rest on.
+  the lake and names the term it is about; the person answers in a card,
+  and the answer decides that term.
 
 DuckDB and DuckLake run as they ship. glossdb loads nothing of its own
 into the engine and adds no SQL dialect.
@@ -125,7 +128,7 @@ be held against a contract that exists. Serve them with `--skills kits`.
 Statements go to `/read`, or to `/write` with the reason as `?reason=`:
 
 ```bash
-curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.facts('<schema>')"
+curl -s -X POST 'http://127.0.0.1:8080/read' --data-binary "FROM gloss.contract('<schema>')"
 ```
 
 What arrives here is recorded as a person's. On either interface a
@@ -137,15 +140,13 @@ questions of a source or output, as a page.
 
 | Question | Read |
 |---|---|
-| Which facts are stated on a source or output, by whom, why, and what does each rest on? | `gloss.facts('<schema>')` |
-| What of the model did nobody state yet? | `gloss.unspecified('<schema>')` |
+| What is stated on a source or output, by whom, why, what does each term rest on, what did nobody state yet, and has its owner accepted it? | `gloss.contract('<schema>')` |
 | What changed, by whom, why, when? | `lake.snapshots()` |
 | What does each check find now, and which dimension of quality does it measure? | `gloss.checks('<schema>')` gives its query |
 | Which rows break a stated filter? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and filled table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Is a view built on a column that is gone? | `gloss.broken_views('<schema>')` |
-| How does a contract stand? | `gloss.contract('<output>')` |
-| What waits for a person? | `gloss.open_questions('<schema>')` |
+| What was a person asked, what did they answer, and what still waits? | `gloss.questions('<schema>')` |
 | What was this table, output or check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout
