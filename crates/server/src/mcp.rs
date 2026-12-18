@@ -23,7 +23,7 @@ use crate::{Caller, card, wire};
 pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
 pub const REFERENCE: &str = include_str!("reference.md");
 
-/// What every client loads in every session. Claude Code cuts it at 4,096 characters.
+/// The text every client loads in every session. Claude Code truncates it at 4,096 characters.
 const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 pub struct LakeMcp {
