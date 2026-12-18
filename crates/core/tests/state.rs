@@ -431,8 +431,7 @@ async fn a_fact_on_a_column_ends_when_the_output_is_replaced_without_it() {
     )
     .await
     .unwrap();
-    let terms =
-        "SELECT column_name FROM gloss.contract('c') WHERE property = 'description' ORDER BY 1";
+    let terms = "SELECT column_name FROM gloss.contract('c') WHERE property = 'description' AND value IS NOT NULL ORDER BY 1";
     assert_eq!(l.rows(terms).await.len(), 2);
     l.write(
         "agent:a",
@@ -1038,9 +1037,13 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
             "o..grain",
             "o..key",
             "o..role",
+            "o.k.derivation",
+            "o.k.description",
             "o.k.role",
             "o.k.type",
             "o.v.additivity",
+            "o.v.derivation",
+            "o.v.description",
             "o.v.role",
             "o.v.type",
             "o.v.unit"

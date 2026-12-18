@@ -219,7 +219,8 @@ WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
 -- its owner, and of an output what was asked for (`specification`). For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
 -- of an output's views and those of a source's tables that a view names (the server's row views aside): a number without a role (nobody said
--- whether it may be summed), and a measure's unit and how it adds up; for a table's column also what it records.
+-- whether it may be summed), and a measure's unit and how it adds up; for each of these columns its description, and for
+-- a view's column its derivation.
 -- A column of a table no view names is not listed: it is described when something reads it. A text or a date
 -- needs no role to be read rightly, so none is asked for. Nothing is wrong where a row stands here: it is what
 -- someone who builds on it or reads it cannot know yet.
@@ -248,7 +249,10 @@ WHERE EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property, f.said) = 
   AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', 'fact_type'))
 UNION ALL
 SELECT of, c.object_name, c.column_name, 'description' FROM c
-WHERE c.kind = 'table' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
+WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
+UNION ALL
+SELECT of, c.object_name, c.column_name, 'derivation' FROM c
+WHERE c.kind = 'view' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'derivation'))
 UNION ALL
 SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL
