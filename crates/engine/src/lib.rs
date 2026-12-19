@@ -163,7 +163,7 @@ impl Session {
     ) -> Result<duckdb_neo::query_result::QueryResult<'_>, Error> {
         // an interrupt reaches a running statement only: between two statements the token says stop
         if self.stop.is_cancelled() {
-            return Err(Error::new(Code::Busy, "the call was stopped"));
+            return Err(Error::new(Code::Busy, "The call was cancelled."));
         }
         self.statements.set(self.statements.get() + 1);
         let params = if params.is_empty() {
@@ -258,7 +258,7 @@ impl Session {
             .map_err(|e| {
                 Error::new(
                     Code::Internal,
-                    format!("a row of a read does not fit what the server expects: {e}"),
+                    format!("A query of the server returned a row in an unexpected format: {e}"),
                 )
             })
     }
@@ -270,13 +270,13 @@ impl Session {
             (Some(row), true) => Ok(row),
             _ => Err(Error::new(
                 Code::Internal,
-                "a read that returns one row returned none or several",
+                "A query of the server that must return exactly one row returned none or several.",
             )),
         }
     }
 }
 
-const TOO_BIG: &str = "the result is too big: paginate with ORDER BY, LIMIT and OFFSET, or read less: filter, aggregate, name fewer columns, take a part of a long text with substr()";
+const TOO_BIG: &str = "The result is too large to return. Paginate with ORDER BY, LIMIT and OFFSET, or reduce the result: filter, aggregate, select fewer columns, or shorten a long text with substr().";
 
 /// How much the process takes on.
 #[derive(Clone, Copy)]
@@ -366,7 +366,7 @@ impl Db {
             session.run("BEGIN", &[])?;
             (own.fill)(&session)?;
             session.run(
-                "CALL lake.set_commit_message('glossdb', 'a new lake gets the server''s own schema')",
+                "CALL lake.set_commit_message('glossdb', 'Create the schema of the server in a new lake')",
                 &[],
             )?;
             session.run("COMMIT", &[])?;
@@ -396,7 +396,7 @@ impl Db {
     /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran.
     async fn turn(&self) -> Result<OwnedSemaphorePermit, Error> {
         if self.shutdown.is_cancelled() {
-            return Err(Error::new(Code::Busy, "the server is stopping"));
+            return Err(Error::new(Code::Busy, "The server is shutting down."));
         }
         match tokio::time::timeout(
             self.limits.wait,
@@ -405,10 +405,10 @@ impl Db {
         .await
         {
             Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err(Error::new(Code::Busy, "the server is stopping")),
+            Ok(Err(_)) => Err(Error::new(Code::Busy, "The server is shutting down.")),
             Err(_) => Err(Error::new(
                 Code::Busy,
-                "no connection is free: send the call again",
+                "No connection became available within the wait time. Send the call again.",
             )),
         }
     }
@@ -439,10 +439,10 @@ impl Db {
             work(&session)
         });
         let (code, why) = tokio::select! {
-            done = &mut job => return done.map_err(|e| Error::new(Code::Internal, format!("the call failed inside the server: {e}")))?,
-            () = tokio::time::sleep(self.limits.deadline) => (Code::Deadline, "the call ran past its deadline and was stopped"),
-            () = caller.cancelled() => (Code::Gone, "the caller went"),
-            () = self.shutdown.cancelled() => (Code::Busy, "the server is stopping"),
+            done = &mut job => return done.map_err(|e| Error::new(Code::Internal, format!("The call failed with an internal error: {e}")))?,
+            () = tokio::time::sleep(self.limits.deadline) => (Code::Deadline, "The call exceeded its deadline and was cancelled."),
+            () = caller.cancelled() => (Code::Gone, "The caller disconnected."),
+            () = self.shutdown.cancelled() => (Code::Busy, "The server is shutting down."),
         };
         drop(stop);
         // a commit that was faster than the stop is still the call's answer

@@ -27,7 +27,7 @@ o AS (SELECT *, NOT (empty_text OR number OR number_with_comma OR date_iso OR da
   OR day_first IS NOT NULL OR month_first IS NOT NULL) AS other,
   regexp_replace(regexp_replace(v, '[0-9]', '9', 'g'), '\p{L}+', 'A', 'g')[:40] AS shape FROM r),
 s AS (SELECT column_name, shape, sum(n)::BIGINT AS n, min(v) AS example FROM o WHERE other GROUP BY ALL)
-SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS commonest_value,
+SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS most_common_value,
   coalesce(sum(n) FILTER (empty_text), 0)::BIGINT AS empty_texts,
   coalesce(sum(n) FILTER (number), 0)::BIGINT AS numbers,
   coalesce(sum(n) FILTER (number_with_comma), 0)::BIGINT AS numbers_with_comma,
@@ -36,12 +36,12 @@ SELECT o.column_name, sum(n)::BIGINT AS filled, arg_max(v, n) AS commonest_value
   coalesce(sum(n) FILTER (day_first IS NOT NULL), 0)::BIGINT AS dates_day_first,
   coalesce(sum(n) FILTER (month_first IS NOT NULL), 0)::BIGINT AS dates_month_first,
   coalesce(sum(n) FILTER (month_named), 0)::BIGINT AS dates_month_named,
-  coalesce(sum(n) FILTER (day_first <> month_first), 0)::BIGINT AS dates_two_readings,
+  coalesce(sum(n) FILTER (day_first <> month_first), 0)::BIGINT AS dates_ambiguous,
   coalesce(sum(n) FILTER (other), 0)::BIGINT AS other,
   (SELECT count(*) FROM s WHERE s.column_name = o.column_name) AS other_shapes,
   (SELECT coalesce(list({'shape': shape, 'values': n, 'example': example} ORDER BY n DESC, shape)[:5], [])
    FROM s WHERE s.column_name = o.column_name
-     AND s.n * 20 >= (SELECT sum(n) FROM s x WHERE x.column_name = o.column_name)) AS other_commonest
+     AND s.n * 20 >= (SELECT sum(n) FROM s x WHERE x.column_name = o.column_name)) AS other_most_common
 FROM o GROUP BY o.column_name, o.position ORDER BY o.position;
 
 -- A table or view by its categories, and over time: for each column with few values (`most` or fewer, counted
@@ -121,7 +121,7 @@ ab AS (SELECT col, a.n AS came, a.empty AS a_empty, b.empty AS b_empty, a.typica
               ty.date, (ty.amount OR ty.number) AND NOT ty.code AS sized
        FROM (FROM n WHERE side = 'came') a JOIN (FROM n WHERE side = 'stood') b USING (col) JOIN ty USING (col)),
 lines AS (
-  SELECT 1 AS o, col, 'empty' AS line, NULL AS value, round(b_empty, 3)::VARCHAR AS before, round(a_empty, 3)::VARCHAR AS in_what_came, abs(a_empty - b_empty) AS difference FROM ab
+  SELECT 1 AS o, col, 'empty' AS line, NULL AS value, round(b_empty, 3)::VARCHAR AS before, round(a_empty, 3)::VARCHAR AS in_delivery, abs(a_empty - b_empty) AS difference FROM ab
   UNION ALL
   SELECT 2, col, 'share of a value', v, round(coalesce(b.share, 0), 3)::VARCHAR, round(coalesce(a.share, 0), 3)::VARCHAR, abs(coalesce(a.share, 0) - coalesce(b.share, 0))
   FROM (FROM sh WHERE side = 'came') a FULL JOIN (FROM sh WHERE side = 'stood') b USING (col, v)
@@ -132,5 +132,5 @@ lines AS (
          least(greatest(b_lowest - a_lowest, a_highest - b_highest, 0) / nullif(b_highest - b_lowest, 0), 1) FROM ab WHERE sized
   UNION ALL
   SELECT 4, col, 'range', NULL, b_first || ' to ' || b_last, a_first || ' to ' || a_last, (a_first < b_first OR a_last > b_last)::INTEGER FROM ab WHERE date)
-SELECT col AS column_name, line, value, before, in_what_came, round(difference, 3) AS difference
+SELECT col AS column_name, line, value, before, in_delivery, round(difference, 3) AS difference
 FROM lines ORDER BY o, difference DESC NULLS LAST, col, value;

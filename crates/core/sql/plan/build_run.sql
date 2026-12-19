@@ -35,9 +35,9 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
   -- A value that does not fit its column stops the load and leaves the table: the engine would round it into the
   -- column's type without a word.
   CASE WHEN there AND len(shared) > 0 THEN
-       'SELECT error(' || gloss._lib.lit('a delivered value does not fit the type of its column in ' || t || ', in one of: ')
+       'SELECT error(' || gloss._lib.lit('A value in the delivery cannot be converted to the type of its column in ' || t || ' without changing the value. Columns of the table: ')
        || ' || (SELECT string_agg(column_name || '' '' || column_type, '', '') FROM (DESCRIBE ' || t || ') WHERE list_contains(' || gloss._lib.lit(shared::VARCHAR) || '::VARCHAR[], column_name))'
-       || ' || ''. The delivery has: '' || (SELECT string_agg(column_name || '' '' || data_type, '', '') FROM duckdb_columns() WHERE database_name = ''temp'' AND table_name = ' || gloss._lib.lit(delivered) || '))'
+       || ' || ''. Columns of the delivery: '' || (SELECT string_agg(column_name || '' '' || data_type, '', '') FROM duckdb_columns() WHERE database_name = ''temp'' AND table_name = ' || gloss._lib.lit(delivered) || '))'
        || ' FROM (SELECT 1 FROM ' || delivered || ' s LEFT JOIN (FROM ' || t || ' LIMIT 1) t ON true WHERE '
        || list_transform(shared, lambda c: 'TRY(cast_to_type(s.' || gloss._lib.ident(c) || ', t.' || gloss._lib.ident(c) || ')) IS DISTINCT FROM s.' || gloss._lib.ident(c)).list_aggr('string_agg', ' OR ')
        || ' LIMIT 1)' END,
@@ -45,11 +45,11 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
   -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does: two rows of a
   -- patch cannot both stand for one row.
   CASE WHEN there AND delivery = 'patch' AND key IS NOT NULL THEN
-       'SELECT error(' || gloss._lib.lit('MERGE INTO command cannot affect the same target row more than once: the delivery repeats its key. The keys that repeat: FROM gloss.key_repeats('''
+       'SELECT error(' || gloss._lib.lit('MERGE INTO command cannot affect the same target row more than once: the delivery contains a key more than once. List the repeated keys with: FROM gloss.key_repeats('''
             || v || ''', ' || CASE WHEN len(key) = 1 THEN gloss._lib.ident(key[1]) ELSE '(' || list_transform(key, lambda k: gloss._lib.ident(k)).list_aggr('string_agg', ', ') || ')' END || ')')
        || ') FROM (SELECT 1 FROM ' || delivered || ' GROUP BY '
        || list_transform(key, lambda k: gloss._lib.ident(k)).list_aggr('string_agg', ', ') || ' HAVING count(*) > 1 LIMIT 1)' END,
-  CASE WHEN delivery NOT IN ('full', 'patch', 'append') THEN 'SELECT error(''a delivery is full, patch or append; stated is '' || ' || gloss._lib.lit(delivery) || ')'
+  CASE WHEN delivery NOT IN ('full', 'patch', 'append') THEN 'SELECT error(''The delivery mode must be full, patch or append. The metadata of the source says '' || ' || gloss._lib.lit(delivery) || ')'
        WHEN NOT there THEN 'CREATE TABLE ' || t || ' AS FROM ' || delivered
        WHEN delivery = 'append' THEN 'INSERT INTO ' || t || ' BY NAME FROM ' || delivered
        WHEN delivery = 'full' THEN
@@ -59,7 +59,7 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
             || ' LEFT JOIN (SELECT *, count(*) AS _gloss_held FROM ' || typed || ' GROUP BY ALL) _gloss_in ON '
             || list_transform(every, lambda c: '_gloss_t.' || gloss._lib.ident(c) || ' IS NOT DISTINCT FROM _gloss_in.' || gloss._lib.ident(c)).list_aggr('string_agg', ' AND ')
             || ' WHERE _gloss_t._gloss_nth > coalesce(_gloss_in._gloss_held, 0))'
-       WHEN key IS NULL THEN 'SELECT error(''no key is stated on '' || ' || gloss._lib.lit(t) || ' || '': a patch says which row it changes by the key'')'
+       WHEN key IS NULL THEN 'SELECT error(''No key is defined on '' || ' || gloss._lib.lit(t) || ' || '': a patch requires the key of the table to identify the rows it updates'')'
        ELSE 'MERGE INTO ' || t || ' USING ' || delivered || ' _gloss_in ON ' || match
             -- a table of its key alone has nothing to update
             || CASE WHEN len(coalesce(others, [])) = 0 THEN '' ELSE

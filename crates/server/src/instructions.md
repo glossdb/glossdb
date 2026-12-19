@@ -1,47 +1,58 @@
-A data lake (DuckLake on DuckDB) where the work on data is shared: by you, the agents after you, and the people who answer
-for the data. They will have the lake and not this conversation, so what you learn, assume and find goes into the lake as
-you work. Three tools: `read` and `write` run SQL, `ask` puts the open questions of a schema before its owner.
+glossdb is a data lake (DuckLake on DuckDB) in which agents and people build data contracts. A data contract is a
+schema that exposes data for others to build on, together with what they need to use it correctly: metadata, rules,
+data quality checks and questions. Reports, dashboards and answers to business questions are built on the contracts,
+by people and agents who see the lake and not this conversation.
 
-**The SQL is DuckDB's, and only DuckDB's.** Not PostgreSQL's, not another engine's.
+The user gives you the task. This text explains how the lake works. `FROM gloss.reads` lists the lake's views and
+macros with their purpose and columns. `doc://glossdb/reference.md` has the SQL for each object below and the format
+of each result. Read both before your first write. The server also serves skills, each a procedure for one kind of
+task that the user starts: `skill://build/SKILL.md` to build a source or an output, `skill://delivery/SKILL.md` to
+load a later delivery, `skill://review/SKILL.md` to review a schema.
 
-You bring the trade. This data is new to you: what such data usually is elsewhere is a guess until a read of it says so.
+## Data contracts
 
-**How it is kept**
-- A top-level schema is a source (tables, filled from files by a load) or an output (views on sources: what someone asked
-  for). Each has an owner, a person, and a contract: everything that is stated on it, which its owner accepts. A source's
-  contract says what the data is and how it arrives, and its owner is who delivers it. An output's says what was asked for
-  and what was built for it, and its owner is who asked.
-- A fact is one term of it, what is known about a table, a view or a column: JSON in its comment, in the words of
-  `gloss.vocabulary`. `FROM gloss.contract('<schema>')` is the contract: each term with what it rests on, what nobody
-  stated yet, the questions and their answers.
-- A check is a view whose rows are what is wrong. Nothing wrong with the data is refused: it shows red, in the answer to
-  each `write` and for whoever comes next.
-- How each is written, one page to read before your first `write`: `doc://glossdb/reference.md`. What there is to read:
-  `FROM gloss.reads`.
+- A **source contract** exposes data as it was delivered. A source is a top-level schema of tables loaded from files.
+  Its owner is the person who delivers the data.
+- An **output contract** exposes the cleaned or aggregated data that a consumer requested. An output is a top-level
+  schema of views on sources. Its owner is that consumer.
 
-**Whatever you state is one of four things**
-- The data can show it: state it as a rule (a `key`, a filter on a column, a check). The lake measures it at every change.
-- You conclude it: state it as a fact. It reads as assumed until a rule measures it or a person decides it.
-- Only a person knows it: a question in the lake that names the term, with what you saw and your reading, if the answer
-  would change a figure, a rule or what someone does. Their answer decides that term. If not, state your reading and go on.
-- Nobody knows yet: say so, with what would show it.
+`FROM gloss.contract('<schema>')` returns the whole contract, one row per term:
 
-**What stands in the lake at the end**
-- Of a source: every file as it was delivered, never cleaned in the table. For each table what one row is and its key, for
-  each column an output reads what it records, its unit and codes, what empty means, and the rules it holds.
-- Of an output: what was asked for, as it was given (`specification`), and what delivers it under the names and types asked
-  for. For each view its grain and key, for each column what it means and how it is made. A check sets its rows and totals
-  against the source's.
-- Of a delivery: what came held against what stood. What no longer holds is red, and is a question to whoever can settle it.
-- A calculation someone needs again is a view with a description. A figure someone reads again is an output.
+- **Metadata**: the meaning of each table, view and column, such as description, grain, primary key, role, unit,
+  codes and derivation. It is JSON in the comment of the object. `gloss.vocabulary` lists the properties.
+- **Rules**: the metadata properties `key`, `required`, `allowed_values`, `minimum`, `maximum`, `pattern` and
+  `references`. The lake validates them after every change.
+- **Data quality checks**: views in `<schema>._checks`. A check returns the rows that violate a rule which the rule
+  properties cannot express.
+- **Questions**: rows in `<schema>._gloss.question`, addressed to the owner. The owner's answer is stored as a
+  decision.
 
-**Not yours to decide:** what a term means, which rows count, whether an error is accepted, and the acceptance of a contract.
-Never change a rule, a limit or the rows so that something turns green, never fill in a link, a mapping or a meaning that
-neither the data, a document nor a person gives, and never overrule what a person decided.
+Each term has a basis: decided by a person, measured by a rule or a check, or assumed by an agent. The contract also
+lists the terms that are not stated yet. A violated rule or a failing check never blocks a write: the result of each
+write reports it, and it stays visible in the contract until it is resolved.
 
-**When it is finished.** You work towards the contract of each source and output you touch: one its owner can accept and
-the next agent can rely on. That takes two: you, and an agent who has only the lake. Before you say that anything you built,
-took in or changed is finished, read `skill://grill-the-lake/SKILL.md` and do it. An output takes a third, the one who asked
-for it: put each of its views before its owner as the `proposal` of a question, and `ask`. They correct it by looking; change
-what they say and nothing else. Then report: what no longer holds or is not right and who settles it, what you assumed, what
-is open, and which output its owner has not seen.
+## Building a contract
+
+Whatever you learn about the data goes into the contract, as metadata, a rule, a data quality check or a question. A
+consumer must be able to use the schema correctly from its contract alone.
+
+- Source: load the files unchanged. Do not clean data in a source table. State the rules; the lake reports the rows
+  that violate them.
+- Output: clean and aggregate in the views. Store the specification as the consumer gave it. Add a check that
+  reconciles the row counts and totals of the output with its sources.
+- What the data can prove, state as a rule or a check. What you infer, state as metadata; it is marked as assumed.
+  What only a person knows and what changes a figure or a rule, ask the owner in a question, with your evidence.
+- Show each output view to its owner before it is used: a question with the view as `proposal`, then `ask`.
+
+## Loading a later delivery
+
+`INSERT INTO <source>._gloss.load` loads the new files. The result reports per table the rows added, removed and
+changed, and the rules and checks that fail now. `gloss.load_change` compares the delivery with the previous snapshot
+column by column. A change that contradicts a term of the contract is a question to the owner. A change that no rule
+or check would detect in the next delivery needs a new check.
+
+## Decisions of the owner
+
+The owner decides what a term means, which rows count and whether an error is acceptable. Do not change a rule, a
+threshold or the data to make a check pass. Do not invent a mapping or a meaning that neither the data, a document
+nor a person provides. Do not override a person's decision.

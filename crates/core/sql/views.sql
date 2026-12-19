@@ -88,10 +88,10 @@ SELECT f.*, g.question_id,
          SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')))
          OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
-       CASE WHEN p.name IS NULL THEN 'not in gloss.vocabulary'
-            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'is ' || json_type(f.value) || ', stated as ' || p.shape
+       CASE WHEN p.name IS NULL THEN 'gloss.vocabulary does not define this property'
+            WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'the value has the JSON type ' || json_type(f.value) || '; gloss.vocabulary defines ' || p.shape
             WHEN f.property = 'leave_out' AND len(list_filter(TRY_CAST(f.value AS VARCHAR[]), lambda x: NOT list_contains(b.stated, x))) > 0
-            THEN 'names a rule that is not stated here' END AS problem
+            THEN 'lists a rule that is not defined on this table or column' END AS problem
 FROM f
 LEFT JOIN about g ON g.path = list_concat(list_filter([of, f.part], lambda x: x <> ''), [f.object_name, f.column_name, f.property])
 -- the rules stated on a name; a table's key is also the one stated on the view that fills it
@@ -219,7 +219,8 @@ WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
 -- its owner, and of an output what was asked for (`specification`). For each table and each view: what one row is,
 -- what identifies it, whether it is a fact or a dimension, the kind of a fact. For the columns people read, those
 -- of an output's views and those of a source's tables that a view names (the server's row views aside): a number without a role (nobody said
--- whether it may be summed), and a measure's unit and how it adds up; for a table's column also what it records.
+-- whether it may be summed), and a measure's unit and how it adds up; for each of these columns its description, and for
+-- a view's column its derivation.
 -- A column of a table no view names is not listed: it is described when something reads it. A text or a date
 -- needs no role to be read rightly, so none is asked for. Nothing is wrong where a row stands here: it is what
 -- someone who builds on it or reads it cannot know yet.
@@ -248,7 +249,10 @@ WHERE EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property, f.said) = 
   AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', 'fact_type'))
 UNION ALL
 SELECT of, c.object_name, c.column_name, 'description' FROM c
-WHERE c.kind = 'table' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
+WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
+UNION ALL
+SELECT of, c.object_name, c.column_name, 'derivation' FROM c
+WHERE c.kind = 'view' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'derivation'))
 UNION ALL
 SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
 UNION ALL
@@ -309,7 +313,7 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- nobody stated yet, without a value (gloss._lib.not_stated); a question at each thing it is about (gloss._lib.subjects),
 -- with the property where it names one and the answer where a person gave one (`question`; all of a question is in
 -- gloss.questions); whether its owner accepted it (`status`, gloss._lib.accepted); and at each table of a source the
--- outcome of its newest load (`load`, gloss.results): its rows, or `stopped` with the words, and then a `problem`.
+-- outcome of its newest load (`load`, gloss.results): its rows, or `error` with the words, and then a `problem`.
 -- `changed_since`: stated, written, asked or answered after its owner accepted the contract. The status stays; the owner
 -- sees what is new. Nothing is rolled into one figure: that is the owner's to say.
 CREATE MACRO gloss.contract(of) AS TABLE
@@ -332,8 +336,8 @@ term AS (
   FROM c JOIN o USING (part, object_name) WHERE c.part = ''
   UNION ALL
   -- the newest load of each table: the rows its delivery held, or the words it was stopped with
-  SELECT '', gloss._lib.asked(t.value).object_name, '', 'load', json_merge_patch('{}', json_object('rows', r.value::BIGINT, 'stopped', r.error, 'snapshot_id', r.built_snapshot_id)),
-         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load was stopped: the table stands as it was' END
+  SELECT '', gloss._lib.asked(t.value).object_name, '', 'load', json_merge_patch('{}', json_object('rows', r.value::BIGINT, 'error', r.error, 'snapshot_id', r.built_snapshot_id)),
+         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END
   FROM f t JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL

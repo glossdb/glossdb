@@ -27,11 +27,11 @@ pub fn read(plan: &str) -> Result<Lineage, String> {
     // a sum of a few hundred terms is nested that deep; the stack is the caller's (model.rs)
     text.disable_recursion_limit();
     let answer =
-        Answer::deserialize(&mut text).map_err(|e| format!("the plan is not read: {e}"))?;
+        Answer::deserialize(&mut text).map_err(|e| format!("the plan cannot be parsed: {e}"))?;
     match answer.plans.first() {
         _ if answer.error => Err(answer.error_message),
         Some(top) => follow(top, &HashMap::new()),
-        None => Err("the engine gave no plan".into()),
+        None => Err("DuckDB returned no plan".into()),
     }
 }
 
@@ -193,13 +193,21 @@ impl References {
                 Reference::At(at) => at,
                 Reference::Of(table, at) if Some(table) == below.number => at,
                 Reference::Of(..) => {
-                    return Err("a column of an operator that is not the one below".into());
+                    return Err(
+                        "an expression references a column of an operator that is not its child"
+                            .into(),
+                    );
                 }
             };
             let column = usize::try_from(at)
                 .ok()
                 .and_then(|at| below.columns.get(at));
-            found.extend(column.ok_or("a column that is not there")?.iter().cloned());
+            found.extend(
+                column
+                    .ok_or("a column reference is out of range")?
+                    .iter()
+                    .cloned(),
+            );
         }
         for member in &self.each {
             found.extend(member.over(below)?);
@@ -225,7 +233,7 @@ fn kept(columns: Vec<Sources>, map: &[usize]) -> Result<Vec<Sources>, String> {
     }
     let at = |i: &usize| columns.get(*i).cloned();
     let kept: Option<Vec<_>> = map.iter().map(at).collect();
-    kept.ok_or_else(|| "a column that is not there".into())
+    kept.ok_or_else(|| "a column reference is out of range".into())
 }
 fn union<'a>(of: impl IntoIterator<Item = &'a Sources>) -> Sources {
     of.into_iter().flatten().cloned().collect()
@@ -238,7 +246,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
     match (kind, op.children.as_slice()) {
         ("CTE_REF", _) => {
             let of = op.cte_index.and_then(|i| with.get(&i)).cloned();
-            return of.ok_or_else(|| "a WITH that is not there".into());
+            return of.ok_or_else(|| "a reference to a CTE that is not defined".into());
         }
         ("MATERIALIZED_CTE" | "RECURSIVE_CTE", [first, then]) => {
             return follow_with(op, kind == "RECURSIVE_CTE", first, then, with);
@@ -253,7 +261,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
     if kind.ends_with("_JOIN") && kind != "POSITIONAL_JOIN" {
         return match (below.pop(), below.pop()) {
             (Some(right), Some(left)) => join(op, left, right),
-            _ => Err("a join of one side".into()),
+            _ => Err("a join with fewer than two inputs".into()),
         };
     }
     if matches!(kind, "UNION" | "EXCEPT" | "INTERSECT") {
@@ -321,7 +329,7 @@ fn follow(op: &Operator, with: &With) -> Result<Lineage, String> {
         "DUMMY_SCAN" => done(vec![Sources::new()], rows),
         "EMPTY_RESULT" => done(vec![Sources::new(); op.return_types.len()], rows),
         _ => Err(format!(
-            "the plan has a step the server does not know: {kind}"
+            "the plan contains an operator that the server does not support: {kind}"
         )),
     }
 }
@@ -342,7 +350,7 @@ fn follow_with(
     then: &Operator,
     with: &With,
 ) -> Result<Lineage, String> {
-    let number = op.table_index.ok_or("a WITH without a number")?;
+    let number = op.table_index.ok_or("a CTE without a table index")?;
     let mut given = follow(first, with)?;
     let mut inside = with.clone();
     loop {
@@ -455,7 +463,7 @@ fn join(op: &Operator, left: Lineage, right: Lineage) -> Result<Lineage, String>
         }
         other => {
             return Err(format!(
-                "the plan has a join the server does not know: {other}"
+                "the plan contains a join type that the server does not support: {other}"
             ));
         }
     };
@@ -469,7 +477,7 @@ fn join(op: &Operator, left: Lineage, right: Lineage) -> Result<Lineage, String>
 fn set_operation(of: &[Lineage], all: bool) -> Result<Lineage, String> {
     let width = of.first().map_or(0, |b| b.columns.len());
     if of.iter().any(|b| b.columns.len() != width) {
-        return Err("a set operation of unequal width".into());
+        return Err("a set operation whose inputs have different numbers of columns".into());
     }
     let columns: Vec<Sources> = (0..width)
         .map(|i| union(of.iter().filter_map(|b| b.columns.get(i))))

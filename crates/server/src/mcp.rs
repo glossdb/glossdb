@@ -1,5 +1,5 @@
-//! The agent's interface: two tools, `read` and `write`, one page that says how the lake works, and the
-//! a skill, the second agent who looks over what was left. Everything else an agent reads through SQL.
+//! The MCP interface for agents: one tool for SQL, one tool that shows a schema's open questions to its
+//! owner, the reference page, and the skills. Everything else an agent reads through SQL.
 
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ use crate::{Caller, card, wire};
 pub const REFERENCE_URI: &str = "doc://glossdb/reference.md";
 pub const REFERENCE: &str = include_str!("reference.md");
 
-/// What every client loads in every session. Claude Code cuts it at 4,096 characters.
+/// The text every client loads in every session. Claude Code truncates it at 4,096 characters.
 const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 pub struct LakeMcp {
@@ -37,39 +37,29 @@ impl LakeMcp {
     }
 }
 
-/// The two tools every call goes through.
-fn sql_tools() -> Vec<Tool> {
-    let statements = serde_json::json!({
-        "type": "string",
-        "description": "DuckDB SQL, no other dialect. Statements `;`-separated, tables as `<schema>.<table>`."
-    });
-    let read = Tool::new(
-        "read",
-        "Run DuckDB SQL that reads the lake, in one read-only transaction. Answers `{results}`: the \
-         rows of each statement.",
-        object(serde_json::json!({
-            "type": "object",
-            "properties": { "statements": statements },
-            "required": ["statements"]
-        })),
-    );
-    let write = Tool::new(
-        "write",
-        "Run DuckDB SQL that changes the lake, in one transaction. Answers `{snapshot_id, \
-         rows_changed, state_after_call, failed_after_call}`: how what it touched stands now.",
+/// The tool every SQL call goes through.
+fn sql_tool() -> Tool {
+    Tool::new(
+        "sql",
+        "Run DuckDB SQL on the lake, in one transaction. Without `reason` the transaction is read-only \
+         and the result is `{results}`: the rows of each statement. With `reason` the call may change \
+         the lake, and the result is `{snapshot_id, rows_changed, state_after_call, \
+         failed_after_call}`: the snapshot it created and the state of the objects it touched.",
         object(serde_json::json!({
             "type": "object",
             "properties": {
-                "statements": statements,
+                "statements": {
+                    "type": "string",
+                    "description": "DuckDB SQL, no other dialect. Statements separated by `;`, tables as `<schema>.<table>`."
+                },
                 "reason": {
                     "type": "string",
-                    "description": "Why this call changes the lake, in one sentence for the person who reads the history."
+                    "description": "Required to change the lake: why, in one sentence for the audit trail. It is stored on the snapshot with the caller's name."
                 }
             },
-            "required": ["statements", "reason"]
+            "required": ["statements"]
         })),
-    );
-    vec![read, write]
+    )
 }
 
 /// A JSON object literal, as the library takes one.
@@ -86,12 +76,12 @@ fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value
 fn card_tools() -> Vec<Tool> {
     let mut ask = Tool::new(
         card::ASK,
-        "Show the open questions of one source or output to its owner, as a card. They are the rows \
-         of `<schema>._gloss.question`; the answers arrive in `<schema>._gloss.decision`. End your \
-         turn after the call.",
+        "Show the open questions of one source or output to its owner in a card. The questions are \
+         the rows of `<schema>._gloss.question`. The call returns when the card is shown; the answers \
+         arrive later as rows of `<schema>._gloss.decision`.",
         object(serde_json::json!({
             "type": "object",
-            "properties": { "schema": { "type": "string", "description": "The source or output whose open questions are shown." } },
+            "properties": { "schema": { "type": "string", "description": "The source or output whose open questions to show." } },
             "required": ["schema"]
         })),
     );
@@ -134,7 +124,7 @@ impl LakeMcp {
             card::ASK => {
                 let Some(schema) = arguments.get("schema").and_then(|v| v.as_str()) else {
                     return Some(CallToolResult::error(vec![ContentBlock::text(
-                        "Say whose questions: `schema` names the source or output.",
+                        "`schema` is required: the source or output whose questions to show.",
                     )]));
                 };
                 match card::open_count(&self.lake, &person, schema).await {
@@ -144,7 +134,7 @@ impl LakeMcp {
                     Ok(open) => match card::unreadable(&self.lake, &person, schema).await {
                         Ok(unreadable) if !unreadable.is_empty() => {
                             CallToolResult::error(vec![ContentBlock::text(format!(
-                                "The card cannot show these as written. Write them again:\n{}",
+                                "The card cannot render these questions. Rewrite them:\n{}",
                                 unreadable.join("\n")
                             ))])
                         }
@@ -152,11 +142,10 @@ impl LakeMcp {
                             // no structured part: a client hands its model that in place of the
                             // text, and the card takes the schema from the call's arguments
                             CallToolResult::success(vec![ContentBlock::text(format!(
-                                "{open} open questions of {schema} are before the person in a card. End your \
-                                 turn and wait for their message; then read {schema}._gloss.decision. Where \
-                                 nobody is there to answer now, go on with what you stated as your assumption: \
-                                 the questions wait in the lake for whoever decides them, and your report \
-                                 names them."
+                                "{open} open questions of {schema} are shown to the owner in a card. End your \
+                                 turn and wait for the owner's message, then read {schema}._gloss.decision. \
+                                 If nobody can answer now, continue with your stated assumptions: the \
+                                 questions stay open in the lake, and your final report lists them."
                             ))])
                         }
                     },
@@ -211,7 +200,7 @@ impl ServerHandler for LakeMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let mut tools = sql_tools();
+        let mut tools = vec![sql_tool()];
         tools.extend(card_tools());
         Ok(ListToolsResult {
             tools,
@@ -227,12 +216,12 @@ impl ServerHandler for LakeMcp {
         let mut resources = vec![
             Resource::new(REFERENCE_URI, "reference")
                 .with_description(
-                    "How a source, a fact, an output, a check and a question are written, and what each call answers.",
+                    "The SQL to create a source, metadata, an output, a check and a question, and the format of each result.",
                 )
                 .with_mime_type("text/markdown")
                 .with_size(REFERENCE.len() as u64),
             Resource::new(card::ASK_URI, "questions")
-                .with_description("The card a person answers the open questions in.")
+                .with_description("The card in which the owner answers open questions.")
                 .with_mime_type(card::APP_MIME),
         ];
         resources.extend(self.skills.resources());
@@ -309,18 +298,32 @@ impl ServerHandler for LakeMcp {
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
         };
-        let needs =
-            |name: &str| McpError::invalid_params(format!("`{name}` (string) is required"), None);
-        let statements = argument("statements").ok_or_else(|| needs("statements"))?;
         let name: &str = &request.name;
+        if name != "sql" {
+            return Err(McpError::invalid_params(
+                format!("unknown tool `{name}`"),
+                None,
+            ));
+        }
+        let statements = argument("statements")
+            .ok_or_else(|| McpError::invalid_params("`statements` (string) is required", None))?;
         // A failed call is the agent's business, not the transport's: an error result with its code.
         let failed = |e: &glossdb_engine::Error| {
             CallToolResult::error(vec![ContentBlock::text(wire::error(e).to_string())])
         };
-        let done =
-            |v: serde_json::Value| CallToolResult::success(vec![ContentBlock::text(v.to_string())]);
-        Ok(match name {
-            "read" => match self
+        // The reason decides the transaction: with it the call may write, without it the engine
+        // runs it read-only.
+        Ok(match argument("reason") {
+            Some(reason) => {
+                let actor = caller(&context)?;
+                match self.lake.write(&actor, reason, statements).await {
+                    Ok(answer) => CallToolResult::success(vec![ContentBlock::text(
+                        wire::answer(&answer).to_string(),
+                    )]),
+                    Err(e) => failed(&e),
+                }
+            }
+            None => match self
                 .lake
                 .read_for_caller(glossdb_engine::Caller::new(), statements)
                 .await
@@ -330,20 +333,6 @@ impl ServerHandler for LakeMcp {
                 }
                 Err(e) => failed(&e),
             },
-            "write" => {
-                let reason = argument("reason").ok_or_else(|| needs("reason"))?;
-                let actor = caller(&context)?;
-                match self.lake.write(&actor, reason, statements).await {
-                    Ok(answer) => done(wire::answer(&answer)),
-                    Err(e) => failed(&e),
-                }
-            }
-            other => {
-                return Err(McpError::invalid_params(
-                    format!("unknown tool `{other}`"),
-                    None,
-                ));
-            }
         }
         .into())
     }

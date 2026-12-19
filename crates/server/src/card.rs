@@ -316,12 +316,14 @@ pub async fn answer(
     };
     let id = field("question_id");
     if id.is_empty() || field("token") != token(&asked(schema, id)) {
-        return Err("this answer did not come from a card of this server".to_string());
+        return Err(
+            "The answer was not submitted from a card that this server rendered.".to_string(),
+        );
     }
     let one = questions_of(schema, &format!("WHERE question_id = {}", quoted(id)));
     let before = rows(lake, person, &one).await?;
     let Some(row) = before.first() else {
-        return Err("the lake holds no such question".to_string());
+        return Err("The question does not exist in this schema.".to_string());
     };
     let note = Some(field("note").trim()).filter(|n| !n.is_empty());
     let table = match text(row, "proposal") {
@@ -345,7 +347,8 @@ pub async fn answer(
         (_, Some(table), _) => {
             // the table changed under the card: the person looks again
             if field("shown") != stamp(&table.shown()) {
-                let problem = Some("The table changed since this card was shown. Look again.");
+                let problem =
+                    Some("The table has changed since this card was displayed. Review it again.");
                 return articles(lake, person, schema, &before, false, problem).await;
             }
             let mut changed = table.answered(arguments);
@@ -378,7 +381,7 @@ pub async fn answer(
             note.map_or("NULL".to_string(), quoted),
             value.map_or("NULL".to_string(), |v| quoted(&v.to_string()))
         );
-        lake.write(person, "answered in the card", &stored)
+        lake.write(person, "Answer a question in the card", &stored)
             .await
             .map_err(|e| e.message)?;
     }
@@ -400,15 +403,15 @@ pub async fn unreadable(lake: &Lake, person: &str, schema: &str) -> Result<Vec<S
         if let Some(table) = text(row, "proposal") {
             if form.is_some() {
                 problems.push(format!(
-                    "question {id}: it has a `form` and a `proposal`. A question shows a table \
-                     column by column or asks for fields, not both; put the fields in a question \
-                     of their own."
+                    "question {id}: it has both a `form` and a `proposal`. A question has either a \
+                     `proposal`, which the card shows column by column, or a `form` with fields. \
+                     Move the fields to a separate question."
                 ));
             }
             if proposal::read(lake, person, table).await?.is_none() {
                 problems.push(format!(
-                    "question {id}: `proposal` names `{table}`, and the lake holds no such table. \
-                     It is `<schema>.<table>` of a table declared with CREATE TABLE."
+                    "question {id}: `proposal` is `{table}`, and the lake has no table or view \
+                     with this name. Write it as `<schema>.<table or view>`."
                 ));
             }
         }
@@ -435,7 +438,9 @@ pub async fn fragment(
     ) {
         (Some(schema), "GET") => questions(lake, person, schema).await,
         (Some(schema), "POST") => answer(lake, person, schema, arguments).await,
-        _ => Err("the card asked for something this server does not show".to_string()),
+        _ => {
+            Err("The card requested a path or method that this server does not serve.".to_string())
+        }
     }
 }
 

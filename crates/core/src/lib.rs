@@ -73,12 +73,13 @@ fn statements_of(db: &Db, text: &str) -> Result<Vec<Statement>, Error> {
 }
 
 /// What a caller reads after the engine's words on a name without its schema.
-const INCOMPLETE: &str = "A view names what it reads of the lake with its schema: what the engine takes for a name without \
-one depends on what else is there, and changes when something of that name is made. Nothing of the call was stored.";
+const INCOMPLETE: &str = "A view must schema-qualify the lake objects it reads, as <schema>.<name>. DuckDB resolves an \
+unqualified name by the objects that exist at that moment, so the view reads a different object after an object with that \
+name is created. The call committed nothing.";
 
 /// What a caller reads after the name of a macro that has the name of a function of the engine.
-const TAKEN: &str = "is a function of the engine. A macro of that name would change what the views beside it return \
-that call the function. Nothing of the call was stored. Give the macro another name and send the call again.";
+const TAKEN: &str = "is the name of a DuckDB function. A macro with this name would change the result of the views in \
+the same schema that call the function. The call committed nothing. Give the macro another name and send the call again.";
 
 #[derive(Deserialize)]
 struct Printed {
@@ -164,9 +165,9 @@ pub struct State {
     /// Each check the call created, replaced or whose tables it touched: the rows it finds, or the engine's error.
     pub checks: Vec<Row>,
     /// Per table the call touched and stated filter: the rows that break it.
-    pub filters_broken: Vec<Row>,
+    pub rules_violated: Vec<Row>,
     /// A fact on what the call touched, the schema itself among it, whose property or value the vocabulary does not know.
-    pub facts_not_understood: Vec<Row>,
+    pub metadata_invalid: Vec<Row>,
     /// Every view above what the call touched that the engine no longer accepts.
     pub views_broken: Vec<Row>,
 }
@@ -294,7 +295,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     let worked = work(s, mark)?;
     // a question the call asked about nothing that is there: nothing else is read for a question
     for read in s.read::<Run>(sql!("answer/asked"), &[])? {
-        state.facts_not_understood.extend(s.rows(&read.run, &[])?);
+        state.metadata_invalid.extend(s.rows(&read.run, &[])?);
     }
     if !worked {
         return Ok((state, Vec::new()));
@@ -320,7 +321,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                     let value = got(r, "value");
                     match got(r, "measure").as_str() {
                         Some("rows") => Some(("rows", value)),
-                        Some("filters_stated") => Some(("filters_stated", value)),
+                        Some("rules_defined") => Some(("rules_defined", value)),
                         _ => None,
                     }
                 }))
@@ -337,11 +338,11 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                     .filter(|r| got(r, "measure").as_str() == Some("column"))
                     .filter_map(|r| Some((got(r, "note").as_str()?.to_string(), got(r, "value"))))
                     .collect();
-                let came = count("rows_came");
+                let added = count("rows_added");
                 let mut entry = vec![
                     ("table", name),
-                    ("rows_came", came.clone()),
-                    ("rows_went", count("rows_went")),
+                    ("rows_added", added.clone()),
+                    ("rows_removed", count("rows_removed")),
                     ("rows_changed", count("rows_changed")),
                 ];
                 if !columns.is_empty() {
@@ -352,12 +353,12 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                     entry.push(("rows_rejected", count("rows_rejected")));
                 }
                 // what came against what stood is a read of its own, where rows came
-                if came != 0
-                    && let Some(read) = rows
+                if added != 0
+                    && let Some(query) = rows
                         .iter()
-                        .find(|r| got(r, "measure").as_str() == Some("read"))
+                        .find(|r| got(r, "measure").as_str() == Some("query"))
                 {
-                    entry.push(("read", got(read, "note")));
+                    entry.push(("query", got(query, "note")));
                 }
                 state.load_changed.push(row(entry));
             }
@@ -371,21 +372,23 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 ])
             })),
             ("checks", Err(e)) => state.checks.push(row(vec![("check", name), ("error", e)])),
-            ("filters_broken", Ok(rows)) => state.filters_broken.extend(rows.iter().map(|r| {
+            ("rules_violated", Ok(rows)) => state.rules_violated.extend(rows.iter().map(|r| {
                 row(vec![
                     ("table", name.clone()),
-                    ("filter", got(r, "measure")),
+                    ("rule", got(r, "measure")),
                     ("rows", got(r, "value")),
                     ("leaves_out", got(r, "leaves_out")),
                 ])
             })),
-            ("filters_broken", Err(e)) => state
-                .filters_broken
+            ("rules_violated", Err(e)) => state
+                .rules_violated
                 .push(row(vec![("table", name), ("error", e)])),
-            ("facts_not_understood", Ok(rows)) => state.facts_not_understood.extend(
-                rows.iter()
-                    .map(|r| row(vec![("on", got(r, "on")), ("problem", got(r, "measure"))])),
-            ),
+            ("metadata_invalid", Ok(rows)) => state.metadata_invalid.extend(rows.iter().map(|r| {
+                row(vec![
+                    ("object", got(r, "object")),
+                    ("problem", got(r, "measure")),
+                ])
+            })),
             ("views_broken", Err(e)) => state
                 .views_broken
                 .push(row(vec![("view", name), ("error", e)])),
@@ -510,12 +513,12 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         .filter(|b| !refused.iter().any(|(r, _)| place(r) == place(b)))
         .map(|b| (b, None))
         .collect();
-    store_outcomes(s, "brought up to date", &over)?;
+    store_outcomes(s, "Record row views that no longer fail", &over)?;
     let refused: Vec<_> = refused
         .into_iter()
         .map(|(step, words)| (step, Some(words)))
         .collect();
-    store_outcomes(s, "could not be brought up to date", &refused)?;
+    store_outcomes(s, "Record failed loads and row views", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
         model::sync(s, &mark.model)?;
         s.set("planned", &false)?;
@@ -561,7 +564,7 @@ fn each_or_its_refusal<'a>(
         {
             refused.push((
                 with,
-                "not taken: another table of this delivery was stopped, and a delivery is taken whole"
+                "Not loaded: the load of another table of this delivery failed. A delivery is loaded as a unit."
                     .to_string(),
             ));
         }
@@ -620,7 +623,7 @@ fn up_to_a_refusal(
         if left.is_empty() {
             return Ok((0, stopped));
         }
-        begin(s, "server", "brought up to date", "")?;
+        begin(s, "server", "Load tables and write row views", "")?;
         let mut wrote = 0;
         let mut refusal = None;
         for (at, step) in left {

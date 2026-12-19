@@ -72,7 +72,7 @@ impl Served {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_writes_with_a_reason_and_reads_what_it_wrote() {
     let s = served();
-    let (failed, answer) = s.tool("write", json!({"statements": "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT); INSERT INTO s.t VALUES (1)", "reason": "a table"})).await;
+    let (failed, answer) = s.tool("sql", json!({"statements": "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT); INSERT INTO s.t VALUES (1)", "reason": "a table"})).await;
     assert!(!failed, "{answer}");
     assert!(answer["snapshot_id"].is_i64());
     // only the statement that changed rows is named, by its number
@@ -83,7 +83,7 @@ async fn an_agent_writes_with_a_reason_and_reads_what_it_wrote() {
         "SELECT author FROM lake.snapshots() WHERE snapshot_id = {}; FROM s.t",
         answer["snapshot_id"]
     );
-    let (failed, read) = s.tool("read", json!({"statements": of_call})).await;
+    let (failed, read) = s.tool("sql", json!({"statements": of_call})).await;
     assert!(!failed, "{read}");
     assert_eq!(read["results"][0][0]["author"], "agent:a");
     assert_eq!(read["results"][1][0]["a"], 1);
@@ -94,7 +94,7 @@ async fn a_failed_call_answers_its_code_and_the_statement_it_stopped_at() {
     let s = served();
     let (failed, answer) = s
         .tool(
-            "write",
+            "sql",
             json!({"statements": "CREATE SCHEMA s; SELECT a FROM s.nothing", "reason": "r"}),
         )
         .await;
@@ -103,16 +103,12 @@ async fn a_failed_call_answers_its_code_and_the_statement_it_stopped_at() {
     assert_eq!(answer["statement_number"], 2);
     assert!(answer["engine_error_kind"].is_string());
     let (failed, answer) = s
-        .tool("read", json!({"statements": "CREATE SCHEMA s"}))
+        .tool("sql", json!({"statements": "CREATE SCHEMA s"}))
         .await;
+    // without a reason the transaction is read-only: DuckDB rejects the write
     assert!(failed);
     assert_eq!(answer["code"], "statement");
-    // a write without its reason is not a call: the protocol's own error
-    let (_, answer) = s
-        .tool("write", json!({"statements": "CREATE SCHEMA s"}))
-        .await;
-    assert!(answer["error"]["code"].is_i64(), "{answer}");
-    let (_, read) = s.tool("read", json!({"statements": "SELECT count(*) AS n FROM duckdb_schemas() WHERE database_name = 'lake' AND schema_name = 's'"})).await;
+    let (_, read) = s.tool("sql", json!({"statements": "SELECT count(*) AS n FROM duckdb_schemas() WHERE database_name = 'lake' AND schema_name = 's'"})).await;
     assert_eq!(read["results"][0][0]["n"], 0);
 }
 
@@ -121,7 +117,7 @@ async fn over_http_a_person_writes_and_reads_and_the_code_is_the_status() {
     let s = served();
     let (status, answer) = s
         .post(
-            "/write?reason=a%20table",
+            "/sql?reason=a%20table",
             "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT)",
         )
         .await;
@@ -129,17 +125,17 @@ async fn over_http_a_person_writes_and_reads_and_the_code_is_the_status() {
     let snapshot = answer["snapshot_id"].as_i64().unwrap();
     let (status, read) = s
         .post(
-            "/read",
+            "/sql",
             &format!("SELECT author FROM lake.snapshots() WHERE snapshot_id = {snapshot}"),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read["results"][0][0]["author"], "person:p");
     assert_eq!(
-        s.post("/write", "CREATE SCHEMA r").await.0,
-        StatusCode::BAD_REQUEST
+        s.post("/sql", "CREATE SCHEMA r").await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
     );
-    let (status, failed) = s.post("/read", "FROM s.nothing").await;
+    let (status, failed) = s.post("/sql", "FROM s.nothing").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(failed["code"], "statement");
 }
@@ -153,10 +149,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         "CREATE SCHEMA s; INSERT INTO s._gloss.question (question_id, subjects, question, form) VALUES ('q1', [['s', 't', 'a']], 'x or y?', '{form}');
          CREATE SCHEMA c; INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('q1', [['c', 'o']], 'and here?')"
     );
-    assert_eq!(
-        s.post("/write?reason=asked", &asked).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(s.post("/sql?reason=asked", &asked).await.0, StatusCode::OK);
     let card = |schema: &str, arguments: Value| {
         Request::post(format!("/{schema}/ask"))
             .header("content-type", "application/json")
@@ -182,12 +175,12 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
     // the token of one schema's question does not answer the other's
     s.send(card("c", answer.clone())).await;
     let open = "SELECT (SELECT count(*) FROM gloss.questions('s') WHERE answer IS NULL) AS s, (SELECT count(*) FROM gloss.questions('c') WHERE answer IS NULL) AS c";
-    let (_, read) = s.post("/read", open).await;
+    let (_, read) = s.post("/sql", open).await;
     assert_eq!(read["results"][0][0], json!({"s": 1, "c": 1}));
     let (status, _) = s.send(card("s", answer)).await;
     assert_eq!(status, StatusCode::OK);
     let decided = "SELECT d.answer, d.value::VARCHAR AS value, n.author FROM s._gloss.decision d JOIN lake.snapshots() n ON n.snapshot_id = d.snapshot_id";
-    let (_, read) = s.post("/read", &format!("{decided}; {open}")).await;
+    let (_, read) = s.post("/sql", &format!("{decided}; {open}")).await;
     let decision = &read["results"][0][0];
     assert_eq!(decision["author"], "person:p");
     assert_eq!(
@@ -204,7 +197,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
         .await;
     assert!(refused["structuredContent"]["html"].is_string());
     let (_, read) = s
-        .post("/read", "SELECT count(*) AS n FROM s._gloss.decision")
+        .post("/sql", "SELECT count(*) AS n FROM s._gloss.decision")
         .await;
     assert_eq!(read["results"][0][0]["n"], 1);
 }
@@ -213,7 +206,7 @@ async fn a_person_answers_a_question_in_the_card_and_the_decision_is_stored_unde
 async fn an_agent_puts_the_questions_of_one_schema_before_a_person() {
     let s = served();
     let asked = "CREATE SCHEMA s; CREATE SCHEMA c; INSERT INTO c._gloss.question (question_id, subjects, question) VALUES ('q1', [['c', 'o']], 'right?')";
-    assert_eq!(s.post("/write?reason=asked", asked).await.0, StatusCode::OK);
+    assert_eq!(s.post("/sql?reason=asked", asked).await.0, StatusCode::OK);
     // the agent is told in the answer's text; nothing structured stands in its place
     let (failed, answer) = s.tool("ask", json!({"schema": "c"})).await;
     assert!(!failed);
@@ -239,10 +232,7 @@ async fn a_proposal_shows_an_output_view_column_by_column_with_what_is_stated() 
     let made = "CREATE SCHEMA s; CREATE TABLE s.t (a BIGINT, n VARCHAR); CREATE SCHEMA c; \
                 CREATE VIEW c.o AS SELECT a, n FROM s.t; COMMENT ON COLUMN c.o.n IS '{\"description\": \"d\"}'; \
                 INSERT INTO c._gloss.question (question_id, subjects, question, proposal) VALUES ('q1', [['c', 'o']], 'right?', 'c.o')";
-    assert_eq!(
-        s.post("/write?reason=proposed", made).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(s.post("/sql?reason=proposed", made).await.0, StatusCode::OK);
     let card = Request::post("/c/ask")
         .header("content-type", "application/json")
         .body(Body::from(

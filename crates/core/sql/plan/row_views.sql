@@ -33,12 +33,12 @@ k AS (
          'CASE WHEN count(*) OVER (PARTITION BY ' || list_transform(list_sort(key), lambda c: '_gloss_t.' || gloss._lib.ident(c)).list_aggr('string_agg', ', ')
          || ') > 1 THEN ''key: repeats'' END' AS marks
   FROM _gloss_key),
--- A rule that leaves out is written into both lists. The engine refuses `breaks` narrowed in the same select where
+-- A rule that leaves out is written into both lists. The engine refuses `violations` narrowed in the same select where
 -- a relationship's subquery is in it, and a select around this one would hide the table's columns from the lineage.
 g AS (
   SELECT o.schema_name, o.object_name, o.snapshot_id,
          'SELECT _gloss_t.*, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property), any_value(k.marks))
-         || ']::VARCHAR[], lambda x: x IS NOT NULL) AS breaks, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property) FILTER (c.out), any_value(k.marks) FILTER (k.out))
+         || ']::VARCHAR[], lambda x: x IS NOT NULL) AS violations, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property) FILTER (c.out), any_value(k.marks) FILTER (k.out))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS left_out FROM ' || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t' AS body
   FROM gloss._lib.tables o LEFT JOIN c ON (c.schema_name, c.object_name) = (o.schema_name, o.object_name)
        LEFT JOIN k ON (k.schema_name, k.object_name) = (o.schema_name, o.object_name)

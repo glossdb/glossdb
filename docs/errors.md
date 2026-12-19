@@ -1,109 +1,113 @@
-# What an agent receives: codes, the answers, the served context
+# What a caller receives: error codes, results and the served text
 
-On the design of `ARCHITECTURE.md`. "Run" = the walk of the spike the design was tried in (
-18 scenarios, DuckDB 2.0.1, 2026-12-06). "Runs of December" = the 130 agent transcripts
-of the earlier evaluation (291 failed calls, 649 committed), which ran on the product of
-then; they show what agents met and did next, not this design in use.
+This page follows the design in `ARCHITECTURE.md`. It cites two sources of evidence:
 
-## 1. The codes: five, one per next move
+- **The spike run**: the scripted run of the spike that tested the design (18 scenarios, DuckDB 2.0.1,
+  2026-12-06). "Scenario n" refers to a scenario of this run.
+- **The December runs**: the 130 agent transcripts of the earlier evaluation (291 failed calls, 649 committed
+  calls). They ran on the product as it was then. They show which errors agents received and what the agents did
+  next. They do not show this design in use.
 
-| Code | HTTP | Who meets it | What they do next |
+## 1. Error codes: five, one for each next action
+
+| Code | HTTP | Who receives it | Next action |
 |---|---|---|---|
-| `statement` | 422 | agent | rewrites the statement from the message; nothing of the call was stored. The message is the engine's; for a view that names something of the lake without its schema, with one fixed sentence under it; or, for a macro with the name of an engine function, that name and what to do; or, for a result that is too big, that it is, and to paginate or read less. `engine_error_kind` is empty for the last two |
-| `busy` | 503 | client | sends it again: no connection of the pool was free within the wait, or the server stops; nothing of the call ran |
-| `deadline` | 504 | client, agent | sends less in one call; nothing was stored |
-| `internal` | 500 | operator | reads the log |
-| `gone` | log only | operator | nothing: the caller left |
+| `statement` | 422 | agent | Correct the statement using the message. The call committed nothing. The message is DuckDB's error message, except in three cases. A view reads a lake object without its schema: one fixed sentence follows DuckDB's message. A macro has the name of a DuckDB function: the message gives the name and the correction. A result is too large: the message says so, and says to paginate or to reduce the result. `engine_error_kind` is empty in the last two cases |
+| `busy` | 503 | client | Send the call again. No connection of the pool became available within the wait time, or the server is shutting down. No part of the call ran |
+| `deadline` | 504 | client, agent | Send less work in one call. The call committed nothing |
+| `internal` | 500 | operator | Read the log |
+| `gone` | log only | operator | None: the caller disconnected |
 
-Two rules of ours refuse. A result that is too big is not sent. And a view or a macro names what it reads of the lake with its schema, and a macro does not have the
-name of an engine function (`ARCHITECTURE.md`). The agent's next move is the same as on an
-engine error, so it is no code of its own. The spike has the five codes; it has no HTTP
-interface, so the status column is a position. The engine's own kind (`QueryBinder`, `InputInvalid`)
-is a field beside the code.
+The server fails a call on three rules of its own (`ARCHITECTURE.md`): a view or macro must schema-qualify the lake
+objects it reads; a macro must not have the name of a DuckDB function; a result that is too large is not returned.
+After such a failure the agent's next action is the same as after a DuckDB error, so these rules have no code of
+their own. The spike has the five codes. It has no HTTP interface, so the HTTP column is the intended status.
+DuckDB's error kind (`QueryBinder`, `InputInvalid`) is a field next to the code.
 
-## 2. The answers (names as in the spike, each says what it returns)
+## 2. Results (field names as in the spike; each name says what the field contains)
 
 | A failed call | |
 |---|---|
-| `code` | the move: `statement`, `busy`, `deadline`, `internal` |
-| `engine_error_kind` | DuckDB's kind (`QueryBinder`, `InputInvalid`) |
-| `message` | the engine's text whole, with `LINE` and caret (December: 130 of 155 engine errors were followed by a good call on that text alone) |
-| `statement_number` | which statement of the call stopped it, from 1 (December: 104 of 291 failures were in statement 2 or later) |
+| `code` | the next action: `statement`, `busy`, `deadline`, `internal` |
+| `engine_error_kind` | DuckDB's error kind (`QueryBinder`, `InputInvalid`) |
+| `message` | DuckDB's complete error message, with `LINE` and the caret (December runs: after 130 of 155 DuckDB errors, the agent's next call succeeded with this message alone) |
+| `statement_number` | the number of the statement that failed, counted from 1 (December runs: 104 of 291 failures occurred in statement 2 or later) |
 
 | A committed writing call | |
 |---|---|
-| `snapshot_id` | the snapshot the call committed: to read the lake as of this call, and to check after a time-out whether it landed |
-| `rows_changed` | each statement that changed rows: `statement` (from 1), `rows` |
-| `state_after_call` | computed now, not stored, for what the call changed. Six lists: |
-| `.load_changed` | each table the server filled, because a load was asked for or its view came, from DuckLake's change feed: `table`, `rows_came`, `rows_went`, `rows_changed`, `columns_changed` (per column, the changed rows that differ in it; a `full` delivery changes no row, one that differs went and came), `rows_rejected` (the lines the reader left out, where the build view reads with `store_rejects = true`), and `read` where rows came: the statement that sets them against the rows that stood. A table whose load was stopped has nothing that came or went, and `failed_after_call` names it |
-| `.tables` | each table whose rows the call changed, a load's tables among them, and each view above one, read to the end: `table`, `rows`, `filters_stated`, or `error` when the engine cannot compute a value of it |
-| `.checks` | each check the call created or replaced, and each that reads a table whose rows it changed or a view it replaced, through any views between: `check`, `rows_found` or `error` |
-| `.filters_broken` | per table and stated filter that rows break, where rows changed or a filter or key was stated: `table`, `filter`, `rows` |
-| `.facts_not_understood` | a stated fact, on the schema itself too, whose property is not in the vocabulary (`gloss.vocabulary`) or whose value has the wrong type; and a question the call asked whose subject names nothing that is there: `on`, `problem` |
-| `.views_broken` | every view the call made or changed, or above something it changed, that the engine no longer accepts: `view`, `error` |
-| `failed_after_call` | what the server could not do for the sources and outputs it worked on after the call: a load the engine stopped, a load with nothing to read, a row view it refused, with `error`. A failure that still stands from an earlier call is read with `gloss.results('<schema>')` |
+| `snapshot_id` | the snapshot that the call committed. Use it to read the lake as of this call, and to check after a timeout whether the call was committed |
+| `rows_changed` | each statement that changed rows: `statement` (counted from 1), `rows` |
+| `state_after_call` | the current state of the objects the call changed. It is computed at query time and not stored. Six lists: |
+| `.load_changed` | each table the server loaded, because a load was requested or because its build view was created or replaced. The values come from DuckLake's change feed: `table`, `rows_added`, `rows_removed`, `rows_changed`, `columns_changed` (per column, the number of changed rows that differ in it; a `full` delivery reports no changed row: a row that differs is one row removed and one row added), `rows_rejected` (the lines the reader skipped, if the build view reads with `store_rejects = true`), and, if rows were added, `query`: a statement that compares the added rows with the rows that were already in the table. A table whose load failed reports no rows added or removed, and `failed_after_call` lists it |
+| `.tables` | each table whose rows the call changed, including the tables of a load, and each view that depends on such a table, with all its rows read: `table`, `rows`, `rules_defined` (the number of rules defined on it), or `error` if DuckDB cannot compute one of its values |
+| `.checks` | each check the call created or replaced, and each check that reads, directly or through other views, a table whose rows the call changed or a view the call replaced: `check`, `rows_found` or `error` |
+| `.rules_violated` | per table and rule that rows violate, for a table whose rows changed or on which a rule or a key was defined: `table`, `rule`, `rows`, and `leaves_out` (true if the rule is listed in `leave_out`, so the row view marks these rows as left out of outputs) |
+| `.metadata_invalid` | a metadata property, including one on the schema itself, that `gloss.vocabulary` does not define or whose value has the wrong JSON type; and a question the call asked whose subject matches no object: `object`, `problem` |
+| `.views_broken` | each view that the call created or changed, or that depends on an object the call changed, and that DuckDB can no longer bind: `view`, `error` |
+| `failed_after_call` | the work that the server could not complete after the call, for the sources and outputs the call affected: a load that failed, a load that found no file, a row view that DuckDB rejected, each with `error`. A failure of an earlier call that is still current is returned by `gloss.results('<schema>')` |
 
-A reading call answers with `results`: per statement, all its rows. A result that is too big is an
-error with the code `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or read less.
+A reading call returns `results`: per statement, all its rows. A result that is too large is an error with the code
+`statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result.
 
-## 3. What became of the old refusals (December: 136 of the 291 failures were ours)
+## 3. What replaced the earlier rejections (December runs: the server itself caused 136 of the 291 failures)
 
-| Then refused | Met | Now |
+| Rejected then | Count | Now |
 |---|---|---|
-| a temporary table or view, a file outside a load, a kept table written by hand | 35 | the statement runs (a temporary table: walk 11; the other two not run) |
-| a comment that is not JSON, or of the wrong shape | 36 | a comment in plain words is a description (walk 17); a property that is misspelt and a value of the wrong type are named in `state_after_call` of the same call (walk 17) |
-| a fact a person stated, changed by an agent | 16 | it is changed; the lake keeps both, with who and why. Who may is access control, later |
-| a view, check or load that cannot run | 14 | in `state_after_call` (a dropped column: walk 8) or in `failed_after_call` (a patch that repeats its key, a value that does not fit its column; every table of that source's delivery is named, none moved) |
-| a name that does not exist | 8 | the engine's error, `statement` (walk 7 and 11) |
-| a call without a reason | 8 | open, see decisions |
+| a temporary table or view, a file read outside a load, a direct write to a table that the server loads | 35 | the statement runs (a temporary table: scenario 11; the other two were not run) |
+| a comment that is not JSON, or JSON in the wrong format | 36 | a comment in plain text is read as a description (scenario 17); a misspelt property and a value of the wrong type are reported in `state_after_call` of the same call (scenario 17) |
+| metadata that a person set, changed by an agent | 16 | the change is applied; the lake keeps both versions, each with its author and reason. Who may change it is a matter of access control, which is designed later |
+| a view, check or load that cannot run | 14 | reported in `state_after_call` (a dropped column: scenario 8) or in `failed_after_call` (a patch that contains a key more than once, a value that cannot be converted to the type of its column; every table of that delivery is listed, and none of them changed) |
+| a name that does not exist | 8 | DuckDB's error, with the code `statement` (scenarios 7 and 11) |
+| a call without a reason | 8 | open, see the decisions below |
 
-## 4. The served context
+## 4. The served text
 
-The instructions (`crates/server/src/instructions.md`) are loaded in every session. One page says how each thing is written and
-what a call answers (`crates/server/src/reference.md`), the table `gloss.reads` what there is to read, the table
-`gloss.vocabulary` what a fact may say. A second agent looks over what was left:
-`skills/grill-the-lake/SKILL.md`.
+Every session loads the instructions (`crates/server/src/instructions.md`). The reference
+(`crates/server/src/reference.md`) has the SQL for each object and the format of each result. The table
+`gloss.reads` lists the views and macros of the lake. The table `gloss.vocabulary` lists the metadata properties.
+The user starts a build with the skill `skills/build/SKILL.md`, the load of a later delivery with
+`skills/delivery/SKILL.md`, and a review with `skills/review/SKILL.md`.
 
-## By design: fail fast and loud
+## By design: fail fast
 
-Wrong state is shown at the earliest point, to the one who can act, in the engine's own
-words. None of these is softened by a default or a special path.
+An invalid state is reported at the earliest point, to the caller who can act on it, with DuckDB's own error
+message. No default value and no special case hides any of the following.
 
-1. An engine error stops the whole call; nothing of it is stored.
-2. A filter value that does not convert fails the row view, and with it every view
-   that reads it, also a contract, until it is corrected. The call that stated it gets
-   it in `state_after_call`; other readers get the engine's error.
-3. A view over a dropped or renamed column fails for everyone who reads it, and is in
-   `views_broken` of the call that dropped the column.
-4. A load the engine stops leaves the table as it was and is in `failed_after_call`. So does drift between a
-   delivery and its table: a value that does not fit the column's type, a stated key with a column the table does not have
-   (the engine's `Binder Error`). Everything refused after one call is stored in one snapshot.
-   A call is committed once its own transaction is: what the server could not do after it (stopped by the
-   deadline, or by the engine) is in `failed_after_call` too, under the kind `after the
-   call`, and the next writing call finds that work due.
-5. A write in a reading call is stopped by the engine.
-6. One deliberate exception: a comment in plain words is taken as a description. A
-   comment is a description by its nature; failing every read of facts on it (which is
-   what happened before, run) would punish everyone for one caller.
+1. A DuckDB error fails the whole call. The call commits nothing.
+2. A rule value that cannot be converted makes the row view fail. Every view that reads the row view fails with
+   it, including the views of an output, until the value is corrected. The call that set the value receives the
+   error in `state_after_call`. Other readers receive DuckDB's error.
+3. A view that reads a dropped or renamed column fails for every reader. It is listed in `views_broken` of the call
+   that dropped or renamed the column.
+4. A load that fails leaves the table unchanged and is listed in `failed_after_call`. The same applies when a
+   delivery no longer matches its table: a value cannot be converted to the type of its column, or the key names a
+   column that the table does not have (DuckDB's `Binder Error`). All failures after one call are stored in one
+   snapshot. A call is committed when its own transaction is committed. Work that the server could not complete
+   afterwards, because of the deadline or a DuckDB error, is also listed in `failed_after_call`, with the kind
+   `after the call`. The next writing call detects that this work is still pending.
+5. DuckDB rejects a write in a reading call.
+6. One deliberate exception: a comment in plain text is read as a description. A comment is by nature a
+   description. Without the exception, such a comment made every read of the metadata fail (observed in the spike
+   run), so one caller's comment affected every caller.
 
 ## Open
 
-1. No agent has used this design: the walk is scripted. The numbers of December say
-   what agents did with the old answers.
-2. `state_after_call` runs every check that reads a table whose rows the call changed. Not timed on large tables.
-3. Postponed, as an issue: who may change a fact a person stated (access control);
-   checking a fact's shape inside an object or a list.
+1. No agent has used this design: the spike run is scripted. The figures of the December runs show what agents did
+   with the earlier results.
+2. `state_after_call` runs every check that reads a table whose rows the call changed. This has not been measured
+   on large tables.
+3. Postponed, each as an issue: who may change metadata that a person set (access control); validating the format
+   of a metadata value inside an object or a list.
 
 ## Decided by the lead
 
-1. A call either reads or writes, and says which. A writing call carries who and
-why; the interface requires both. A reading call carries neither and runs in a
-read-only transaction (`BEGIN TRANSACTION READ ONLY`): the engine itself stops a write
-to the lake in it, with the code `statement`; a temporary table and `AT (VERSION => n)`
-work (walk 18). A reading call commits nothing and
-the server does nothing after it. The check of a fact's shape stays as simple as it is.
+1. One tool and one route run SQL. A call with a reason is a writing call: its snapshot records the author and the
+   reason. A call without a reason is a reading call. It runs in a read-only transaction
+   (`BEGIN TRANSACTION READ ONLY`), in which DuckDB itself rejects a write to the lake, with the code `statement`.
+   A temporary table and `AT (VERSION => n)` work in it (scenario 18). A reading call commits nothing, and the
+   server does no work after it. The validation of the format of a metadata value stays as simple as it is.
 
 ## Decisions for the lead
 
-1. Five codes, the engine's kind as a field.
-2. The names of the answers' parts as in section 2.
+1. Five codes, with DuckDB's error kind as a field.
+2. The field names of the results as in section 2.

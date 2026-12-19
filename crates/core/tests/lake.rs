@@ -36,7 +36,7 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
     // the table the call touched: its rows and the filters stated on it
     let table = &answer.state_after_call.tables[0];
     assert_eq!(
-        (&table["rows"], &table["filters_stated"]),
+        (&table["rows"], &table["rules_defined"]),
         (&2.into(), &1.into())
     );
     let snapshot = answer.snapshot_id.unwrap();

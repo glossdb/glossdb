@@ -117,10 +117,10 @@ pub fn parse(written: &Value) -> Result<Form, String> {
         .or_insert_with(|| Value::String("object".into()));
     ElicitationSchema::from_json_schema(schema.clone()).map_err(|e| {
         format!(
-            "`form` is not a form as MCP describes one ({e}). It is \
+            "`form` is not a valid MCP elicitation schema ({e}). The format is \
              {{\"properties\": {{\"<field>\": {{\"type\": \"string\" | \"number\" | \"integer\" | \
-             \"boolean\", \"title\": …, \"description\": …, \"default\": …}}}}, \"required\": [...]}}; \
-             a choice is a string with `enum`, several choices an array whose `items` have `enum`."
+             \"boolean\", \"title\": …, \"description\": …, \"default\": …}}}}, \"required\": [...]}}. \
+             A single choice is a string with `enum`. A multiple choice is an array whose `items` have `enum`."
         )
     })?;
     let required: Vec<&str> = schema
@@ -222,7 +222,10 @@ impl Field {
                         .parse()
                         .map_err(|_| format!("{}: `{written}` is not a number", self.title))?;
                     if min.is_some_and(|m| number < m) || max.is_some_and(|m| number > m) {
-                        return Err(format!("{}: {written} is outside its range", self.title));
+                        return Err(format!(
+                            "{}: {written} is outside the allowed range",
+                            self.title
+                        ));
                     }
                     if *integer {
                         if number.fract() != 0.0 {
@@ -239,7 +242,7 @@ impl Field {
             Kind::Text { .. } => text(format!("f.{}", self.name)).map(|t| json!(t)),
         };
         if value.is_none() && self.required {
-            return Err(format!("{}: is required", self.title));
+            return Err(format!("{}: a value is required", self.title));
         }
         Ok(value)
     }

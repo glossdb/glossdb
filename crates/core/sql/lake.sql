@@ -100,7 +100,7 @@ WITH t AS (SELECT DISTINCT thing FROM (SELECT thing FROM gloss._lib.here UNION A
            WHERE thing IN (SELECT gloss._lib.thing(of, of_part, of_object, unnest(CASE WHEN of_kind IS NULL THEN ['table', 'table macro', 'scalar macro'] ELSE [of_kind] END))))
 SELECT thing FROM t
 UNION ALL
-SELECT error('the lake has no ' || CASE of_kind WHEN 'table' THEN 'table or view' ELSE coalesce(of_kind, 'table, view or macro') END || ' ' || concat_ws('.', of, nullif(of_part, ''), of_object)) WHERE NOT EXISTS (FROM t)
+SELECT error('The ' || CASE of_kind WHEN 'table' THEN 'table or view' ELSE coalesce(of_kind, 'table, view or macro') END || ' ' || concat_ws('.', of, nullif(of_part, ''), of_object) || ' does not exist in the lake') WHERE NOT EXISTS (FROM t)
 UNION ALL
 SELECT error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
 WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));

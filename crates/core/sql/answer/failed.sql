@@ -6,6 +6,6 @@ SELECT 'SELECT kind, concat_ws(''.'', schema_name, nullif(part, ''''), object_na
        || ') WHERE error IS NOT NULL ORDER BY ALL' AS run
 FROM _gloss_schema HAVING count(*) > 0
 UNION ALL
-SELECT 'SELECT ''load'' AS kind, ' || gloss._lib.lit(schema_name) || ' AS name, ' || gloss._lib.lit('No file was read: no view in ' || schema_name
-       || '._build names the table it fills in its comment, {"table": ["' || schema_name || '", "<table>"]}.') || ' AS error'
+SELECT 'SELECT ''load'' AS kind, ' || gloss._lib.lit(schema_name) || ' AS name, ' || gloss._lib.lit('No file was loaded: no view in ' || schema_name
+       || '._build names the table it loads in its comment, {"table": ["' || schema_name || '", "<table>"]}.') || ' AS error'
 FROM _gloss_loaded WHERE schema_name NOT IN (SELECT schema_name FROM _gloss_due);
