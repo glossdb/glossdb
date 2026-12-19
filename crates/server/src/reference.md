@@ -45,7 +45,8 @@ COMMENT ON COLUMN <source>.<table>.<column> IS $${"description": "<what it means
 A comment replaces the previous comment: state every property each time. Metadata is looked up by object name, so it
 survives `CREATE OR REPLACE VIEW`. For a schema, metadata is a row in `<schema>._gloss.schema_comment`; the latest row
 applies. `FROM gloss.contract('<schema>')` returns each property as one term with its basis, and lists the terms that are
-not stated yet.
+not stated yet. For each view of an output it lists the tables of other schemas that the view reads (`upstream`): their
+contracts hold the rules, checks and questions of that data.
 
 `key` and the rule properties (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`) are validated.
 The row view `<schema>._rows.<table>` returns every row with the rules it violates in the column `violations`. A violating row

@@ -1037,6 +1037,7 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
             "o..grain",
             "o..key",
             "o..role",
+            "o..upstream",
             "o.k.derivation",
             "o.k.description",
             "o.k.role",
@@ -1054,6 +1055,11 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
     assert_eq!(named(&all, "o.v.unit")["author"], "agent:a");
     assert_eq!(named(&all, "o.v.type")["says"], "double");
     assert_eq!(named(&all, "o.v.type")["measured"], true);
+    // the table of another schema that the view reads
+    let reads = l
+        .rows("SELECT value::VARCHAR AS v FROM gloss.contract('c') WHERE property = 'upstream'")
+        .await;
+    assert_eq!(reads[0]["v"], "[\"s.t\"]");
     for nobody in [
         "..specification",
         "o..key",

@@ -314,6 +314,8 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- with the property where it names one and the answer where a person gave one (`question`; all of a question is in
 -- gloss.questions); whether its owner accepted it (`status`, gloss._lib.accepted); and at each table of a source the
 -- outcome of its newest load (`load`, gloss.results): its rows, or `error` with the words, and then a `problem`.
+-- At each view the tables and views of other schemas that it reads, directly or through other views (`upstream`,
+-- gloss_model.edge): their contracts hold the rules, the checks and the questions of the data the view is built on.
 -- `changed_since`: stated, written, asked or answered after its owner accepted the contract. The status stays; the owner
 -- sees what is new. Nothing is rolled into one figure: that is the owner's to say.
 CREATE MACRO gloss.contract(of) AS TABLE
@@ -326,6 +328,14 @@ asked AS MATERIALIZED (
   SELECT q.question_id, q.question, q.proposal, q.asked_by, q.snapshot_id AS asked_in, q.answer, q.note, q.value, q.answered_by, q.answered_snapshot AS answered_in,
          coalesce(s.part, '') AS part, coalesce(s.object_name, '') AS object_name, coalesce(s.column_name, '') AS column_name, s.property
   FROM gloss.questions(of) q LEFT JOIN gloss._lib.subjects(of) s USING (question_id)),
+reads AS (
+  WITH RECURSIVE u(object_name, thing) AS (
+    SELECT h.object_name, e.needs FROM gloss._lib.here h JOIN gloss_model.edge e ON e.thing = h.thing
+    WHERE h.schema_name = of AND h.part = '' AND h.kind = 'view'
+    UNION
+    SELECT u.object_name, e.needs FROM u JOIN gloss_model.edge e ON e.thing = u.thing)
+  SELECT DISTINCT u.object_name, h.schema_name || '.' || h.object_name AS name
+  FROM u JOIN gloss._lib.tables h USING (thing) WHERE h.part = '' AND h.schema_name <> of),
 term AS (
   SELECT f.part, f.object_name, f.column_name, f.property, f.value, f.decided, f.measured, f.author, f.reason, f.snapshot_id, f.question_id, f.problem
   FROM f
@@ -345,6 +355,11 @@ term AS (
          (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
           WHERE q.proposal IS NULL AND (q.part, q.object_name, q.column_name, q.property) = ('', u.object_name, u.column_name, u.property)), NULL
   FROM gloss._lib.not_stated(of) u
+  UNION ALL
+  -- for each view: the tables and views of other schemas that it reads, directly or through other views. Their
+  -- contracts hold the rules, the checks and the questions of that data.
+  SELECT '', r.object_name, '', 'upstream', to_json(list(r.name ORDER BY r.name)), false, true, NULL, NULL, NULL, NULL, NULL
+  FROM reads r GROUP BY r.object_name
   UNION ALL
   SELECT q.part, q.object_name, q.column_name, 'question',
          json_merge_patch('{}', json_object('property', q.property, 'question', q.question, 'proposal', q.proposal, 'answer', q.answer, 'note', q.note, 'value', q.value)),
