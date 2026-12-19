@@ -27,6 +27,4 @@ CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, o
 -- planned here, so that a view it names is a table with columns and the plan ends there. (`json_serialize_plan` on the
 -- lake itself would go through every view below, to its tables.) Hidden: the engine's lists of tables, columns and
 -- schemas do not have it, or a caller would find every table twice.
--- per source and output, the statement that returns the open questions on what its views read (model/questions.sql)
-CREATE MACRO gloss_model.upstream_question(of) AS 'SELECT NULL::VARCHAR AS schema_name, NULL::VARCHAR AS object_name, NULL::VARCHAR AS column_name, NULL::VARCHAR AS property, NULL::VARCHAR AS question_id, NULL::VARCHAR AS question, NULL::VARCHAR AS asked_by, NULL::BIGINT AS snapshot_id WHERE false';
 ATTACH ':memory:' AS gloss_shape (HIDDEN);
