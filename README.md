@@ -105,11 +105,14 @@ what is expected when a schema is created and when a later delivery is loaded. T
 resource [`doc://glossdb/reference.md`](crates/server/src/reference.md) has the SQL for each object and the
 format of each result. The table `gloss.reads` lists the lake's views and macros.
 
-The server serves two skills over MCP (the skills extension), and its instructions name them. The user starts a
+The server serves three skills over MCP (the skills extension), and its instructions name them. The user starts a
 skill by asking for the task it covers or by naming its address, for example `skill://build/SKILL.md`.
 
-- [`build`](skills/build/SKILL.md): build a source or an output, or load a later delivery. The skill asks the
-  agent to have its work reviewed by a second agent before the owner sees an output, and to end with a report.
+- [`build`](skills/build/SKILL.md): build a source or an output. The skill asks the agent to have its work reviewed
+  by a second agent before the owner sees an output, and to end with a report.
+- [`delivery`](skills/delivery/SKILL.md): load a later delivery of a source. The skill asks the agent to find out
+  whether the source and each output that reads it can still be relied on, to have the delivery reviewed by a
+  second agent, and to report for each output.
 - [`review`](skills/review/SKILL.md): the reviewer agent compares the data contract with the data and records each
   finding as a data quality check or a question to the owner. A review in a new session is independent of the
   session that built the schema.

@@ -6,10 +6,14 @@ use std::path::{Path, PathBuf};
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
 /// The core's own skills: the file of each by its path, and its text.
-const CORE: [(&str, &str); 2] = [
+const CORE: [(&str, &str); 3] = [
     (
         "build/SKILL.md",
         include_str!("../../../skills/build/SKILL.md"),
+    ),
+    (
+        "delivery/SKILL.md",
+        include_str!("../../../skills/delivery/SKILL.md"),
     ),
     (
         "review/SKILL.md",
@@ -83,9 +87,9 @@ mod tests {
         )
         .expect("a file");
         let core = catalog(&dir.path().join("a"), &[]).expect("the core's skills");
-        assert_eq!(names(&core), ["build", "review"]);
+        assert_eq!(names(&core), ["build", "delivery", "review"]);
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
-        assert_eq!(names(&with), ["build", "extra", "review"]);
+        assert_eq!(names(&with), ["build", "delivery", "extra", "review"]);
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
     }
 }

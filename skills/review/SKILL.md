@@ -24,6 +24,12 @@ assume the author is not available, and verify every statement yourself.
    - Would a wrong next delivery be detected?
    - Can a consumer tell what each figure means, how it is derived and who decided that?
 
+## After a delivery
+
+When you are given the snapshot before a load, review what the delivery changed and not the whole schema. Compare
+each loaded table and each view that reads it with its state at that snapshot
+(`FROM <schema>.<name> AT (VERSION => <snapshot>)`), and apply the three parts above to what differs.
+
 ## What to record
 
 Record each finding in the lake, so that it outlasts this conversation:

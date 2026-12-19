@@ -6,8 +6,8 @@ by people and agents who see the lake and not this conversation.
 The user gives you the task. This text explains how the lake works. `FROM gloss.reads` lists the lake's views and
 macros with their purpose and columns. `doc://glossdb/reference.md` has the SQL for each object below and the format
 of each result. Read both before your first write. The server also serves skills, each a procedure for one kind of
-task that the user starts: `skill://build/SKILL.md` to build a source or an output or to load a delivery,
-`skill://review/SKILL.md` to review a schema.
+task that the user starts: `skill://build/SKILL.md` to build a source or an output, `skill://delivery/SKILL.md` to
+load a later delivery, `skill://review/SKILL.md` to review a schema.
 
 ## Data contracts
 

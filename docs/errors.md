@@ -65,8 +65,8 @@ A reading call returns `results`: per statement, all its rows. A result that is 
 Every session loads the instructions (`crates/server/src/instructions.md`). The reference
 (`crates/server/src/reference.md`) has the SQL for each object and the format of each result. The table
 `gloss.reads` lists the views and macros of the lake. The table `gloss.vocabulary` lists the metadata properties.
-The user starts a build or the load of a delivery with the skill `skills/build/SKILL.md`, and a review with the
-skill `skills/review/SKILL.md`.
+The user starts a build with the skill `skills/build/SKILL.md`, the load of a later delivery with
+`skills/delivery/SKILL.md`, and a review with `skills/review/SKILL.md`.
 
 ## By design: fail fast
 
