@@ -1,15 +1,21 @@
-//! The skills the server serves to agents. The core's own is compiled in; a
+//! The skills the server serves to agents. The core's own are compiled in; a
 //! folder named at start adds more.
 
 use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::skill_catalog::SkillCatalog;
 
-/// The core's own skill: its file by its path, and its text.
-const CORE: (&str, &str) = (
-    "review/SKILL.md",
-    include_str!("../../../skills/review/SKILL.md"),
-);
+/// The core's own skills: the file of each by its path, and its text.
+const CORE: [(&str, &str); 2] = [
+    (
+        "build/SKILL.md",
+        include_str!("../../../skills/build/SKILL.md"),
+    ),
+    (
+        "review/SKILL.md",
+        include_str!("../../../skills/review/SKILL.md"),
+    ),
+];
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
@@ -25,7 +31,7 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The core's skill and those of each folder of `added`, laid out under
+/// The core's skills and those of each folder of `added`, laid out under
 /// `root` and read from there. A folder of `added` holds one folder per
 /// skill, each with its `SKILL.md`; one named like a skill already there
 /// takes its place.
@@ -36,10 +42,11 @@ pub fn catalog(
     if root.exists() {
         std::fs::remove_dir_all(root)?;
     }
-    let (file, text) = CORE;
-    let file = root.join(file);
-    std::fs::create_dir_all(file.parent().unwrap_or(root))?;
-    std::fs::write(file, text)?;
+    for (file, text) in CORE {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap_or(root))?;
+        std::fs::write(file, text)?;
+    }
     for folder in added {
         copy(folder, root).map_err(|e| {
             format!(
@@ -66,7 +73,7 @@ mod tests {
     }
 
     #[test]
-    fn the_core_skill_is_served_and_a_folder_adds_its_own() {
+    fn the_core_skills_are_served_and_a_folder_adds_its_own() {
         let dir = tempfile::tempdir().expect("a directory");
         let added = dir.path().join("added");
         std::fs::create_dir_all(added.join("extra")).expect("a folder");
@@ -75,10 +82,10 @@ mod tests {
             "---\nname: extra\ndescription: d1\n---\n\nt1\n",
         )
         .expect("a file");
-        let core = catalog(&dir.path().join("a"), &[]).expect("the core's skill");
-        assert_eq!(names(&core), ["review"]);
+        let core = catalog(&dir.path().join("a"), &[]).expect("the core's skills");
+        assert_eq!(names(&core), ["build", "review"]);
         let with = catalog(&dir.path().join("b"), &[added]).expect("with the folder");
-        assert_eq!(names(&with), ["extra", "review"]);
+        assert_eq!(names(&with), ["build", "extra", "review"]);
         assert!(with.read_resource("skill://extra/SKILL.md").is_some());
     }
 }

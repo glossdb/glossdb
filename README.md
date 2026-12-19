@@ -105,10 +105,14 @@ what is expected when a schema is created and when a later delivery is loaded. T
 resource [`doc://glossdb/reference.md`](crates/server/src/reference.md) has the SQL for each object and the
 format of each result. The table `gloss.reads` lists the lake's views and macros.
 
-The server serves one skill, [`review`](skills/review/SKILL.md), over MCP (the skills extension). The user
-starts it, in Claude Code with `/glossdb:review <schema>`. The reviewer agent compares the data contract with
-the data and records each finding as a data quality check or a question to the owner. A review in a new session
-is independent of the session that built the schema.
+The server serves two skills over MCP (the skills extension), and its instructions name them. The user starts a
+skill by asking for the task it covers or by naming its address, for example `skill://build/SKILL.md`.
+
+- [`build`](skills/build/SKILL.md): build a source or an output, or load a later delivery. The skill asks the
+  agent to have its work reviewed by a second agent before the owner sees an output, and to end with a report.
+- [`review`](skills/review/SKILL.md): the reviewer agent compares the data contract with the data and records each
+  finding as a data quality check or a question to the owner. A review in a new session is independent of the
+  session that built the schema.
 
 `--skills <dir>` also serves the skills in a directory, one subdirectory per skill. `kits/` contains skills
 for a line of business: `finance`, `supply-chain` and `marketing`. Each kit describes the typical tables, the
@@ -146,7 +150,7 @@ questions of a source or output, as a web page.
 - `crates/core`: a call, read or write; the work the server does after a write; the result. Its SQL is in
   `crates/core/sql`.
 - `crates/server`: MCP, HTTP, the cards, the instructions served to agents.
-- `skills/`: the skill served to agents. `kits/`: skills for a line of business, served with `--skills kits`.
+- `skills/`: the skills served to agents. `kits/`: skills for a line of business, served with `--skills kits`.
 - `ARCHITECTURE.md`: the design and the measurements. `docs/`: what a caller receives; logs and traces.
 
 ## Develop
