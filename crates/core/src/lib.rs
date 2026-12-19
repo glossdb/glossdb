@@ -157,7 +157,8 @@ pub struct Answer {
 #[derive(Debug, Default)]
 pub struct State {
     /// Each table the server filled after the call: the rows that came, went and changed (DuckLake's change
-    /// feed), the columns of the changed rows, and the read that sets what came against what stood.
+    /// feed), the columns of the changed rows, and the read that sets what came against what stood. A removed and
+    /// an added row with the same stated key are one changed row.
     pub load_changed: Vec<Row>,
     /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
     /// are stated on it, or the engine's error when it cannot be read to the end.

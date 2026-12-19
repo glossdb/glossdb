@@ -29,7 +29,7 @@ load a later delivery, `skill://review/SKILL.md` to review a schema.
 
 Each term has a basis: decided by a person, measured by a rule or a check, or assumed by an agent. The contract also
 lists the terms that are not stated yet. A violated rule or a failing check never blocks a write: the result of each
-write reports it, and it stays visible in the contract until it is resolved.
+write reports it, and the check returns the violating rows until they are resolved.
 
 ## Building a contract
 

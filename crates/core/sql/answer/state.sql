@@ -41,19 +41,27 @@ WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_n
 UNION ALL
 -- each table the server filled, because a load was asked for or its view came: what DuckLake's change feed holds between the call and now.
 -- Rows that came, went and changed, the columns of the changed rows, and the read that sets what came against what stood.
--- A full delivery changes no row: one that differs went and came.
+-- Where the table has a stated key, a removed row and an added row with the same key are one changed row: a `full`
+-- delivery replaces a row that differs, and DuckLake's change feed holds that as a delete and an insert. A key that
+-- several removed or several added rows share pairs none of them. Without a stated key a row that differs is one
+-- removed and one added row.
 SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        'WITH c AS (FROM ducklake_table_changes(''lake'', ' || gloss._lib.lit(t.schema_name) || ', ' || gloss._lib.lit(t.object_name) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')), '
-       || 'p AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_preimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))), '
-       || 'q AS (FROM (SELECT rowid AS _gloss_r, snapshot_id AS _gloss_s, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type))::VARCHAR FROM c WHERE change_type = ''update_postimage'') UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_r, _gloss_s))))) '
-       || 'SELECT CASE change_type WHEN ''insert'' THEN ''rows_added'' WHEN ''delete'' THEN ''rows_removed'' ELSE ''rows_changed'' END AS measure, count(*) AS value, NULL AS note FROM c WHERE change_type <> ''update_preimage'' GROUP BY 1 '
-       || 'UNION ALL SELECT ''column'', count(*), col FROM p JOIN q USING (_gloss_r, _gloss_s, col) WHERE p.v IS DISTINCT FROM q.v GROUP BY col '
+       || 'y AS (SELECT *, ' || coalesce('change_type IN (''insert'', ''delete'') AND count(*) OVER (PARTITION BY change_type, ' || k.cols || ') = 1 AND count(*) FILTER (change_type IN (''insert'', ''delete'')) OVER (PARTITION BY ' || k.cols || ') = 2', 'false') || ' AS _gloss_pair FROM c), '
+       || 'p AS (FROM (SELECT ' || coalesce('CASE WHEN _gloss_pair THEN ''k'' || row(' || k.cols || ')::VARCHAR ELSE rowid || '':'' || snapshot_id END', 'rowid || '':'' || snapshot_id') || ' AS _gloss_id, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type, _gloss_pair))::VARCHAR FROM y WHERE change_type = ''update_preimage'' OR (change_type = ''delete'' AND _gloss_pair)) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_id))))), '
+       || 'q AS (FROM (SELECT ' || coalesce('CASE WHEN _gloss_pair THEN ''k'' || row(' || k.cols || ')::VARCHAR ELSE rowid || '':'' || snapshot_id END', 'rowid || '':'' || snapshot_id') || ' AS _gloss_id, COLUMNS(* EXCLUDE (rowid, snapshot_id, change_type, _gloss_pair))::VARCHAR FROM y WHERE change_type = ''update_postimage'' OR (change_type = ''insert'' AND _gloss_pair)) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(* EXCLUDE (_gloss_id))))) '
+       || 'SELECT CASE WHEN change_type = ''update_postimage'' OR (change_type = ''insert'' AND _gloss_pair) THEN ''rows_changed'' WHEN change_type = ''insert'' THEN ''rows_added'' ELSE ''rows_removed'' END AS measure, count(*) AS value, NULL AS note FROM y WHERE change_type <> ''update_preimage'' AND NOT (change_type = ''delete'' AND _gloss_pair) GROUP BY 1 '
+       || 'UNION ALL SELECT ''column'', count(*), col FROM p JOIN q USING (_gloss_id, col) WHERE p.v IS DISTINCT FROM q.v GROUP BY col '
        -- the lines the load's reader left out of the files of this table, stored by the build after this call began
        || coalesce((SELECT 'UNION ALL SELECT ''rows_rejected'', count(*), NULL FROM ' || gloss._lib.sql_name(t.schema_name, '_gloss', 'rejected')
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
                     FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
        || 'UNION ALL SELECT ''query'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')')
-FROM gloss.objects t WHERE t.kind = 'table' AND [t.schema_name, t.part, t.object_name] IN (SELECT target FROM _gloss_due)
+FROM gloss.objects t
+LEFT JOIN (SELECT schema_name, object_name, list_transform(list_sort(key), lambda c: gloss._lib.ident(c)).list_aggr('string_agg', ', ') AS cols, key FROM _gloss_key WHERE len(key) > 0) k
+  ON (k.schema_name, k.object_name) = (t.schema_name, t.object_name)
+  AND list_has_all((SELECT list(c.column_name) FROM gloss.columns c WHERE (c.schema_name, c.part, c.object_name) = (t.schema_name, '', t.object_name)), k.key)
+WHERE t.kind = 'table' AND [t.schema_name, t.part, t.object_name] IN (SELECT target FROM _gloss_due)
 UNION ALL
 -- a fact on something the call defined (a comment is a definition), or on a schema whose comment it wrote, whose property
 -- or value the vocabulary does not know

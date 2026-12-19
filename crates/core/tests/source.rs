@@ -648,6 +648,13 @@ async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
     assert!(next.failed_after_call.is_empty(), "{next:?}");
     assert_eq!(repeats(&next), Some(2.into()), "{next:?}");
     assert_eq!(l.rows("FROM r.t").await.len(), 4);
+    // with the key stated, a row whose key stays and whose value differs is one changed row
+    let restated = l.deliver("r", "t", "k,v\n1,11\n3,30\n4,40\n4,41\n").await;
+    let changed = &restated.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_changed"], 1, "{changed:?}");
+    assert_eq!(changed[0]["columns_changed"]["v"], 1);
+    assert_eq!(changed[0]["rows_added"], 0);
+    assert_eq!(changed[0]["rows_removed"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

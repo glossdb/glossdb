@@ -121,7 +121,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `snapshot_id` | the snapshot this call created. To read a table, view or check as of that snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` |
 | `rows_changed` | per statement, the number of rows it changed |
 | `state_after_call` | the current state of the objects the call affected: |
-| `.load_changed` | per loaded table: the rows added, removed and changed (a `full` delivery reports rows added and removed), the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
+| `.load_changed` | per loaded table: the rows added, removed and changed, and in `columns_changed` the columns in which the changed rows differ. A row is changed when its key is the same before and after; without a stated `key`, a `full` delivery reports it as one row removed and one row added, the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
 | `.tables` | each table whose rows changed and each view that depends on it, with its row count |
 | `.checks` | each check that reads a changed object, with the number of rows it returns |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
