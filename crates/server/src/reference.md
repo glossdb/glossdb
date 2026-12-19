@@ -45,7 +45,8 @@ COMMENT ON COLUMN <source>.<table>.<column> IS $${"description": "<what it means
 A comment replaces the previous comment: state every property each time. Metadata is looked up by object name, so it
 survives `CREATE OR REPLACE VIEW`. For a schema, metadata is a row in `<schema>._gloss.schema_comment`; the latest row
 applies. `FROM gloss.contract('<schema>')` returns each property as one term with its basis, and lists the terms that are
-not stated yet.
+not stated yet. After the terms of an output it lists the open questions on the tables of other schemas that its views
+read, each with the schema it was asked in as `schema_name`.
 
 `key` and the rule properties (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`) are validated.
 The row view `<schema>._rows.<table>` returns every row with the rules it violates in the column `violations`. A violating row
@@ -120,7 +121,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `snapshot_id` | the snapshot this call created. To read a table, view or check as of that snapshot: `FROM <schema>.<name> AT (VERSION => <snapshot_id>)` |
 | `rows_changed` | per statement, the number of rows it changed |
 | `state_after_call` | the current state of the objects the call affected: |
-| `.load_changed` | per loaded table: the rows added, removed and changed (a `full` delivery reports rows added and removed), the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
+| `.load_changed` | per loaded table: the rows added, removed and changed, and in `columns_changed` the columns in which the changed rows differ. A row is changed when its key is the same before and after; without a stated `key`, a `full` delivery reports it as one row removed and one row added, the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
 | `.tables` | each table whose rows changed and each view that depends on it, with its row count |
 | `.checks` | each check that reads a changed object, with the number of rows it returns |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |

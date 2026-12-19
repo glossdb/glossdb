@@ -230,7 +230,10 @@ after all the loaded tables it depends on (`gloss.upstream`).
 3. The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact`.
 4. State: `gloss.checks`, `gloss.results`, `gloss.broken_views`.
 5. The data contract: `gloss.contract`. It returns each metadata entry as one term with its basis, the terms that
-   are not defined yet (`gloss._lib.not_stated`), and the questions with their answers.
+   are not defined yet (`gloss._lib.not_stated`), the questions with their answers, and for an output the open
+   questions on the tables of other schemas that its views read. A macro cannot read a table whose name it learns
+   from a row, so the server keeps an in-memory macro that returns, for a schema, the statement naming the schemas to read
+   (`gloss_model.upstream_question`), written again when the lake's definitions change.
 
 From the second layer on, each takes its schema as an argument. The graph does not read the metadata: the edges of
 a row view come from its text, as for any view.

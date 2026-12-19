@@ -651,6 +651,28 @@ async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_full_delivery_reports_a_row_whose_stated_key_stays_as_changed() {
+    let l = lake();
+    l.source_of("r", "t", "full", &[], "k,v\n1,10\n2,20\n3,30\n3,31\n")
+        .await;
+    l.write(
+        "agent:a",
+        "what a row is known by",
+        "COMMENT ON TABLE r.t IS '{\"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    // key 1 has another value, key 2 is gone, key 4 is new; two rows with key 3 go and two come, so none is paired
+    let answer = l.deliver("r", "t", "k,v\n1,11\n3,32\n3,33\n4,40\n").await;
+    assert!(answer.failed_after_call.is_empty(), "{answer:?}");
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_changed"], 1, "{changed:?}");
+    assert_eq!(changed[0]["columns_changed"]["v"], 1);
+    assert_eq!(changed[0]["rows_added"], 3);
+    assert_eq!(changed[0]["rows_removed"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_patch_is_merged_by_the_key_of_its_table_and_one_that_repeats_it_or_has_none_is_not_applied()
  {
     let l = lake();

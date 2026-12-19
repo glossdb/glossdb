@@ -314,6 +314,10 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- with the property where it names one and the answer where a person gave one (`question`; all of a question is in
 -- gloss.questions); whether its owner accepted it (`status`, gloss._lib.accepted); and at each table of a source the
 -- outcome of its newest load (`load`, gloss.results): its rows, or `error` with the words, and then a `problem`.
+-- After its own terms, the open questions on the tables and views of other schemas that its views read, directly or
+-- through other views, each with the schema it was asked in: what is not settled in the data the schema is built on.
+-- The macro cannot read a table whose name it learns from a row, so the server keeps the statement that names them
+-- (gloss_model.upstream_question, model/questions.sql).
 -- `changed_since`: stated, written, asked or answered after its owner accepted the contract. The status stays; the owner
 -- sees what is new. Nothing is rolled into one figure: that is the owner's to say.
 CREATE MACRO gloss.contract(of) AS TABLE
@@ -350,7 +354,13 @@ term AS (
          json_merge_patch('{}', json_object('property', q.property, 'question', q.question, 'proposal', q.proposal, 'answer', q.answer, 'note', q.note, 'value', q.value)),
          coalesce(q.answer <> 'unknown', false), false, coalesce(q.answered_by, q.asked_by), NULL, coalesce(q.answered_in, q.asked_in), q.question_id, NULL
   FROM asked q)
-SELECT of AS schema_name, t.part, t.object_name, t.column_name, t.property, t.value, t.decided, t.measured, t.author, t.reason, t.snapshot_id, t.question_id,
-       coalesce(t.snapshot_id > a.accepted_snapshot, false) AS changed_since, t.problem
-FROM term t LEFT JOIN c USING (part, object_name, column_name), a
-ORDER BY t.object_name <> '', t.part <> '', t.part, t.object_name, coalesce(c.column_order, 0), t.column_name, t.property, t.question_id;
+SELECT * EXCLUDE (above, column_order) FROM (
+  SELECT of AS schema_name, t.part, t.object_name, t.column_name, t.property, t.value, t.decided, t.measured, t.author, t.reason, t.snapshot_id, t.question_id,
+         coalesce(t.snapshot_id > a.accepted_snapshot, false) AS changed_since, t.problem, false AS above, coalesce(c.column_order, 0) AS column_order
+  FROM term t LEFT JOIN c USING (part, object_name, column_name), a
+  UNION ALL
+  -- the open questions on the tables and views of other schemas that the views of this one read, each under its own schema
+  SELECT u.schema_name, '', u.object_name, u.column_name, 'question', json_merge_patch('{}', json_object('property', u.property, 'question', u.question)),
+         false, false, u.asked_by, NULL, u.snapshot_id, u.question_id, coalesce(u.snapshot_id > a.accepted_snapshot, false), NULL, true, 0
+  FROM query(gloss_model.upstream_question(of)) u, a)
+ORDER BY above, schema_name, object_name <> '', part <> '', part, object_name, column_order, column_name, property, question_id;
