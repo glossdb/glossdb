@@ -84,7 +84,7 @@ about AS (
   GROUP BY 1)
 SELECT f.*, g.question_id,
        f.author LIKE 'person:%' OR coalesce(g.decided, false) AS decided,
-       (f.column_name <> '' AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
+       (f.part = '' AND f.column_name <> '' AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
          OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
        CASE WHEN p.name IS NULL THEN 'gloss.vocabulary does not define this property'
@@ -103,8 +103,8 @@ LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property
 ORDER BY f.part, f.object_name, f.column_name, f.property;
 
--- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one; `measured` in
--- gloss._lib.facts and the reads of a call (answer/state.sql) name the same properties.
+-- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one. `measured`
+-- in gloss._lib.facts names these properties once; the row views and the result of a write read it.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
 CREATE MACRO gloss._lib.bound(stated, r) AS CASE WHEN json_type(stated) = 'OBJECT' THEN to_json(r)->>(stated->>'column') ELSE stated->>'$' END;
 -- Two values are compared as numbers where both are numbers (1 and 1.00 are the same, 2.5 is not 3), as given otherwise.

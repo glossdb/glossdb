@@ -13,7 +13,7 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
                    WHERE kind = 'view' AND part = '_rows' AND schema_name IN (FROM _gloss_schema)) v
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
-                           AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')))
+                           AND f.measured))
 SELECT 'checks' AS list, concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name) AS name,
        'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run,
        r.schema_name AS check_schema, r.object_name AS check_name
@@ -27,7 +27,7 @@ SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
        'SELECT ''rows'' AS measure, count(*)' || CASE WHEN o.kind = 'view' THEN ' FILTER (WHERE hash(_gloss_t) IS NOT NULL)' ELSE '' END || ' AS value FROM '
        || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t UNION ALL SELECT ''rules_defined'', '
        || (SELECT count(*) FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
-             AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
+             AND f.measured)
        || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name)), NULL, NULL
 FROM (SELECT schema_name, object_name, kind FROM o WHERE part = '' AND kind = 'table' AND rows_changed
       UNION SELECT schema_name, object_name, kind FROM _gloss_reached

@@ -14,7 +14,7 @@ f AS (
   SELECT schema_name, object_name, column_name, property, value, CASE WHEN property <> 'references' THEN coalesce(value->>'column', value->'when'->>'column') END AS other,
          (schema_name, object_name, column_name, property) IN (FROM lo) AS out
   FROM _gloss_fact
-  WHERE part = '' AND column_name <> '' AND property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')),
+  WHERE column_name <> '' AND measured),
 -- each filter as the expression that names it where a row breaks it
 c AS (
   SELECT f.schema_name, f.object_name, f.column_name, f.property, f.out,
