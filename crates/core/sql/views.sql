@@ -35,6 +35,11 @@ SELECT u.question_id, u.snapshot_id, u.path, coalesce(p.part, t.part, '') AS par
        p.path IS NOT NULL OR (t.term IS NOT NULL AND u.path[-1] IN (SELECT name FROM gloss.vocabulary)) AS found
 FROM u LEFT JOIN place p ON p.path = u.path LEFT JOIN place t ON p.path IS NULL AND t.term = list_slice(u.path, 1, len(u.path) - 1);
 
+-- A table inherits a key from a single producer in the same schema.
+CREATE VIEW gloss._lib.key_target AS
+SELECT schema_name, part, object_name, target[3] AS table_name FROM gloss_model.target
+WHERE target[1] = schema_name AND target[2] = '' AND producers = 1;
+
 -- What the contract (gloss.contract) and the server's plan are made of: every stated fact of a source or contract as it stands, on the schema itself (`<schema>._gloss.schema_comment`,
 -- the newest row), on its tables and views and on their columns, one row per key, with who and why. A comment that
 -- is not a JSON object is a description in plain words. A fact belongs to a name: a replaced view keeps what was
@@ -53,8 +58,8 @@ CREATE MACRO gloss._lib.facts(of) AS TABLE
 WITH n AS (SELECT object_id, any_value(part) AS part, arg_max(object_name, begin_snapshot) AS object_name
            FROM gloss._lib.named WHERE schema_name = of AND schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1),
 c AS (
-  SELECT n.part, n.object_name, '' AS column_name, t.begin_snapshot AS snapshot_id, t.value AS comment
-  FROM __ducklake_metadata_lake.ducklake_tag t JOIN n USING (object_id) WHERE t.key = 'comment'
+  SELECT o.part, o.object_name, '' AS column_name, t.snapshot_id, t.comment
+  FROM gloss._lib.object_comments t JOIN gloss._lib.tables o USING (thing) WHERE o.schema_name = of
   UNION ALL
   SELECT n.part, n.object_name, k.column_name, t.begin_snapshot, t.value
   FROM __ducklake_metadata_lake.ducklake_column_tag t JOIN n ON n.object_id = t.table_id
@@ -98,9 +103,8 @@ LEFT JOIN about g ON g.path = list_concat(list_filter([of, f.part], lambda x: x 
 -- the rules stated on a name; a table's key is also the one stated on the view that fills it
 LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
            FROM (SELECT part, object_name, column_name, property FROM f
-                 UNION SELECT '', gloss._lib.asked(t.value).object_name, '', 'key' FROM f t JOIN f k USING (part, object_name, column_name)
-                 WHERE t.column_name = '' AND t.property = 'table' AND k.property = 'key'
-                   AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '') GROUP BY ALL) b
+                 UNION SELECT '', t.table_name, '', 'key' FROM gloss._lib.key_target t JOIN f k USING (part, object_name)
+                 WHERE k.column_name = '' AND k.property = 'key' AND t.schema_name = of) GROUP BY ALL) b
        ON f.property = 'leave_out' AND (b.part, b.object_name, b.column_name) = (f.part, f.object_name, f.column_name)
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property
 ORDER BY f.part, f.object_name, f.column_name, f.property;
@@ -155,7 +159,7 @@ SELECT thing, '', 'rows', needs, {'is_rows': true, 'name': NULL} FROM f;
 CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE
 WITH RECURSIVE s AS MATERIALIZED (FROM gloss._lib.asked_for(of, of_part, of_view, of_kind := 'table')),
 h AS MATERIALIZED (SELECT * FROM gloss._lib.column_edge WHERE thing IN (
-  FROM s UNION ALL SELECT gloss._lib.thing(schema_name, part, object_name, kind) FROM gloss.upstream(of, of_view, of_part := of_part, of_kind := 'table'))),
+  FROM s UNION ALL SELECT thing FROM gloss._lib.walk((SELECT list(thing) FROM s), false))),
 w(column_name, basis, needs, input, distance) USING KEY (column_name, basis, needs, input) AS (
   SELECT DISTINCT column_name, basis, needs, input, 1 FROM h WHERE thing IN (FROM s) AND basis <> 'not read'
   UNION
@@ -181,7 +185,7 @@ CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABL
 WITH RECURSIVE s AS MATERIALIZED (FROM gloss._lib.asked_for(of, of_part, of_table, of_kind := 'table', of_column := of_column)),
 h AS MATERIALIZED (SELECT * FROM gloss._lib.column_edge WHERE thing IN (
   SELECT thing FROM gloss_model.issue WHERE state = 'unknown' UNION ALL
-  SELECT gloss._lib.thing(schema_name, part, object_name, kind) FROM gloss.downstream(of, of_table, of_part := of_part, of_kind := 'table'))),
+  SELECT thing FROM gloss._lib.walk((SELECT list(thing) FROM s), true))),
 w(thing, column_name, basis, distance) USING KEY (thing, column_name, basis) AS (
   SELECT DISTINCT thing, column_name, basis, 1 FROM h WHERE needs IN (FROM s) AND input.name = of_column
   UNION
@@ -206,8 +210,8 @@ WITH f AS (SELECT s.part, s.object_name, s.property, s.value FROM (SELECT unnest
 k AS (
   SELECT object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM f WHERE part = '' AND property = 'key'
   UNION ALL
-  SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FROM f t JOIN f k USING (part, object_name)
-  WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '')
+  SELECT t.table_name, TRY_CAST(k.value AS VARCHAR[]) FROM gloss._lib.key_target t JOIN f k USING (part, object_name)
+  WHERE k.property = 'key' AND t.schema_name = of)
 SELECT object_name, arg_min(key, list_sort(key)::VARCHAR) AS key FROM k GROUP BY 1;
 CREATE MACRO gloss._lib.keys(of) AS TABLE FROM gloss._lib.keys_in(of, (SELECT list(f) FROM gloss._lib.facts(of) f));
 
@@ -382,12 +386,12 @@ term AS (
   FROM gloss._lib.not_stated(of, (SELECT stated FROM contract_facts)) u),
 -- the latest load of each table, on the row of the table that the build view names, and the result of each check at the current snapshot
 outcome AS (
-  SELECT '' AS part, gloss._lib.asked(t.value).object_name AS object_name, r.built_snapshot_id,
+  SELECT t.target[2] AS part, t.target[3] AS object_name, r.built_snapshot_id,
          json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END,
                      -- a load is one transaction: the snapshot that recorded its outcome is the snapshot of its rows
-                     'query', CASE WHEN r.error IS NULL THEN 'FROM gloss.load_change(' || gloss._lib.lit(of) || ', ' || gloss._lib.lit(gloss._lib.asked(t.value).object_name) || ', ' || r.snapshot_id || ', ' || r.snapshot_id || ')' END) AS result
-  FROM f t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
-  WHERE t.property = 'table' AND t.column_name = ''
+                     'query', CASE WHEN r.error IS NULL THEN 'FROM gloss.load_change(' || gloss._lib.lit(t.target[1]) || ', ' || gloss._lib.lit(t.target[3]) || ', ' || r.snapshot_id || ', ' || r.snapshot_id || ')' END) AS result
+  FROM gloss_model.target t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
+  WHERE t.schema_name = of AND r.built_snapshot_id >= t.target_since
   UNION ALL
   SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss_check(of, o.object_name, s.id::BIGINT))
   FROM o CROSS JOIN lake.current_snapshot() s WHERE o.part = '_checks'),

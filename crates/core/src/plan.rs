@@ -44,7 +44,7 @@ pub fn read(plan: &str) -> Result<Analysis, String> {
             let mut scans = BTreeSet::new();
             let mut pending = vec![top];
             while let Some(op) = pending.pop() {
-                if let Some(name) = op.scan() {
+                if let Some(name) = op.scan()? {
                     scans.insert(name.to_vec());
                 }
                 pending.extend(&op.children);
@@ -417,24 +417,28 @@ fn follow_with(
     }
 }
 
-/// A table, or a function over nothing or over the rows below.
 impl Operator {
-    fn scan(&self) -> Option<&[String]> {
-        match self.qname.path.last()?.as_str() {
-            "ducklake_scan" | "seq_scan" => self
-                .function_data
-                .as_ref()?
-                .qualified_name
-                .as_ref()?
-                .path
-                .get(1..),
-            _ => None,
+    fn scan(&self) -> Result<Option<&[String]>, String> {
+        if !matches!(
+            self.qname.path.last().map(String::as_str),
+            Some("ducklake_scan" | "seq_scan")
+        ) {
+            return Ok(None);
         }
+        let name = self
+            .function_data
+            .as_ref()
+            .and_then(|t| t.qualified_name.as_ref())
+            .and_then(|n| n.path.get(1..))
+            .filter(|path| matches!(path.len(), 2 | 3))
+            .ok_or_else(|| "a table scan has no qualified name".to_string())?;
+        Ok(Some(name))
     }
 }
 
+/// A table, or a function over nothing or over the rows below.
 fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, String> {
-    let Some(table) = op.scan() else {
+    let Some(table) = op.scan()? else {
         let mut of = op.parameters.over(under)?;
         of.extend(union(under.columns));
         let count = match op.column_indexes.len() {

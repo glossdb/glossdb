@@ -4,7 +4,7 @@
 -- output above it read to the end; a table was loaded: every check of its schema; a view was replaced: its filters and the checks that read it;
 -- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
--- anything else stated, a question asked or decided: nothing.
+-- a question, decision or remark reaches explicit readers of that metadata only.
 WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id

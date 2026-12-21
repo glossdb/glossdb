@@ -5,22 +5,38 @@
 -- asked for, or when the call itself gives the view other rows; what was appended stays: a changed build view appends nothing
 -- again, the next load reads through it.
 CREATE OR REPLACE TEMP TABLE _gloss_due AS
-WITH f AS (SELECT schema_name, part, object_name, gloss._lib.asked(max(value) FILTER (property = 'table')) AS t
-           FROM _gloss_fact WHERE column_name = '' AND object_name <> '' GROUP BY ALL)
-SELECT f.schema_name, f.part, f.object_name, CASE WHEN o.thing IS NULL THEN [f.t.schema_name, f.t.part, f.t.object_name] ELSE [o.schema_name, o.part, o.object_name] END AS target,
-       (SELECT k.key FROM _gloss_key k WHERE len(k.key) > 0 AND (k.schema_name, '', k.object_name) = (o.schema_name, o.part, o.object_name)) AS key,
-       coalesce(s.value->>'delivery', 'full') AS delivery
-FROM f JOIN _gloss_reached r USING (schema_name, part, object_name)
--- the table as the lake spells it, where it is there
-LEFT JOIN gloss._lib.here o ON o.thing = gloss._lib.thing(f.t.schema_name, f.t.part, f.t.object_name, 'table')
-LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = f.schema_name
-WHERE f.t IS NOT NULL AND r.kind = 'view' AND r.by_rows
-  AND (s.value IS NULL OR f.schema_name IN (FROM _gloss_loaded)
-       OR (coalesce(s.value->>'delivery', 'full') <> 'append' AND r.thing IN (SELECT thing FROM _gloss_touched)));
--- The order: a table is filled after every table it depends on, through anything, that is filled here too: the more
--- of them, the later.
+SELECT t.*, coalesce(s.value->>'delivery', 'full') AS delivery, k.key,
+       '_gloss_in_' || row_number() OVER (ORDER BY t.schema_name, t.part, t.object_name) AS delivered
+FROM gloss_model.target t JOIN _gloss_reached r ON r.thing = t.producer
+LEFT JOIN _gloss_key k ON [k.schema_name, '', k.object_name] = t.target AND len(k.key) > 0
+LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = t.schema_name
+WHERE r.by_rows AND (s.value IS NULL OR t.schema_name IN (FROM _gloss_loaded)
+       OR (coalesce(s.value->>'delivery', 'full') <> 'append' AND t.producer IN (SELECT thing FROM _gloss_touched)));
+
+-- Stop at each table. Only its due producer can be a predecessor. Unknown inputs are
+-- considered after all other due tables, never before a potential input.
 CREATE OR REPLACE TEMP TABLE _gloss_build AS
-SELECT d.*, '_gloss_in_' || row_number() OVER (ORDER BY d.schema_name, d.part, d.object_name) AS delivered,
-       (SELECT count(*) FROM gloss.upstream(d.schema_name, d.object_name, of_part := d.part, of_kind := 'table') u
-        WHERE [u.schema_name, u.part, u.object_name] IN (SELECT target FROM _gloss_due)) AS after
-FROM _gloss_due d;
+WITH RECURSIVE inputs AS MATERIALIZED (
+  SELECT root, thing FROM gloss._lib.walk((SELECT list(producer) FROM _gloss_due), false, fills := false)
+  UNION ALL SELECT producer, producer FROM _gloss_due),
+uncertain AS (SELECT root FROM inputs JOIN gloss_model.issue USING (thing) WHERE state = 'unknown'),
+predecessors AS (
+  SELECT i.root, d.delivered AS needs FROM inputs i JOIN _gloss_due d ON d.destination = i.thing
+  UNION SELECT u.root, d.delivered FROM uncertain u, _gloss_due d WHERE u.root <> d.producer),
+steps AS MATERIALIZED (
+  SELECT d.*, coalesce((SELECT list(needs) FROM predecessors WHERE root = d.producer), []) AS prerequisites
+  FROM _gloss_due d),
+-- Each iteration emits one whole wave. What remains when nothing is ready is ambiguous,
+-- cyclic or downstream of a blocked table. The normal refusal path keeps its delivery whole.
+waves(done, batch, depth) AS (
+  SELECT []::VARCHAR[], []::VARCHAR[], 0
+  UNION ALL
+  SELECT list_concat(w.done, b.ready), b.ready, w.depth + 1
+  FROM waves w, LATERAL (
+    SELECT list(delivered) AS ready FROM steps s WHERE producers = 1 AND NOT list_contains(w.done, delivered)
+      AND list_has_all(w.done, s.prerequisites)) b
+  WHERE b.ready IS NOT NULL)
+SELECT s.* EXCLUDE (prerequisites), w.depth,
+       CASE WHEN producers > 1 THEN 'Multiple build views name this target: ' || gloss._lib.sql_name(target[1], target[2], target[3])
+            WHEN w.depth IS NULL THEN 'No safe load order: a dependency is cyclic, ambiguous or unresolved.' END AS problem
+FROM steps s LEFT JOIN (SELECT unnest(batch) AS delivered, depth FROM waves) w USING (delivered);

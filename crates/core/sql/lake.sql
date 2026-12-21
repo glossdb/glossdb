@@ -66,13 +66,24 @@ FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coale
       FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
 WHERE s <> '';
 
--- Whether a query, as the engine's parser has it, can name something of the lake: it names a table, or calls a function that is
--- not the engine's or one that takes a table's name as a string.
--- For lineage, skip bare file paths and local names (CTEs). The admission check still binds bare names.
-CREATE MACRO gloss._lib.names_any(tree, qualified_only := false) AS EXISTS (
-  FROM json_tree(tree) WHERE type = 'OBJECT'
-  AND ((value->>'type' = 'BASE_TABLE' AND (NOT qualified_only OR coalesce(value->>'schema_name', '') <> ''))
-    OR (value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function) OR lower(value->>'function_name') IN ('query', 'query_table')))));
+-- A macro or a string lookup may hide more inputs than the named tables. Bare names
+-- (including files and CTEs) still need the qualification check when admitting a view.
+CREATE MACRO gloss._lib.inputs(tree) AS (
+  SELECT CASE
+    WHEN bool_or(value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function)
+              OR lower(value->>'function_name') IN ('query', 'query_table'))) THEN 'indirect'
+    WHEN bool_or(value->>'type' = 'BASE_TABLE' AND coalesce(value->>'schema_name', '') <> '') THEN 'named'
+    WHEN bool_or(value->>'type' = 'BASE_TABLE') THEN 'bare' END
+  FROM json_tree(tree) WHERE type = 'OBJECT');
+
+-- Both the contract facts and the producer mapping use this history. A comment follows a
+-- rename by id and survives a replacement under the same name.
+CREATE VIEW gloss._lib.object_comments AS
+SELECT n.thing, t.begin_snapshot AS snapshot_id, t.value AS comment
+FROM __ducklake_metadata_lake.ducklake_tag t
+JOIN (SELECT object_id, arg_max(thing, begin_snapshot) AS thing FROM gloss._lib.named
+      WHERE schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1) n USING (object_id)
+WHERE t.key = 'comment';
 
 -- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.
 CREATE MACRO gloss._lib.asked(stated) AS
@@ -102,27 +113,31 @@ UNION ALL
 SELECT error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
 WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));
 
--- Everything that depends on a thing, through everything between, with the shortest distance (1: a direct read or
--- the table the view fills). Where a table and a macro share the name: of_kind := 'table macro'. For something in a
--- part: gloss.downstream('<schema>', '<name>', of_part := '_build'). A name the lake does not have has no `kind`.
-CREATE MACRO gloss.downstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
-WITH RECURSIVE d(thing, distance) USING KEY (thing) AS (
-  SELECT e.thing, 1 FROM gloss._lib.asked_for(of, of_part, of_object, of_kind := of_kind) a JOIN gloss_model.edge e ON e.needs = a.thing GROUP BY 1
+-- Shared shortest paths. Keep the root when scheduling several producers together. Only the
+-- public reads join back to the catalog for the spelling and the kind of each live object.
+CREATE MACRO gloss._lib.walk(roots, downstream, fills := true) AS TABLE
+WITH RECURSIVE arcs AS MATERIALIZED (
+  SELECT IF(downstream, needs, thing) AS src, IF(downstream, thing, needs) AS dst
+  FROM gloss_model.edge WHERE fills OR relationship = 'reads'),
+paths(root, thing, distance) USING KEY (root, thing) AS (
+  SELECT DISTINCT src, dst, 1 FROM arcs WHERE src IN (SELECT unnest(roots))
   UNION
-  SELECT e.thing, min(d.distance) + 1 FROM d JOIN gloss_model.edge e ON e.needs = d.thing
-  WHERE e.thing NOT IN (SELECT thing FROM recurring.d) GROUP BY 1)
-SELECT coalesce(o.schema_name, d.thing.schema_name) AS schema_name, coalesce(o.part, d.thing.part) AS part, coalesce(o.object_name, d.thing.object_name) AS object_name, o.kind, d.distance
+  SELECT p.root, a.dst, min(p.distance) + 1 FROM paths p JOIN arcs a ON a.src = p.thing
+  ANTI JOIN recurring.paths seen ON (seen.root, seen.thing) = (p.root, a.dst) GROUP BY p.root, a.dst)
+FROM paths;
+
+-- Start in every namespace that matches the name. A missing input retains its name and has no kind.
+CREATE MACRO gloss._lib.related(s, p, n, k, down) AS TABLE
+WITH starts AS (FROM gloss._lib.asked_for(s, p, n, of_kind := k)),
+d AS (SELECT thing, min(distance) AS distance FROM gloss._lib.walk((SELECT list(thing) FROM starts), down) GROUP BY thing)
+SELECT coalesce(o.schema_name, d.thing.schema_name) AS schema_name, coalesce(o.part, d.thing.part) AS part,
+       coalesce(o.object_name, d.thing.object_name) AS object_name, o.kind, d.distance
 FROM d LEFT JOIN gloss._lib.here o USING (thing);
 
--- Everything a thing depends on, the same way: down to the views that read a source's files.
+CREATE MACRO gloss.downstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
+FROM gloss._lib.related(of, of_part, of_object, of_kind, true);
 CREATE MACRO gloss.upstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
-WITH RECURSIVE u(thing, distance) USING KEY (thing) AS (
-  SELECT e.needs, 1 FROM gloss._lib.asked_for(of, of_part, of_object, of_kind := of_kind) a JOIN gloss_model.edge e ON e.thing = a.thing GROUP BY 1
-  UNION
-  SELECT e.needs, min(u.distance) + 1 FROM u JOIN gloss_model.edge e ON e.thing = u.thing
-  WHERE e.needs NOT IN (SELECT thing FROM recurring.u) GROUP BY 1)
-SELECT coalesce(o.schema_name, u.thing.schema_name) AS schema_name, coalesce(o.part, u.thing.part) AS part, coalesce(o.object_name, u.thing.object_name) AS object_name, o.kind, u.distance
-FROM u LEFT JOIN gloss._lib.here o USING (thing);
+FROM gloss._lib.related(of, of_part, of_object, of_kind, false);
 
 -- The rows of one table of a schema's metadata (`<schema>._gloss.<table>`) as they stand, each with the snapshot
 -- that wrote it and its place among the rows written. The schema is named first, and only its table is read.

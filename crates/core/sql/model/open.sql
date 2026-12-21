@@ -7,10 +7,17 @@ ATTACH ':memory:' AS gloss_model;
 CREATE TABLE gloss_model.at (snapshot_id BIGINT, schema_version BIGINT);
 -- the names of the engine's own functions: what is called by another name is a macro of the lake
 CREATE TABLE gloss_model.function AS SELECT DISTINCT lower(function_name) AS name FROM duckdb_functions() WHERE database_name = 'system';
--- Evidence comes from the parsed text, a build target or a bound scan missing from the text graph.
--- Who depends on whom: `thing` reads `needs`, or `thing` is filled by `needs` (lake.sql, the graph)
-CREATE TABLE gloss_model.edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), relationship VARCHAR, evidence VARCHAR,
-                               needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR));
+-- One object graph. A target also carries the original spelling for the first load and the
+-- catalog spelling thereafter. Scheduling, key inheritance and results read the same mapping.
+CREATE TABLE gloss_model.reads (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
+                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), evidence VARCHAR);
+CREATE TABLE gloss_model.target (schema_name VARCHAR, part VARCHAR, object_name VARCHAR,
+                                 producer STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
+                                 destination STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
+                                 target VARCHAR[], producers BIGINT, target_since BIGINT);
+CREATE VIEW gloss_model.edge AS
+SELECT thing, 'reads' AS relationship, evidence, needs FROM gloss_model.reads
+UNION ALL SELECT destination, 'filled by', 'target', producer FROM gloss_model.target;
 -- per view, its columns as the engine binds it. A view the engine does not accept has none.
 CREATE TABLE gloss_model.column (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                  column_order BIGINT, column_name VARCHAR, column_type VARCHAR);

@@ -16,23 +16,23 @@ INSERT INTO gloss_model.issue
 SELECT thing, issue.state, issue.reason FROM _gloss_read WHERE issue IS NOT NULL;
 -- Keep a missing input as a repair hint only while the same view is broken. sync.sql already
 -- removed edges owned by definitions that were replaced or dropped.
-DELETE FROM gloss_model.edge WHERE evidence = 'plan' AND thing IN (
+DELETE FROM gloss_model.reads WHERE evidence = 'plan' AND thing IN (
   SELECT thing FROM _gloss_read WHERE issue.state IS DISTINCT FROM 'broken');
-INSERT INTO gloss_model.edge
+INSERT INTO gloss_model.reads
 WITH RECURSIVE candidate AS MATERIALIZED (
   SELECT * FROM (SELECT thing, gloss._lib.thing(n[1], IF(len(n) = 3, n[2], ''), n[-1], 'table') AS needs
                  FROM (SELECT thing, unnest(scans) AS n FROM _gloss_read))
   WHERE thing <> needs
-  EXCEPT SELECT thing, needs FROM gloss_model.edge WHERE relationship = 'reads'
+  EXCEPT SELECT thing, needs FROM gloss_model.reads
 ),
 -- Macros expand in the plan. A scan reachable via explicit reads already has a path and keeps that distance.
 covered(thing, needs) AS (
-  SELECT e.thing, e.needs FROM gloss_model.edge e
+  SELECT e.thing, e.needs FROM gloss_model.reads e
   WHERE e.evidence = 'text' AND e.thing IN (SELECT thing FROM candidate)
   UNION
-  SELECT c.thing, e.needs FROM covered c JOIN gloss_model.edge e ON c.needs = e.thing WHERE e.evidence = 'text'
+  SELECT c.thing, e.needs FROM covered c JOIN gloss_model.reads e ON c.needs = e.thing WHERE e.evidence = 'text'
 )
-SELECT thing, 'reads', 'plan', needs FROM candidate ANTI JOIN covered USING (thing, needs);
+SELECT thing, needs, 'plan' FROM candidate ANTI JOIN covered USING (thing, needs);
 INSERT INTO gloss_model.column_edge
 SELECT e.thing, coalesce(c.column_name, ''), IF(e.position IS NULL, 'rows', 'value'),
        coalesce(e.needs, e.thing), e.in_column

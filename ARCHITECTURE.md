@@ -36,7 +36,7 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | Event | What the server does after the call |
 |---|---|
 | A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added; a `full` delivery without a column of the table fails. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
-| An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
+| An agent changes a build view of a source | A full or patch source reloads the table. An append source waits for the next load request. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
 | Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. |
 | A table is loaded | Runs every check of its schema and returns the results, also when no row changed: a check that reads the delivered file beside the table has no table whose rows changed (21 December, #364). |
@@ -46,7 +46,7 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | Any other metadata is recorded | Reads nothing for the result. |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | Inside the call, right after DuckDB created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it. |
 | A view is created or replaced | Inside the call, right after DuckDB ran the statement: if the view's query can reference an object of the lake, the server binds the query once more on its own. This finds a name without a schema and a view that reads itself. After the commit the server reads the view into its model (its columns and the lineage of each). |
-| A question or a decision is recorded | Nothing. |
+| A question, decision, remark or schema comment is recorded | Only explicit readers of that metadata receive a row event. Server outcomes never start another round. |
 | Somebody wants the current state | Queries the view: the output's view, the check, or the row view. |
 | `gloss.checks` or `gloss.contract` is read | Runs each check of the schema that has no result at the current snapshot and keeps the results in memory. |
 
@@ -55,18 +55,22 @@ call's snapshot names the tables and views that were created, dropped, redefined
 the server's dependency model this gives the sources and outputs the call affects: those it changed and those of
 the dependent views. Their metadata is read once, each schema by name. From this the server derives:
 
-- The tables to load, ordered so that a table is loaded after the tables its build view reads. A table of a source
-  is loaded when a load was requested or when its build view was created or its text changed. A table of an output
-  is loaded when its build view was created or reads something the call affected. A view that has metadata and no
-  table yet counts as created.
-- The row views to write: for each table that has none, or whose rules now produce another text.
+- A load request starts the source's builds. Full and patch sources also load a changed producer.
+  A contract builds its table when the producer receives a row change. Changing the target starts the
+  new build even when that table already exists. Changing only its description leaves the table alone.
+- The server writes missing row views and replaces those whose rules produce different SQL.
 
-The tables are written in one transaction and the row views in a second. A DuckDB error ends a transaction. So
-when DuckDB rejects a step, the steps before it run once more and are committed, and the work continues after the
-rejected step: a step runs at most twice. With a rejected table, the other tables of its source or output are not
-committed either. Everything that was rejected is stored in one snapshot at the end, each as the result of that
-object, with the DuckDB error. A rejected row view is tried again after each call that affects its source or
-output. When DuckDB accepts it, that is stored as its outcome.
+For each due build, `plan/build.sql` follows reads through views and macros to the input tables.
+An input with a due producer must be filled first. Each round takes all builds whose predecessors
+have run, in a stable order. A build with unknown inputs waits for every other due producer. Two
+producers claiming one table, a cycle or unresolved ordering blocks the affected delivery and appears
+in `failed_after_call`. No arbitrary order is used to break a tie between dependencies.
+
+The tables are written in one transaction and the row views in a second. A refusal rolls back the
+attempt. The server excludes that step and, for a load, every other step in its delivery. It retries
+the remaining steps from the beginning, then records the refusals. A rejected row view is tried again
+on a later call that affects its schema. A successful retry clears its refusal. The answer follows
+the changes that actually committed, without assuming every planned table changed.
 
 Nothing looks for work that a call did not cause: there is no record of runs and no pass that checks whether
 something is current. The metadata of a source that the call does not affect is not read.
@@ -150,8 +154,8 @@ it did not follow, and it needed threads with 256 MiB of stack.
 `gloss.column_lineage('<schema>', '<view>')` follows the columns of a view back to the columns of tables, through
 all views between them and across schemas. It returns value sources and row-determining columns separately.
 `gloss.column_impact('<schema>', '<table>', '<column>')` is the same in the other direction. Both are recursive
-queries over the column edges of the model, restricted to the objects on the path (`gloss.upstream` and
-`gloss.downstream` return these).
+queries over the model's column edges. The object graph narrows the search. Impact also reports every
+view whose inputs remain unknown, since the graph cannot rule it out.
 
 ### Metadata and the dependency graph
 
@@ -207,10 +211,14 @@ loadable extension.
 attached to DuckDB and visible to every connection. It contains the names of DuckDB's functions and these tables
 keyed by node:
 
-- `edge`: the edges described above.
+- `reads` holds parsed and supplemental bound inputs. `target` resolves each producer's latest table
+  comment once. The same mapping supplies scheduling, inherited keys, load outcomes and table lineage.
+  The mapping records when the target last changed, so an earlier load cannot appear on a new target.
+  `edge` is a view over both. `gloss._lib.walk` follows canonical keys in either direction, with a
+  shortest distance per root. `gloss._lib.reached` propagates the event flags for planning and reporting.
 - `column`: the columns of each view with their types, as DuckDB binds the view.
 - `column_edge`: for each column of a view, the columns its value is computed from, and the row-determining
-  columns, with `*` for each table or view whose rows the view reads.
+  columns. Row membership and a column literally named `*` are distinct until public display.
 - `issue` records broken bindings, partial lineage where scans are known, and unknown inputs when no
   usable plan exists. A failed column analysis still leaves the resolved scans available to the scheduler.
 - `gone`: the columns that a view references and a table no longer has.
@@ -232,7 +240,8 @@ edges. Each changed definition is itself a starting point, so a new outgoing rea
 the set. A broken view retains earlier plan inputs for repair until replacement. On definition changes the
 server retries broken and unknown views, including those whose missing name was unavailable at startup.
 A view with unknown inputs is reconsidered on data changes and appears as `not read` in inverse impact.
-File-only reads still end at the view. The schema's delivery policy continues to control source loads.
+A restored table can be empty. Its return still refreshes consumers even after a restart.
+File-only reads end at the view. The schema's delivery policy continues to control source loads.
 
 The model is written in a transaction of its own because DuckDB allows one transaction to write to one database.
 Each read transaction compares the lake's definition version with the published version. A mismatch returns

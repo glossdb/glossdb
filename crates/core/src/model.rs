@@ -45,10 +45,17 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
         .eviction_policy(EvictionPolicy::lru())
         .build();
     s.function("gloss_check", deadline, move |beside, asked| {
-        let due: Vec<&Asked> = (asked.iter().collect::<HashSet<_>>().into_iter())
-            .filter(|a| !kept.contains_key(*a))
-            .collect();
-        let mut found: HashMap<&Asked, Found> = HashMap::new();
+        // Keep hits for the entire batch. A concurrent eviction while the misses run
+        // must never turn an existing result into a null count without an error.
+        let mut found = HashMap::new();
+        let mut due = Vec::new();
+        for a in asked.iter().collect::<HashSet<_>>() {
+            if let Some(hit) = kept.get(a) {
+                found.insert(a, hit);
+            } else {
+                due.push(a);
+            }
+        }
         if !due.is_empty() {
             let ran = side_by_side(&beside()?, "lake", &due, |s, a| {
                 let run = format!(
@@ -78,18 +85,15 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
                 return Err(stopped);
             }
         }
-        Ok(asked
+        asked
             .iter()
             .map(|a| {
-                let none = || Found {
-                    rows_found: None,
-                    error: None,
-                };
-                (found.get(a).cloned())
-                    .or_else(|| kept.get(a))
-                    .unwrap_or_else(none)
+                found
+                    .get(a)
+                    .cloned()
+                    .ok_or_else(|| Error::new(Code::Internal, "Missing check result"))
             })
-            .collect())
+            .collect()
     })
 }
 
@@ -101,9 +105,19 @@ struct Thing {
     stands_as: String,
     /// None: it is gone.
     kind: Option<String>,
-    /// A view's text, where it can name something of the lake; the statement that makes a macro.
+    inputs: Option<Inputs>,
+    /// A view's text or the statement that makes a macro.
     query: Option<String>,
 }
+/// What the parser can tell us before binding (gloss._lib.inputs).
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Inputs {
+    Indirect,
+    Named,
+    Bare,
+}
+
 impl Thing {
     fn is_macro(&self) -> bool {
         self.stands_as.ends_with("macro")
@@ -234,9 +248,11 @@ fn read_again(s: &Session) -> Result<(), Error> {
                 .filter(|_| is_view(thing))
                 .unwrap_or_default(),
             // where the engine does not accept the view, its words are why it is not followed
-            analysis: match &thing.query {
-                Some(query) => lineage(s, query, columns.as_ref().map(Vec::len))?,
-                None => Analysis::default(),
+            analysis: match (&thing.query, thing.inputs) {
+                (Some(query), inputs) if inputs.is_some() || columns.is_none() => {
+                    lineage(s, query, columns.as_ref().map(Vec::len), inputs)?
+                }
+                _ => Analysis::default(),
             },
             gone: Vec::new(),
         })
@@ -374,7 +390,12 @@ fn planned(s: &Session, query: &str) -> Result<Plan, Error> {
 
 /// The lineage of a view's text, over the stand-ins. A stand-in has the columns and not what DuckLake gives each row beside them
 /// (`snapshot_id`): a text that names one is planned on the lake itself.
-fn lineage(s: &Session, query: &str, columns: Option<usize>) -> Result<Analysis, Error> {
+fn lineage(
+    s: &Session,
+    query: &str,
+    columns: Option<usize>,
+    inputs: Option<Inputs>,
+) -> Result<Analysis, Error> {
     let mut plan = planned(s, query)?;
     if plan.refused() {
         s.run("USE lake", &[])?;
@@ -385,10 +406,13 @@ fn lineage(s: &Session, query: &str, columns: Option<usize>) -> Result<Analysis,
     let analysis = match plan::read(&plan.plan) {
         Ok(analysis) => analysis,
         Err(reason) => {
-            let state = if columns.is_none() {
-                Resolution::Broken
-            } else {
-                Resolution::Unknown
+            let state = match inputs {
+                _ if columns.is_none() => Resolution::Broken,
+                // DuckDB bound the view but could not serialize its file scan. A macro or
+                // query_table can hide more inputs. A plain file or CTE is a local leaf.
+                Some(Inputs::Bare) if plan.error.is_some() && !plan.refused() => return Ok(result),
+                Some(Inputs::Named) => Resolution::Partial,
+                _ => Resolution::Unknown,
             };
             result.issue = Some(Issue { state, reason });
             return Ok(result);

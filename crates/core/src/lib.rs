@@ -473,7 +473,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     }
     s.script(sql!("plan/build"))?;
     let builds = s.read::<Step>(
-        "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY after, delivered",
+        "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY depth NULLS FIRST, delivered",
         &[],
     )?;
     let mut refused = Vec::new();
@@ -748,4 +748,31 @@ impl Lake {
     pub async fn close(&self) {
         self.db.close().await;
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn reads_wait_for_publication_of_a_changed_definition()
+-> Result<(), Box<dyn std::error::Error>> {
+    use glossdb_engine::{Caller, start};
+    use std::time::Duration;
+    let dir = tempfile::tempdir()?;
+    let lake = Lake::open(
+        &start::workspace(dir.path()),
+        Limits {
+            connections: 3,
+            wait: Duration::from_secs(5),
+            deadline: Duration::from_secs(30),
+            answer_chars: 10000,
+        },
+    )?;
+    // Stop exactly between the two commits without a timing-dependent concurrent test.
+    lake.db
+        .write(|s| s.run("CREATE SCHEMA changed", &[]))
+        .await?;
+    let query = "FROM gloss.columns";
+    assert!(matches!(lake.read(Caller::new(), query).await, Err(e) if e.code == Code::Busy));
+    lake.db.write(model::sync).await?;
+    lake.read(Caller::new(), query).await?;
+    Ok(())
 }

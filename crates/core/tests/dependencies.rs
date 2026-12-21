@@ -279,8 +279,209 @@ async fn an_unserializable_indirect_input_is_reported_and_reconsidered() {
         ),
     )
     .await;
-    let impact=l.rows("SELECT basis FROM gloss.column_impact('s','t','i') WHERE object_name='v' AND part='_build'").await;
+    let impact = l.rows(
+            "SELECT basis FROM gloss.column_impact('s','t','i') WHERE object_name='v' AND part='_build'",
+        ).await;
     assert_eq!(impact[0]["basis"], "not read");
     put(&l, "INSERT INTO s.t VALUES(7)").await;
     assert_eq!(l.rows("FROM o.v").await.len(), 1);
+}
+
+#[tokio::test]
+async fn cycles_refuse_the_delivery_without_blocking_an_independent_source() {
+    let l = lake();
+    put(
+        &l,
+        "CREATE SCHEMA a; CREATE SCHEMA a._build; CREATE SCHEMA b; CREATE SCHEMA b._build;
+        CREATE TABLE a.x AS SELECT 1 AS i; CREATE TABLE a.y AS SELECT 2 AS i",
+    )
+    .await;
+    let a = l.write("agent:a", "cycle", r#"
+        CREATE VIEW a._build.x AS FROM a.y; COMMENT ON VIEW a._build.x IS '{"table":["a","x"]}';
+        CREATE VIEW a._build.y AS FROM a.x; COMMENT ON VIEW a._build.y IS '{"table":["a","y"]}';
+        CREATE VIEW a._build.z AS SELECT 3 AS i; COMMENT ON VIEW a._build.z IS '{"table":["a","z"]}';
+        CREATE VIEW b._build.z AS SELECT 4 AS i; COMMENT ON VIEW b._build.z IS '{"table":["b","z"]}'"#).await.unwrap();
+    assert_eq!(a.failed_after_call.len(), 3, "{a:?}");
+    assert_eq!(l.rows("FROM a.x").await[0]["i"], 1);
+    assert_eq!(l.rows("FROM a.y").await[0]["i"], 2);
+    assert!(l.read("FROM a.z").await.is_err());
+    assert_eq!(l.rows("FROM b.z").await[0]["i"], 4);
+}
+
+#[tokio::test]
+async fn ambiguous_producers_are_refused_until_retargeted() {
+    let l = lake();
+    let a = l.write(
+        "agent:a",
+        "two producers",
+        r#"CREATE SCHEMA s; CREATE SCHEMA s._build;
+      CREATE VIEW s._build.a AS SELECT 1 AS i; COMMENT ON VIEW s._build.a IS '{"table":["s","T"]}';
+      CREATE VIEW s._build.b AS SELECT 2 AS i; COMMENT ON VIEW s._build.b IS '{"table":["s","t"]}'"#).await.unwrap();
+    assert_eq!(a.failed_after_call.len(), 2, "{a:?}");
+    assert!(l.read("FROM s.t").await.is_err());
+    put(
+        &l,
+        r#"COMMENT ON VIEW s._build.b IS '{"table":["s","Other"],"key":["i"]}';
+       INSERT INTO s._gloss.load VALUES ('retry')"#,
+    )
+    .await;
+    assert_eq!(l.rows("FROM s.t").await[0]["i"], 1);
+    assert_eq!(l.rows("FROM s.other").await[0]["i"], 2);
+    let key = l.rows("SELECT object_name FROM gloss._lib.keys('s')").await;
+    assert_eq!(key.len(), 1);
+    assert_eq!(key[0]["object_name"], "Other");
+    let producer = l.rows("FROM gloss.upstream('s','other')").await;
+    assert_eq!(producer.len(), 1);
+    assert_eq!(producer[0]["object_name"], "b");
+    let row = l.rows(
+        "SELECT result FROM gloss.contract('s') WHERE object_name='Other' AND part='' AND column_name=''",
+    ).await;
+    assert_eq!(row[0]["result"]["rows_delivered"], 1);
+}
+
+#[tokio::test]
+async fn authored_metadata_reaches_only_explicit_readers() {
+    let l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
+        CREATE VIEW o._build.v AS SELECT count(*) AS n FROM s._gloss.question;
+        COMMENT ON VIEW o._build.v IS '{"table":["o","v"]}'"#,
+    )
+    .await;
+    assert_eq!(l.rows("FROM o.v").await[0]["n"], 0);
+    put(
+        &l,
+        "INSERT INTO s._gloss.question (question_id, question) VALUES ('q', 'Why?')",
+    )
+    .await;
+    assert_eq!(l.rows("FROM o.v").await[0]["n"], 1);
+}
+
+#[tokio::test]
+async fn retargeting_to_an_existing_table_moves_the_dependency_and_the_key() {
+    let l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE TABLE s."New.Name"(i INT);
+        CREATE VIEW s._build.v AS SELECT 42 AS i;
+        COMMENT ON VIEW s._build.v IS '{"table":["s","old"],"key":["i"]}'"#,
+    )
+    .await;
+    put(
+        &l,
+        r#"COMMENT ON VIEW s._build.v IS '{"table":["S","new.name"],"key":["i"]}'"#,
+    )
+    .await;
+    assert_eq!(l.rows(r#"FROM s."New.Name""#).await[0]["i"], 42);
+    assert!(l.rows("FROM gloss.upstream('s','old')").await.is_empty());
+    let targets = l
+        .rows("FROM gloss.downstream('s','v',of_part := '_build') WHERE part=''")
+        .await;
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["object_name"], "New.Name");
+    let rows = l
+        .rows("SELECT object_name FROM gloss.contract('s') WHERE part='' AND result IS NOT NULL")
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["object_name"], "New.Name");
+    assert_eq!(
+        l.rows("FROM gloss._lib.keys('s')").await[0]["object_name"],
+        "New.Name"
+    );
+}
+
+#[tokio::test]
+async fn repairing_a_missing_input_with_an_empty_table_refreshes_all_observers() {
+    let mut l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build; CREATE SCHEMA o._checks;
+        CREATE TABLE s.t AS SELECT 42 AS i;
+        CREATE MACRO s.lookup(n) AS TABLE FROM query_table(n);
+        CREATE VIEW o._build.v AS SELECT i FROM s.lookup('s.t');
+        COMMENT ON VIEW o._build.v IS '{"table":["o","v"]}'"#,
+    )
+    .await;
+    put(
+        &l,
+        "CREATE VIEW o._checks.bad AS FROM o.v; CREATE SCHEMA s._checks; CREATE VIEW s._checks.control AS SELECT 1",
+    )
+    .await;
+    assert_eq!(l.rows("FROM o.v").await.len(), 1);
+    put(&l, "DROP TABLE s.t").await;
+    let start = glossdb_engine::start::workspace(l.dir.path());
+    drop(l.lake);
+    l.lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
+    let a = put(&l, "CREATE TABLE s.t(i INT)").await;
+    assert_eq!(l.rows("FROM o.v").await, l.rows("FROM o._build.v").await);
+    assert_eq!(a.state_after_call.checks.len(), 1, "{a:?}");
+    assert_eq!(a.state_after_call.checks[0]["check"], "o._checks.bad");
+    assert_eq!(a.state_after_call.checks[0]["rows_found"], 0);
+    let check = l
+        .rows("SELECT rows_found FROM gloss.checks('o') WHERE object_name='bad'")
+        .await;
+    assert_eq!(check[0]["rows_found"], 0);
+    for query in [
+        "FROM gloss.column_lineage('o','v') WHERE in_schema='s' AND in_column='i'",
+        "FROM gloss.column_impact('s','t','i') WHERE object_name='v' AND part=''",
+        "FROM gloss.upstream('o','v') WHERE object_name='t'",
+        "FROM gloss.downstream('s','t') WHERE object_name='v' AND part=''",
+    ] {
+        assert_eq!(l.rows(query).await.len(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn independent_file_lookups_with_known_tables_do_not_block_each_other() {
+    let l = lake();
+    let file = l.file("f.csv", "x\n1\n");
+    put(
+        &l,
+        &format!(
+            r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
+        CREATE TABLE s.t(i INT);
+        CREATE VIEW o._build.a AS SELECT i FROM s.t, read_csv('{file}');
+        COMMENT ON VIEW o._build.a IS '{{"table":["o","a"]}}';
+        CREATE VIEW o._build.b AS SELECT i FROM s.t, read_csv('{file}');
+        COMMENT ON VIEW o._build.b IS '{{"table":["o","b"]}}'"#
+        ),
+    )
+    .await;
+    put(&l, "INSERT INTO s.t VALUES (5)").await;
+    assert_eq!(l.rows("FROM o.a").await, l.rows("FROM o.b").await);
+    assert_eq!(l.rows("FROM o.a").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_file_path_is_an_external_input_even_with_a_local_cte() {
+    let l = lake();
+    let file = l.file("file.csv", "i\n1\n");
+    put(
+        &l,
+        &format!(
+            "CREATE SCHEMA s; CREATE VIEW s.v AS WITH local_data AS (FROM '{file}') FROM local_data"
+        ),
+    )
+    .await;
+    let lineage = l.rows("FROM gloss.column_lineage('s','v')").await;
+    assert_eq!(lineage.len(), 1);
+    assert_eq!(lineage[0]["basis"], "value", "{lineage:?}");
+    assert!(lineage[0]["in_column"].is_null());
+}
+
+#[tokio::test]
+async fn repairing_a_column_can_change_values_without_inserting_a_row() {
+    let l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
+        CREATE TABLE s.t AS SELECT 1 AS i, 2 AS j;
+        CREATE VIEW o._build.v AS SELECT i FROM s.t;
+        COMMENT ON VIEW o._build.v IS '{"table":["o","v"]}'"#,
+    )
+    .await;
+    put(&l, "ALTER TABLE s.t DROP COLUMN i").await;
+    put(&l, "ALTER TABLE s.t ADD COLUMN i INT DEFAULT 7").await;
+    assert_eq!(l.rows("FROM o.v").await, l.rows("FROM o._build.v").await);
 }
