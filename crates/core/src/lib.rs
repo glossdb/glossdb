@@ -22,7 +22,7 @@ pub const OWN: &str = "gloss";
 
 /// Open the lake. A new lake gets the server's own vocabulary, views and macros. `init`: the statements the
 /// engine starts with; they attach the lake.
-pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
+fn open(init: &str, limits: Limits) -> Result<Db, Error> {
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
@@ -37,7 +37,7 @@ pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
             fill: &fill,
             memory: sql!("model/open"),
             ready: &|s| {
-                model::sync(s, &mark.model)?;
+                model::sync(s)?;
                 model::check_all(s)
             },
         },
@@ -183,19 +183,15 @@ struct Snapshot {
 
 /// What the process counts between calls: the rows the server wrote since the inlined rows of our tables last
 /// went to files.
-pub struct Mark {
+struct Mark {
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
-    /// Held while the server's model is brought up to the lake: the model is the process's own, and two calls
-    /// that find it behind at the same moment would both write it.
-    model: std::sync::Mutex<()>,
 }
 impl Mark {
     pub fn new(flush_at: usize) -> Self {
         Mark {
             written: 0.into(),
             flush_at,
-            model: std::sync::Mutex::new(()),
         }
     }
 }
@@ -296,7 +292,7 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
 /// The server's work after a committed call, and the state of what the call changed.
 fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Error> {
     let t = std::time::Instant::now();
-    model::sync(s, &mark.model)?;
+    model::sync(s)?;
     s.set("since", &since)?;
     let mut state = State::default();
     let worked = work(s, mark)?;
@@ -522,7 +518,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         Ok(rows)
     })?;
     // a table that came is in the model before its row view is written
-    model::sync(s, &mark.model)?;
+    model::sync(s)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
     wrote += each_or_its_refusal(s, &views, &mut refused, &|_, _| false, &|view| {
         s.run(&view.run, &[])
@@ -551,7 +547,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         .collect();
     store_outcomes(s, "Record failed loads and row views", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
-        model::sync(s, &mark.model)?;
+        model::sync(s)?;
         s.set("planned", &false)?;
         s.script(sql!("plan/touched"))?;
     }
@@ -763,7 +759,7 @@ impl Lake {
     pub fn open(init: &str, limits: Limits) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {
-            db: open(init, limits, &mark)?,
+            db: open(init, limits)?,
             mark,
             calls: 0.into(),
         })

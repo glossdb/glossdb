@@ -1,5 +1,5 @@
 //! The process: one DuckDB instance on the lake, a connection per call on
-//! tokio's blocking pool, one write permit and N read permits with a bounded
+//! tokio's blocking pool, one write at a time beside N reads, each with a bounded
 //! wait, and one place that ends a call (deadline, caller gone, shutdown).
 //! Reads are typed: a row becomes a struct by column name, or an error.
 
@@ -16,14 +16,13 @@ use serde::de::DeserializeOwned;
 use serde::ser::{Error as _, Serialize, Serializer};
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod error;
 pub mod start;
 
-pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
 pub use error::{Code, Error};
 use start::text;
@@ -314,8 +313,7 @@ pub struct Db {
     pub limits: Limits,
     pub shutdown: CancellationToken,
     tasks: TaskTracker,
-    /// Told after every commit of this process: what wakes the loop that brings contracts up to date.
-    pub committed: Arc<Notify>,
+    writer: Arc<Semaphore>,
 }
 
 /// Stops a call from outside its thread: no further statement starts, a running one is interrupted.
@@ -379,7 +377,7 @@ impl Db {
             limits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
-            committed: Arc::new(Notify::new()),
+            writer: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -393,19 +391,25 @@ impl Db {
         pieces.collect()
     }
 
-    /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran.
-    async fn turn(&self) -> Result<OwnedSemaphorePermit, Error> {
-        if self.shutdown.is_cancelled() {
-            return Err(Error::new(Code::Busy, "The server is shutting down."));
-        }
-        match tokio::time::timeout(
-            self.limits.wait,
-            Arc::clone(&self.connections).acquire_owned(),
-        )
-        .await
-        {
-            Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err(Error::new(Code::Busy, "The server is shutting down.")),
+    /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran. A write also takes the
+    /// one write permit first: a write reads the snapshots before and after its own commit, and no other write may
+    /// commit between them.
+    async fn turn(
+        &self,
+        write: bool,
+    ) -> Result<(Option<OwnedSemaphorePermit>, OwnedSemaphorePermit), Error> {
+        let admit = async {
+            let writer = if write {
+                Some(self.writer.clone().acquire_owned().await?)
+            } else {
+                None
+            };
+            let slot = self.connections.clone().acquire_owned().await?;
+            Ok::<_, tokio::sync::AcquireError>((writer, slot))
+        };
+        match tokio::time::timeout(self.limits.wait, admit).await {
+            Ok(Ok(permits)) if !self.shutdown.is_cancelled() => Ok(permits),
+            Ok(_) => Err(Error::new(Code::Busy, "The server is shutting down.")),
             Err(_) => Err(Error::new(
                 Code::Busy,
                 "No connection became available within the wait time. Send the call again.",
@@ -416,7 +420,7 @@ impl Db {
     /// The one place a call meets the engine, and the one place it is ended.
     async fn run<R, F>(
         &self,
-        permit: OwnedSemaphorePermit,
+        permit: (Option<OwnedSemaphorePermit>, OwnedSemaphorePermit),
         caller: CancellationToken,
         work: F,
     ) -> Result<R, Error>
@@ -458,7 +462,7 @@ impl Db {
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn().await?;
+        let permit = self.turn(false).await?;
         self.tasks
             .track_future(self.run(permit, caller, work))
             .await
@@ -470,21 +474,20 @@ impl Db {
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn().await?;
+        let permit = self.turn(true).await?;
         let db = self.clone();
         let task = self
             .tasks
             .spawn(async move { db.run(permit, CancellationToken::new(), work).await });
-        let done = task
-            .await
-            .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-        self.committed.notify_one();
-        done
+        task.await
+            .map_err(|e| Error::new(Code::Internal, e.to_string()))?
     }
 
     /// Take on no further call, stop those that run, and wait for them.
     pub async fn close(&self) {
         self.shutdown.cancel();
+        self.writer.close();
+        self.connections.close();
         self.tasks.close();
         self.tasks.wait().await;
     }

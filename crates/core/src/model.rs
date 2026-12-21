@@ -4,7 +4,6 @@
 //! its lineage from the engine's plan of its text over the stand-ins (`gloss_shape`, `model/open.sql`).
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glossdb_engine::{Code, Error, Session};
@@ -110,8 +109,7 @@ struct Edge {
 /// which fills it, and after each commit of a writing call, before the server reads on. The engine lets one transaction
 /// write one database: the model is written in one of its own, which a reader sees whole or not at all; the
 /// stand-ins are the server's alone. A lake changed from outside this process is not looked for.
-pub fn sync(s: &Session, one_at_a_time: &Mutex<()>) -> Result<(), Error> {
-    let _held = one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
+pub fn sync(s: &Session) -> Result<(), Error> {
     let Some(moved) = s.read::<Moved>(sql!("model/moved"), &[])?.pop() else {
         return Ok(());
     };
