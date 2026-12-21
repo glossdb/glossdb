@@ -120,8 +120,8 @@ n AS (SELECT side, col, count(*) AS n, count(*) FILTER (v IS NULL) / count(*) AS
       FROM u GROUP BY ALL),
 few AS (SELECT col FROM n JOIN ty USING (col) WHERE NOT ty.amount AND NOT ty.date GROUP BY 1 HAVING max(vals) <= 30 AND bool_or(side = 'came')),
 sh AS (SELECT side, col, v, count(*) / any_value(n.n) AS share FROM u JOIN n USING (side, col) SEMI JOIN few USING (col) WHERE v IS NOT NULL GROUP BY ALL),
-ab AS (SELECT col, a.n AS came, a.empty AS a_empty, b.empty AS b_empty, a.typical AS a_typical, b.typical AS b_typical, a.lowest AS a_lowest, b.lowest AS b_lowest,
-              a.highest AS a_highest, b.highest AS b_highest, a.first AS a_first, b.first AS b_first, a.last AS a_last, b.last AS b_last, a.vals AS a_vals,
+ab AS (SELECT col, a.empty AS a_empty, b.empty AS b_empty, a.typical AS a_typical, b.typical AS b_typical, a.lowest AS a_lowest, b.lowest AS b_lowest,
+              a.highest AS a_highest, b.highest AS b_highest, a.first AS a_first, b.first AS b_first, a.last AS a_last, b.last AS b_last,
               ty.date, (ty.amount OR ty.number) AND NOT ty.code AS sized
        FROM (FROM n WHERE side = 'came') a JOIN (FROM n WHERE side = 'stood') b USING (col) JOIN ty USING (col)),
 lines AS (

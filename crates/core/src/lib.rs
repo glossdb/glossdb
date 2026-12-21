@@ -59,7 +59,7 @@ fn generated(s: &Session, file: &str) -> Result<usize, Error> {
 
 /// One statement of a caller, and what the engine's parser calls it: a transaction statement, a statement that
 /// creates something.
-pub struct Statement {
+struct Statement {
     pub text: String,
     pub transaction: bool,
     pub creates: bool,
@@ -108,7 +108,6 @@ fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
     match (made.kind.as_str(), &made.query) {
         ("schema", _) => {
             s.set("schema_name", &made.name.as_str())?;
-            s.run(sql!("metadata/named"), &[])?;
             generated(s, sql!("metadata/parts")).map(|_| ())
         }
         ("view", Some(query)) => {
@@ -135,7 +134,7 @@ fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
     }
 }
 
-pub struct Call {
+struct Call {
     pub actor: String,
     pub reason: String,
     pub id: String,
@@ -154,8 +153,6 @@ pub struct Answer {
     /// What the server could not do after the call: a load the engine stopped or that had nothing to read, a row view
     /// it refused.
     pub failed_after_call: Vec<Row>,
-    /// Milliseconds: the caller's transaction, and the server's work after it with the answer.
-    pub ms: (f64, f64),
 }
 #[derive(Debug, Default)]
 pub struct State {
@@ -432,7 +429,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
 }
 
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
-    let start = std::time::Instant::now();
     let before = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
     let done = or_rolled_back(s, transact(s, c));
     // a call that changed nothing commits no snapshot
@@ -451,7 +447,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             return Err(stopped);
         }
     };
-    let ms_call = start.elapsed().as_secs_f64() * 1000.0;
     // from here the call is committed, whatever becomes of the server's work after it: that is answered as
     // what could not be done
     let (state, failed) = if now == before {
@@ -469,7 +464,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             (State::default(), vec![failed.collect()])
         })
     };
-    let ms_after = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
     Ok(Answer {
         snapshot_id: (now != before).then_some(now),
         rows_changed: rows
@@ -485,7 +479,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             .collect(),
         state_after_call: state,
         failed_after_call: failed,
-        ms: (ms_call, ms_after),
     })
 }
 
@@ -645,7 +638,7 @@ fn note(start: std::time::Instant, what: &str) {
 
 /// A writing call: the caller's statements in one transaction with who and why, the server's work after
 /// it, and the answer.
-pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
+fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let done = writing(s, c, mark);
     let snapshot_id = done.as_ref().ok().and_then(|a| a.snapshot_id);

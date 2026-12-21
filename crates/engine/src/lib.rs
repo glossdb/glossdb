@@ -36,8 +36,6 @@ pub struct Session {
     base: Arc<Base>,
     conn: Connection,
     stop: CancellationToken,
-    /// The statements this connection ran.
-    pub statements: std::cell::Cell<u32>,
 }
 
 /// A result's column names, each once, as the engine itself names them where a query is read as a table: a name
@@ -151,7 +149,6 @@ impl Session {
             conn: self.base.instance.connect()?,
             base: Arc::clone(&self.base),
             stop: self.stop.clone(),
-            statements: std::cell::Cell::new(0),
         })
     }
 
@@ -164,7 +161,6 @@ impl Session {
         if self.stop.is_cancelled() {
             return Err(Error::new(Code::Busy, "The call was cancelled."));
         }
-        self.statements.set(self.statements.get() + 1);
         let params = if params.is_empty() {
             Parameters::None
         } else {
@@ -341,7 +337,6 @@ impl Db {
             conn: base.instance.connect()?,
             base: Arc::clone(&base),
             stop: CancellationToken::new(),
-            statements: std::cell::Cell::new(0),
         };
         session.script(init)?;
         session.run("USE lake", &[])?;
@@ -434,7 +429,6 @@ impl Db {
             base: Arc::clone(&self.base),
             conn,
             stop: stop.0.clone(),
-            statements: std::cell::Cell::new(0),
         };
         // the permit is held as long as the connection works, whoever waits for it
         let mut job = tokio::task::spawn_blocking(move || {

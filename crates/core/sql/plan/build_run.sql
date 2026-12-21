@@ -29,7 +29,7 @@ WITH b AS (
                  || ' FROM ' || d.delivered || ' s LEFT JOIN (FROM ' || gloss._lib.sql_name(d.target[1], d.target[2], d.target[3]) || ' LIMIT 1) t ON true)'
           FROM duckdb_columns() c WHERE c.database_name = 'temp' AND c.table_name = d.delivered) AS typed
   FROM _gloss_build d WHERE d.delivered = getvariable('delivered'))
-SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
+SELECT unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time
   CASE WHEN there THEN list_transform(coalesce(added, []), lambda a: 'ALTER TABLE ' || t || ' ' || a) ELSE [] END, [
   -- A value that does not fit its column stops the load and leaves the table: the engine would round it into the

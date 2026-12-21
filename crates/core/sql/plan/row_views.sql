@@ -36,7 +36,7 @@ k AS (
 -- A rule that leaves out is written into both lists. The engine refuses `violations` narrowed in the same select where
 -- a relationship's subquery is in it, and a select around this one would hide the table's columns from the lineage.
 g AS (
-  SELECT o.schema_name, o.object_name, o.snapshot_id,
+  SELECT o.schema_name, o.object_name,
          'SELECT _gloss_t.*, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property), any_value(k.marks))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS violations, list_filter([' || concat_ws(', ', string_agg(c.marks, ', ' ORDER BY c.column_name, c.property) FILTER (c.out), any_value(k.marks) FILTER (k.out))
          || ']::VARCHAR[], lambda x: x IS NOT NULL) AS left_out FROM ' || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t' AS body
@@ -44,7 +44,7 @@ g AS (
        LEFT JOIN k ON (k.schema_name, k.object_name) = (o.schema_name, o.object_name)
   WHERE o.part = '' AND o.schema_name <> 'gloss'
     AND o.schema_name IN (SELECT schema_name FROM _gloss_schema)
-  GROUP BY o.schema_name, o.object_name, o.snapshot_id
+  GROUP BY o.schema_name, o.object_name
   -- written when a first rule is stated; from then on it stays with its table, whatever is stated or withdrawn
   HAVING count(c.marks) > 0 OR any_value(k.marks) IS NOT NULL
       OR EXISTS (FROM gloss.objects v WHERE v.kind = 'view' AND (v.schema_name, v.part, v.object_name) = (o.schema_name, '_rows', o.object_name)))
