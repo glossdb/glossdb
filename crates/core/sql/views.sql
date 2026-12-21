@@ -380,7 +380,7 @@ place AS (
 SELECT * EXCLUDE (column_order) FROM (
   SELECT of AS schema_name, p.part, p.object_name, p.column_name, CASE WHEN p.part = '' THEN c.column_type END AS type,
          coalesce(t.terms, '{}'::JSON) AS terms, coalesce(q.questions, '[]'::JSON) AS questions, m.result, s.snapshot_id,
-         coalesce(greatest(s.snapshot_id, q.newest, CASE WHEN p.part = '' THEN o.snapshot_id END) > a.accepted_snapshot, false) AS changed_since,
+         coalesce(greatest(s.snapshot_id, q.newest, o.snapshot_id) > a.accepted_snapshot, false) AS changed_since,
          coalesce(c.column_order, 0) AS column_order
   FROM place p
   LEFT JOIN c USING (part, object_name, column_name)
