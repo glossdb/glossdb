@@ -100,6 +100,6 @@ the effect of each on a figure. State the additivity or the attribution rule of 
 metadata where it is missing. Do not change what the owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, decided, measured FROM gloss.contract('<output>') WHERE part = '';
+SELECT object_name, column_name, type, terms FROM gloss.contract('<output>') WHERE part = '';
 SELECT object_name, rule, severity, dimension FROM gloss.checks('<output>');
 ```

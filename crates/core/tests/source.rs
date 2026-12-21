@@ -651,6 +651,28 @@ async fn a_full_delivery_is_the_table_row_for_row_and_reads_no_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_full_delivery_reports_a_row_whose_stated_key_stays_as_changed() {
+    let l = lake();
+    l.source_of("r", "t", "full", &[], "k,v\n1,10\n2,20\n3,30\n3,31\n")
+        .await;
+    l.write(
+        "agent:a",
+        "what a row is known by",
+        "COMMENT ON TABLE r.t IS '{\"key\": [\"k\"]}'",
+    )
+    .await
+    .unwrap();
+    // key 1 has another value, key 2 is gone, key 4 is new; two rows with key 3 go and two come, so none is paired
+    let answer = l.deliver("r", "t", "k,v\n1,11\n3,32\n3,33\n4,40\n").await;
+    assert!(answer.failed_after_call.is_empty(), "{answer:?}");
+    let changed = &answer.state_after_call.load_changed;
+    assert_eq!(changed[0]["rows_changed"], 1, "{changed:?}");
+    assert_eq!(changed[0]["columns_changed"]["v"], 1);
+    assert_eq!(changed[0]["rows_added"], 3);
+    assert_eq!(changed[0]["rows_removed"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_patch_is_merged_by_the_key_of_its_table_and_one_that_repeats_it_or_has_none_is_not_applied()
  {
     let l = lake();
@@ -747,8 +769,8 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
         "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
     assert_eq!(l.rows(refusals).await.len(), 1);
     // the contract of the source says it at each table, for whoever comes next
-    let loads = "SELECT object_name, value->>'rows' AS rows, value->>'error' IS NOT NULL AS failed, problem IS NOT NULL AS red
-                 FROM gloss.contract('s') WHERE property = 'load' ORDER BY object_name";
+    let loads = "SELECT object_name, result->>'rows_delivered' AS rows, result->>'error' IS NOT NULL AS failed, result->>'problem' IS NOT NULL AS red
+                 FROM gloss.contract('s') WHERE part = '' AND result IS NOT NULL ORDER BY object_name";
     let stands = l.rows(loads).await;
     assert_eq!(stands.len(), 3);
     assert!(
@@ -767,4 +789,20 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
             .all(|t| t["rows"] == "3" && t["failed"] == false && t["red"] == false),
         "{stands:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_is_compared_after_a_later_load_added_a_column() {
+    let l = lake();
+    l.source().await;
+    // a delivery that only changes a row: the answer names the statement that compares it
+    let second = l.load("k,n,v\n1,a,0.2\n2,b,0.5\n3,c,0.1\n").await;
+    let changed = &second.state_after_call.load_changed[0];
+    assert_eq!(changed["rows_changed"], 1, "{changed:?}");
+    let compare = changed["query"].as_str().unwrap().to_string();
+    let lines = l.rows(&compare).await.len();
+    assert!(lines > 0);
+    // a later delivery adds a column: the earlier load is compared as before
+    l.load("k,n,v,w\n1,a,0.2,x\n2,b,0.5,y\n3,c,0.1,z\n").await;
+    assert_eq!(l.rows(&compare).await.len(), lines);
 }

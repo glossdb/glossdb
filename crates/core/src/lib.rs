@@ -36,7 +36,10 @@ pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
             schema: OWN,
             fill: &fill,
             memory: sql!("model/open"),
-            ready: &|s| model::sync(s, &mark.model),
+            ready: &|s| {
+                model::sync(s, &mark.model)?;
+                model::check_all(s)
+            },
         },
     )
 }
@@ -157,7 +160,8 @@ pub struct Answer {
 #[derive(Debug, Default)]
 pub struct State {
     /// Each table the server filled after the call: the rows that came, went and changed (DuckLake's change
-    /// feed), the columns of the changed rows, and the read that sets what came against what stood.
+    /// feed), the columns of the changed rows, and the read that sets what came against what stood. A removed and
+    /// an added row with the same stated key are one changed row.
     pub load_changed: Vec<Row>,
     /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
     /// are stated on it, or the engine's error when it cannot be read to the end.
@@ -200,6 +204,9 @@ struct Fresh {
     list: String,
     name: String,
     run: String,
+    /// The check the read is about: the server keeps its result.
+    check_schema: Option<String>,
+    check_name: Option<String>,
 }
 /// One thing the server does after a call: a table it fills (`run`: the name its delivery is read into) or a row
 /// view it writes (`run`: the statement).
@@ -307,6 +314,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     let t = std::time::Instant::now();
     let reads = s.read::<Fresh>(sql!("answer/state"), &[])?;
     note(t, "answer: which reads give the state");
+    let mut checked: Vec<model::Checked> = Vec::new();
     for f in reads {
         let t = std::time::Instant::now();
         let name = serde_json::Value::from(f.name.clone());
@@ -315,6 +323,28 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
             .rows(&f.run, &[])
             .map_err(|e| serde_json::Value::from(e.message));
         let got = |r: &Row, k: &str| r.get(k).cloned().unwrap_or_default();
+        // the result of a check: the rows it found when it ran, or the engine's words. The first read of a check counts.
+        if let (Some(schema_name), Some(object_name)) = (&f.check_schema, &f.check_name)
+            && !checked
+                .iter()
+                .any(|c| (&c.schema_name, &c.object_name) == (schema_name, object_name))
+        {
+            let outcome = match &read {
+                Ok(rows) if f.list == "checks" => {
+                    Some((rows.first().and_then(|r| got(r, "value").as_i64()), None))
+                }
+                Ok(_) => None,
+                Err(e) => Some((None, e.as_str().map(str::to_string))),
+            };
+            if let Some((rows_found, error)) = outcome {
+                checked.push(model::Checked {
+                    schema_name: schema_name.clone(),
+                    object_name: object_name.clone(),
+                    rows_found,
+                    error,
+                });
+            }
+        }
         match (f.list.as_str(), read) {
             ("tables", Ok(rows)) => state.tables.push(row(std::iter::once(("table", name))
                 .chain(rows.iter().filter_map(|r| {
@@ -352,8 +382,8 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 if count("rows_rejected") != 0 {
                     entry.push(("rows_rejected", count("rows_rejected")));
                 }
-                // what came against what stood is a read of its own, where rows came
-                if added != 0
+                // what came against what stood is a read of its own, where rows came or changed
+                if (added != 0 || count("rows_changed") != 0)
                     && let Some(query) = rows
                         .iter()
                         .find(|r| got(r, "measure").as_str() == Some("query"))
@@ -396,6 +426,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
         }
         note(t, &f.run);
     }
+    model::checked(s, &checked)?;
     // what the server could not do, for the sources and contracts it worked on after this call
     let mut failed = Vec::new();
     for read in s.read::<Run>(sql!("answer/failed"), &[])? {

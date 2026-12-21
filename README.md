@@ -13,9 +13,9 @@ checks and questions. A `source` is a schema of tables loaded from files: its co
 delivered. An `output` is a schema of views on sources: its contract exposes the cleaned or aggregated data
 that a consumer requested. The `owner` of a schema is the person who decides about it.
 
-`gloss.contract('<schema>')` returns the contract, one row per term, with its author, reason and basis:
-decided by a person, measured by a rule or a check, or assumed by an agent. It also lists the terms that are
-not stated yet and whether the owner accepted the contract.
+`gloss.contract('<schema>')` returns the contract, one row per table, view and column. Each term has a basis:
+decided by a person, measured by a rule or a check, or assumed by an agent. The contract also lists the terms
+that are not stated yet, the latest result of each load and each check, and whether the owner accepted it.
 
 - **Metadata** is the JSON comment of a table, view or column: its description, unit and allowed values, and
   the data model (the grain of a table, its role as fact or dimension, the measures and their additivity, the
@@ -138,9 +138,9 @@ questions of a source or output, as a web page.
 
 | Question | Query |
 |---|---|
-| What does a data contract state, term by term? | `gloss.contract('<schema>')` |
+| What does a data contract state, and which of its checks fail? | `gloss.contract('<schema>')` |
 | What changed, who changed it, why and when? | `lake.snapshots()` |
-| How many rows does each check return now, and which data quality dimension does it measure? | `gloss.checks('<schema>')`, with the query in `sql` |
+| How many rows did each check return at its latest run, and which data quality dimension does it measure? | `gloss.checks('<schema>')`; the query in `sql` counts the rows now |
 | Which rows violate a rule? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and loaded table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Which views reference a column that no longer exists? | `gloss.broken_views('<schema>')` |

@@ -94,12 +94,16 @@ WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_c
 -- range), with `allowed_values` or `references`, or as a part of the stated key, a code (shares); without one the
 -- engine's type decides. No
 -- threshold: within each kind of line the biggest difference comes first, and the reader judges.
--- The engine gives a macro no table as of a snapshot: the rows that stood are the table now without the rows
--- that came, so a row the load changed counts as it is now.
+-- The engine gives a macro no table as of a snapshot: the rows that stood are the rows of the table now that the
+-- range did not insert or update, identified by their row id. The rows that came have the columns the table had
+-- then; a column that was added later is compared for no row.
 CREATE MACRO gloss.load_change(t, from_snapshot, to_snapshot) AS TABLE
-WITH came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type)
-              FROM ducklake_table_changes('lake', gloss._lib.name_parts(t)[1], gloss._lib.name_parts(t)[2], from_snapshot, to_snapshot) WHERE change_type = 'insert'),
-stood AS (FROM query_table(t) EXCEPT ALL FROM came),
+WITH changed AS MATERIALIZED (FROM ducklake_table_changes('lake', gloss._lib.name_parts(t)[1], gloss._lib.name_parts(t)[2], from_snapshot, to_snapshot)
+                              WHERE change_type IN ('insert', 'update_postimage')),
+came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type) FROM changed),
+stood AS (SELECT * EXCLUDE (_gloss_rowid)
+          FROM query('SELECT rowid AS _gloss_rowid, * FROM lake.' || gloss._lib.sql_name(gloss._lib.name_parts(t)[1], '', gloss._lib.name_parts(t)[2]))
+          WHERE _gloss_rowid NOT IN (SELECT rowid FROM changed)),
 ty AS (SELECT c.column_name AS col,
               coalesce(bool_or(f.property = 'unit'), false) AS amount, -- a code, or a part of the stated key: its size says nothing
               coalesce(bool_or(f.property IN ('allowed_values', 'references')), false)
@@ -114,7 +118,7 @@ u AS (SELECT 'came' AS side, col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM came) 
 n AS (SELECT side, col, count(*) AS n, count(*) FILTER (v IS NULL) / count(*) AS empty, count(DISTINCT v) AS vals,
              median(TRY_CAST(v AS DOUBLE)) AS typical, min(TRY_CAST(v AS DOUBLE)) AS lowest, max(TRY_CAST(v AS DOUBLE)) AS highest, min(v) AS first, max(v) AS last
       FROM u GROUP BY ALL),
-few AS (SELECT col FROM n JOIN ty USING (col) WHERE NOT ty.amount AND NOT ty.date GROUP BY 1 HAVING max(vals) <= 30),
+few AS (SELECT col FROM n JOIN ty USING (col) WHERE NOT ty.amount AND NOT ty.date GROUP BY 1 HAVING max(vals) <= 30 AND bool_or(side = 'came')),
 sh AS (SELECT side, col, v, count(*) / any_value(n.n) AS share FROM u JOIN n USING (side, col) SEMI JOIN few USING (col) WHERE v IS NOT NULL GROUP BY ALL),
 ab AS (SELECT col, a.n AS came, a.empty AS a_empty, b.empty AS b_empty, a.typical AS a_typical, b.typical AS b_typical, a.lowest AS a_lowest, b.lowest AS b_lowest,
               a.highest AS a_highest, b.highest AS b_highest, a.first AS a_first, b.first AS b_first, a.last AS a_last, b.last AS b_last, a.vals AS a_vals,

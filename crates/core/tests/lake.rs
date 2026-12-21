@@ -51,10 +51,12 @@ async fn a_writing_call_is_one_snapshot_with_who_and_why() {
         .unwrap();
     assert_eq!(of_call["author"], "agent:a");
     assert_eq!(of_call["commit_message"], "why it was done");
-    let fact = l.rows("SELECT property, author, reason FROM gloss.contract('s') WHERE object_name = 't' AND column_name = 'n' AND author IS NOT NULL").await;
+    // the row of the contract names the snapshot that stated its terms: who and why are that snapshot's
+    let fact = l.rows("SELECT c.terms->'required'->>'basis' AS basis, n.author, n.commit_message FROM gloss.contract('s') c JOIN lake.snapshots() n USING (snapshot_id) WHERE c.object_name = 't' AND c.column_name = 'n'").await;
     assert_eq!(fact.len(), 1);
-    assert_eq!(fact[0]["property"], "required");
+    assert_eq!(fact[0]["basis"], "measured");
     assert_eq!(fact[0]["author"], "agent:a");
+    assert_eq!(fact[0]["commit_message"], "why it was done");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -237,12 +239,11 @@ async fn a_new_schema_takes_the_metadata_about_it_in_the_call_that_makes_it() {
     assert_eq!(a[0]["schema_name"], "a");
     assert_eq!(a[0]["author"], "agent:a");
     let b = l
-        .rows("SELECT property, value->>'$' AS value, decided, measured FROM gloss.contract('b.c') WHERE property = 'specification'")
+        .rows("SELECT terms->'specification'->>'value' AS value, terms->'specification'->>'basis' AS basis FROM gloss.contract('b.c') WHERE object_name = ''")
         .await;
     assert_eq!(b.len(), 1);
     assert_eq!(b[0]["value"], "y");
-    assert_eq!(b[0]["decided"], false);
-    assert_eq!(b[0]["measured"], false);
+    assert_eq!(b[0]["basis"], "assumed");
     // a part of a schema is no source or contract: it gets none
     l.write("agent:a", "a part", "CREATE SCHEMA a._checks")
         .await

@@ -19,6 +19,55 @@ struct Moved {
     at: i64,
 }
 
+/// The result of one run of a check by the server: the rows it found, or the DuckDB error.
+#[derive(Serialize)]
+pub struct Checked {
+    pub schema_name: String,
+    pub object_name: String,
+    pub rows_found: Option<i64>,
+    pub error: Option<String>,
+}
+
+/// Keeps the results of the checks the server ran, each in place of its earlier result. They are in the model and
+/// not in the lake: a read of the contract or of `gloss.checks` returns them without running a check.
+pub fn checked(s: &Session, results: &[Checked]) -> Result<(), Error> {
+    if results.is_empty() {
+        return Ok(());
+    }
+    s.set("checked", &json!(results).to_string().as_str())?;
+    s.run("BEGIN", &[])?;
+    or_rolled_back(s, s.script(sql!("model/checked")))?;
+    s.run("COMMIT", &[]).map(|_| ())
+}
+
+/// Runs every check of the lake and keeps its result: when the lake is opened, because the model starts empty.
+pub fn check_all(s: &Session) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct Check {
+        schema_name: String,
+        object_name: String,
+        run: String,
+    }
+    #[derive(Deserialize)]
+    struct Found {
+        value: i64,
+    }
+    let t = std::time::Instant::now();
+    let checks = s.read::<Check>(sql!("model/checks"), &[])?;
+    let results = side_by_side(s, "lake", &checks, |s, c| {
+        let found = s.one::<Found>(&c.run, &[]);
+        Ok(Checked {
+            schema_name: c.schema_name.clone(),
+            object_name: c.object_name.clone(),
+            rows_found: found.as_ref().ok().map(|f| f.value),
+            error: found.err().map(|e| e.message),
+        })
+    })?;
+    checked(s, &results)?;
+    note(t, "-- every check, run once");
+    Ok(())
+}
+
 /// A table, view or macro whose definition may have changed, by its place in the list `model_again`.
 #[derive(Deserialize)]
 struct Thing {

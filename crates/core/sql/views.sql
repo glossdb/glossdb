@@ -84,8 +84,7 @@ about AS (
   GROUP BY 1)
 SELECT f.*, g.question_id,
        f.author LIKE 'person:%' OR coalesce(g.decided, false) AS decided,
-       (f.column_name <> '' AND (f.property = 'references' OR 'breaks_' || f.property IN (
-         SELECT function_name FROM duckdb_functions() WHERE database_name = 'lake' AND schema_name = '_lib')))
+       (f.column_name <> '' AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
          OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
        CASE WHEN p.name IS NULL THEN 'gloss.vocabulary does not define this property'
@@ -104,7 +103,8 @@ LEFT JOIN (SELECT part, object_name, column_name, list(property) AS stated
 LEFT JOIN (SELECT name, arg_max(shape, snapshot_id) AS shape FROM gloss.vocabulary GROUP BY 1) p ON p.name = f.property
 ORDER BY f.part, f.object_name, f.column_name, f.property;
 
--- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one.
+-- A rule a stated fact brings: the rows of a column that break it. One macro per property that has one; `measured` in
+-- gloss._lib.facts and the reads of a call (answer/state.sql) name the same properties.
 -- `stated` is the comment's value; where it names another column of the row ({"column": ...}), `r` holds that column.
 CREATE MACRO gloss._lib.bound(stated, r) AS CASE WHEN json_type(stated) = 'OBJECT' THEN to_json(r)->>(stated->>'column') ELSE stated->>'$' END;
 -- Two values are compared as numbers where both are numbers (1 and 1.00 are the same, 2.5 is not 3), as given otherwise.
@@ -195,24 +195,38 @@ ORDER BY distance, schema_name, part, object_name, column_name, basis;
 
 -- The stated key of each table and output of a source or contract: the columns that say which thing a row is
 -- about. An output states it on itself; a table on itself or on the view that fills it: where both do, one is chosen,
--- the same in every read.
-CREATE MACRO gloss._lib.keys(of) AS TABLE
-WITH f AS (FROM gloss._lib.facts(of) WHERE column_name = '' AND object_name <> '' AND json_type(value) = 'ARRAY'),
+-- the same in every read. `stated`: the rows of gloss._lib.facts(of) as a list. A macro takes no table, and reading
+-- the metadata of a schema is the expensive part, so a caller that has read it passes it on.
+CREATE MACRO gloss._lib.keys_in(of, stated) AS TABLE
+WITH f AS (SELECT s.part, s.object_name, s.property, s.value FROM (SELECT unnest(stated) AS s)
+           WHERE s.column_name = '' AND s.object_name <> '' AND json_type(s.value) = 'ARRAY'),
 k AS (
   SELECT object_name, TRY_CAST(value AS VARCHAR[]) AS key FROM f WHERE part = '' AND property = 'key'
   UNION ALL
   SELECT gloss._lib.asked(t.value).object_name, TRY_CAST(k.value AS VARCHAR[]) FROM f t JOIN f k USING (part, object_name)
   WHERE t.property = 'table' AND k.property = 'key' AND gloss._lib.asked(t.value).schema_name = of AND gloss._lib.asked(t.value).part = '')
 SELECT object_name, arg_min(key, list_sort(key)::VARCHAR) AS key FROM k GROUP BY 1;
+CREATE MACRO gloss._lib.keys(of) AS TABLE FROM gloss._lib.keys_in(of, (SELECT list(f) FROM gloss._lib.facts(of) f));
 
 -- 3. State.
--- Each check of a source or contract, a view in _checks, with its rule where one is stated, and the statement that gives
--- its state when it is run.
+-- The latest outcome of what the server did for a source or output and the lake does not show by itself: a load, a
+-- row view that DuckDB rejected. A row view that DuckDB accepted afterwards is not listed: the lake shows the view.
+CREATE MACRO gloss.results(of) AS TABLE
+SELECT schema_name, kind, part, object_name, column_name, measure,
+       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
+FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
+
+-- Each check of a source or output, a view in _checks, with its rule where one is recorded, the result of its latest
+-- run by the server (the rows it found or the DuckDB error, and the snapshot it read), and the statement that counts
+-- its rows now. The server runs a check when the rows it reads change, when the check is created or replaced, and
+-- when the lake is opened. It keeps the latest result in memory (gloss_model.check_result), not in the lake.
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
+       r.rows_found, r.error, r.snapshot_id,
        'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
 FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
+LEFT JOIN gloss_model.check_result r ON (r.schema_name, r.object_name) = (o.schema_name, o.object_name)
 WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
 
 -- What of a source or an output nobody stated yet: the rows of the contract without a value. Of the contract itself
@@ -223,10 +237,10 @@ WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
 -- a view's column its derivation.
 -- A column of a table no view names is not listed: it is described when something reads it. A text or a date
 -- needs no role to be read rightly, so none is asked for. Nothing is wrong where a row stands here: it is what
--- someone who builds on it or reads it cannot know yet.
-CREATE MACRO gloss._lib.not_stated(of) AS TABLE
+-- someone who builds on it or reads it cannot know yet. `stated`: the rows of gloss._lib.facts(of) as a list.
+CREATE MACRO gloss._lib.not_stated(of, stated) AS TABLE
 WITH o AS (SELECT object_name, kind FROM gloss._lib.tables WHERE schema_name = of AND part = ''),
-f AS (SELECT object_name, column_name, property, value->>'$' AS said FROM gloss._lib.facts(of) WHERE part = ''),
+f AS MATERIALIZED (SELECT s.object_name, s.column_name, s.property, s.value->>'$' AS said FROM (SELECT unnest(stated) AS s) WHERE s.part = ''),
 named AS (SELECT DISTINCT o.object_name, e.in_column FROM gloss_model.column_edge e JOIN gloss._lib.here o ON o.thing = e.needs
           WHERE o.schema_name = of AND o.part = '' AND e.thing.part <> '_rows' AND e.in_column <> ''),
 c AS (SELECT n.object_name, n.column_name, n.kind,
@@ -242,7 +256,7 @@ UNION ALL
 SELECT of, o.object_name, '', p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
 WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', p.property))
 UNION ALL
-SELECT of, o.object_name, '', 'key' FROM o WHERE o.object_name NOT IN (SELECT object_name FROM gloss._lib.keys(of))
+SELECT of, o.object_name, '', 'key' FROM o WHERE o.object_name NOT IN (SELECT object_name FROM gloss._lib.keys_in(of, stated))
 UNION ALL
 SELECT of, o.object_name, '', 'fact_type' FROM o
 WHERE EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property, f.said) = (o.object_name, '', 'role', 'fact'))
@@ -260,14 +274,6 @@ SELECT of, c.object_name, c.column_name, p.property FROM c, (SELECT unnest(['uni
 WHERE c.role = 'measure'
   AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property))
 ORDER BY object_name, column_name, property;
-
--- The newest outcome of each thing the server did for a source or contract that the lake does not show by itself:
--- a load, a row view the engine refused. An outcome without an error ends a row view's refusal, and the lake shows
--- the view: such a row is not listed.
-CREATE MACRO gloss.results(of) AS TABLE
-SELECT schema_name, kind, part, object_name, column_name, measure,
-       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
-FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
 -- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
 -- the line as it stood in the file. Only of a build view that reads with `store_rejects = true`; without it a
@@ -307,50 +313,94 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
                    max({'snapshot_id': r.snapshot_id, 'rowid': r.rowid}) FILTER (r.comment->>'status' IS DISTINCT FROM 'active') AS other
             FROM gloss._lib.rows(of, 'schema_comment') r JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n USING (snapshot_id))) a;
 
--- The contract of a source or an output: everything that is stated on it, and what is not. One row per term, the
--- contract's own first, then each table and view with its columns in their order, then its build views and checks.
--- A row is a stated fact (gloss._lib.facts) with what it rests on; the type the engine gives a column (`type`); what
--- nobody stated yet, without a value (gloss._lib.not_stated); a question at each thing it is about (gloss._lib.subjects),
--- with the property where it names one and the answer where a person gave one (`question`; all of a question is in
--- gloss.questions); whether its owner accepted it (`status`, gloss._lib.accepted); and at each table of a source the
--- outcome of its newest load (`load`, gloss.results): its rows, or `error` with the words, and then a `problem`.
--- `changed_since`: stated, written, asked or answered after its owner accepted the contract. The status stays; the owner
--- sees what is new. Nothing is rolled into one figure: that is the owner's to say.
+-- The contract of a source or an output. One row for the schema, then one per table and view, each followed by its
+-- columns in their order, then its build views and checks.
+-- `terms`: the terms of the row as one JSON object, `{"<property>": {"value": ..., "basis": ...}}`. A term is a
+-- metadata entry (gloss._lib.facts) or a property that is not recorded yet, with the value null
+-- (gloss._lib.not_stated). `basis`: `decided` (a person recorded it or decided the question that names it), else
+-- `measured` (the server validates it against the data after every change), else `assumed` (an agent recorded it
+-- and nothing validates it). A term also names the latest question about it (`question_id`) and what the vocabulary
+-- does not define (`problem`). On the row of the schema, `status` says whether the owner accepted the contract
+-- (gloss._lib.accepted).
+-- `type`: the type of a column. `questions`: the questions about the row (gloss._lib.subjects), open and answered,
+-- in the order they were asked. The row of a table or view holds each question about it or about one of its columns
+-- once, with its text and answer; the row of the schema holds the questions about the schema. The row of a column
+-- the question names, and each term it names, holds its `question_id` and the `property`. gloss.questions has every
+-- column of a question.
+-- `result`: on a table of a source the outcome of its latest load, on a check the outcome of its latest run
+-- (gloss.results): the rows or the DuckDB error, and the snapshot that was read.
+-- `snapshot_id`: the snapshot that recorded the terms of the row. A row is one comment, so its terms have one
+-- snapshot; lake.snapshots() has its author and reason. `changed_since`: the row was recorded, defined, asked about
+-- or answered after the owner accepted the contract.
 CREATE MACRO gloss.contract(of) AS TABLE
 WITH f AS MATERIALIZED (FROM gloss._lib.facts(of) WHERE property <> 'status'),
+-- the same rows as one list, for the macros that take them (a name no macro uses inside)
+contract_facts AS MATERIALIZED (SELECT list(f) AS stated FROM f),
 a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
 c AS MATERIALIZED (SELECT part, object_name, column_name, column_order, column_type FROM gloss.columns WHERE schema_name = of AND part IN ('', '_build', '_checks')),
 o AS MATERIALIZED (SELECT part, object_name, snapshot_id FROM gloss._lib.tables WHERE schema_name = of AND part IN ('', '_build', '_checks')),
+r AS MATERIALIZED (FROM gloss.results(of)),
 -- each question with the newest answer to it, once for each thing or term it names
 asked AS MATERIALIZED (
-  SELECT q.question_id, q.question, q.proposal, q.asked_by, q.snapshot_id AS asked_in, q.answer, q.note, q.value, q.answered_by, q.answered_snapshot AS answered_in,
-         coalesce(s.part, '') AS part, coalesce(s.object_name, '') AS object_name, coalesce(s.column_name, '') AS column_name, s.property
+  SELECT q.question_id, q.proposal, q.snapshot_id AS asked_in, coalesce(q.answered_snapshot, q.snapshot_id) AS newest,
+         coalesce(s.part, '') AS part, coalesce(s.object_name, '') AS object_name, coalesce(s.column_name, '') AS column_name, s.property,
+         json_merge_patch('{}', json_object('question_id', q.question_id, 'question', q.question, 'proposal', q.proposal,
+           'asked_by', q.asked_by, 'answer', q.answer, 'note', q.note, 'value', q.value, 'answered_by', q.answered_by)) AS entry
   FROM gloss.questions(of) q LEFT JOIN gloss._lib.subjects(of) s USING (question_id)),
+-- the entries of each row: the question in full once on the row of its schema, table or view, and its id on the
+-- row of each column and with each term that it names. `newest` is of the row's own subjects.
+listed AS (
+  SELECT part, object_name, '' AS column_name, question_id, 0 AS reference, min(asked_in) AS asked_in, any_value(entry) AS entry,
+         max(newest) FILTER (WHERE column_name = '') AS newest
+  FROM asked GROUP BY part, object_name, question_id
+  UNION ALL
+  SELECT part, object_name, column_name, question_id, 1, asked_in, json_merge_patch('{}', json_object('question_id', question_id, 'property', property)),
+         CASE WHEN column_name <> '' THEN newest END
+  FROM asked WHERE column_name <> '' OR property IS NOT NULL),
 term AS (
-  SELECT f.part, f.object_name, f.column_name, f.property, f.value, f.decided, f.measured, f.author, f.reason, f.snapshot_id, f.question_id, f.problem
+  SELECT f.part, f.object_name, f.column_name, f.property,
+         json_merge_patch(json_object('value', f.value), json_object('basis', CASE WHEN f.decided THEN 'decided' WHEN f.measured THEN 'measured' ELSE 'assumed' END,
+           'question_id', f.question_id, 'problem', f.problem)) AS term
   FROM f
   UNION ALL
-  SELECT '', '', '', 'status', to_json(a.status), a.status = 'active', false, a.accepted_by, NULL, a.accepted_snapshot, NULL, NULL FROM a
+  SELECT '', '', '', 'status', json_merge_patch(json_object('value', a.status), json_object('basis', CASE WHEN a.status = 'active' THEN 'decided' END,
+           'accepted_by', a.accepted_by, 'accepted_snapshot', a.accepted_snapshot)) FROM a
   UNION ALL
-  SELECT c.part, c.object_name, c.column_name, 'type', to_json(c.column_type), false, true, NULL, NULL, o.snapshot_id, NULL, NULL
-  FROM c JOIN o USING (part, object_name) WHERE c.part = ''
-  UNION ALL
-  -- the newest load of each table: the rows its delivery held, or the words it was stopped with
-  SELECT '', gloss._lib.asked(t.value).object_name, '', 'load', json_merge_patch('{}', json_object('rows', r.value::BIGINT, 'error', r.error, 'snapshot_id', r.built_snapshot_id)),
-         false, true, NULL, NULL, NULL, NULL, CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END
-  FROM f t JOIN gloss.results(of) r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
+  SELECT '', u.object_name, u.column_name, u.property, json_merge_patch(json_object('value', NULL), json_object('question_id',
+           (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
+            WHERE q.proposal IS NULL AND (q.part, q.object_name, q.column_name, q.property) = ('', u.object_name, u.column_name, u.property))))
+  FROM gloss._lib.not_stated(of, (SELECT stated FROM contract_facts)) u),
+-- the latest load of each table, on the row of the table that the build view names, and the latest run of each check
+outcome AS (
+  SELECT '' AS part, gloss._lib.asked(t.value).object_name AS object_name, r.built_snapshot_id,
+         json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END) AS result
+  FROM f t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL
-  SELECT '', u.object_name, u.column_name, u.property, NULL, false, false, NULL, NULL, NULL,
-         (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
-          WHERE q.proposal IS NULL AND (q.part, q.object_name, q.column_name, q.property) = ('', u.object_name, u.column_name, u.property)), NULL
-  FROM gloss._lib.not_stated(of) u
-  UNION ALL
-  SELECT q.part, q.object_name, q.column_name, 'question',
-         json_merge_patch('{}', json_object('property', q.property, 'question', q.question, 'proposal', q.proposal, 'answer', q.answer, 'note', q.note, 'value', q.value)),
-         coalesce(q.answer <> 'unknown', false), false, coalesce(q.answered_by, q.asked_by), NULL, coalesce(q.answered_in, q.asked_in), q.question_id, NULL
-  FROM asked q)
-SELECT of AS schema_name, t.part, t.object_name, t.column_name, t.property, t.value, t.decided, t.measured, t.author, t.reason, t.snapshot_id, t.question_id,
-       coalesce(t.snapshot_id > a.accepted_snapshot, false) AS changed_since, t.problem
-FROM term t LEFT JOIN c USING (part, object_name, column_name), a
-ORDER BY t.object_name <> '', t.part <> '', t.part, t.object_name, coalesce(c.column_order, 0), t.column_name, t.property, t.question_id;
+  SELECT o.part, o.object_name, k.snapshot_id, json_object('rows_found', k.rows_found, 'error', k.error)
+  FROM o JOIN gloss_model.check_result k ON k.schema_name = of AND k.object_name = o.object_name WHERE o.part = '_checks'),
+place AS (
+  SELECT '' AS part, '' AS object_name, '' AS column_name
+  UNION SELECT part, object_name, '' FROM o
+  UNION SELECT part, object_name, column_name FROM c WHERE part = ''
+  UNION SELECT part, object_name, column_name FROM term
+  UNION SELECT part, object_name, column_name FROM asked
+  UNION SELECT part, object_name, '' FROM outcome)
+SELECT * EXCLUDE (column_order) FROM (
+  SELECT of AS schema_name, p.part, p.object_name, p.column_name, CASE WHEN p.part = '' THEN c.column_type END AS type,
+         coalesce(t.terms, '{}'::JSON) AS terms, coalesce(q.questions, '[]'::JSON) AS questions, m.result, s.snapshot_id,
+         coalesce(greatest(s.snapshot_id, q.newest, CASE WHEN p.part = '' THEN o.snapshot_id END) > a.accepted_snapshot, false) AS changed_since,
+         coalesce(c.column_order, 0) AS column_order
+  FROM place p
+  LEFT JOIN c USING (part, object_name, column_name)
+  LEFT JOIN o USING (part, object_name)
+  LEFT JOIN (SELECT part, object_name, column_name, to_json(map_from_entries(list((property, term) ORDER BY property))) AS terms
+             FROM term GROUP BY ALL) t USING (part, object_name, column_name)
+  LEFT JOIN (SELECT part, object_name, column_name, max(snapshot_id) AS snapshot_id FROM f GROUP BY ALL) s USING (part, object_name, column_name)
+  LEFT JOIN (SELECT part, object_name, column_name, to_json(list(entry ORDER BY reference, asked_in, question_id)) AS questions, max(newest) AS newest
+             FROM listed GROUP BY ALL) q USING (part, object_name, column_name)
+  LEFT JOIN (SELECT part, object_name, '' AS column_name,
+                    json_merge_patch('{}', json_merge_patch(arg_max(result, built_snapshot_id), json_object('snapshot_id', max(built_snapshot_id)))) AS result
+             FROM outcome GROUP BY ALL) m USING (part, object_name, column_name)
+  CROSS JOIN a)
+ORDER BY object_name <> '', part <> '', part, object_name, column_order, column_name;
