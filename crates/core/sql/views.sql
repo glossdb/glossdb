@@ -12,9 +12,9 @@ SELECT q.schema_name, q.question_id, q.subjects, q.question, q.evidence, q.form,
         WHERE r.question_id = q.question_id) AS remarks,
        d.answer, d.note, d.value, d.author AS answered_by, d.snapshot_id AS answered_snapshot
 FROM gloss._lib.rows(of, 'question') q JOIN __ducklake_metadata_lake.ducklake_snapshot_changes n ON n.snapshot_id = q.snapshot_id
-LEFT JOIN (SELECT d.question_id, arg_max(d.answer, (d.snapshot_id, d.rowid)) AS answer, arg_max(d.note, (d.snapshot_id, d.rowid)) AS note,
-                  arg_max(d.value, (d.snapshot_id, d.rowid)) AS value, max(d.snapshot_id) AS snapshot_id, arg_max(m.author, (d.snapshot_id, d.rowid)) AS author
-           FROM gloss._lib.rows(of, 'decision') d JOIN __ducklake_metadata_lake.ducklake_snapshot_changes m ON m.snapshot_id = d.snapshot_id GROUP BY 1) d
+LEFT JOIN (SELECT d.*, m.author
+           FROM gloss._lib.rows(of, 'decision') d JOIN __ducklake_metadata_lake.ducklake_snapshot_changes m USING (snapshot_id)
+           QUALIFY row_number() OVER (PARTITION BY d.question_id ORDER BY d.snapshot_id DESC, d.rowid DESC) = 1) d
   USING (question_id)
 ORDER BY q.snapshot_id, q.rowid;
 
