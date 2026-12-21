@@ -219,8 +219,8 @@ FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR erro
 
 -- Each check of a source or output, a view in _checks, with its rule where one is recorded, the result of its latest
 -- run by the server (the rows it found or the DuckDB error, and the snapshot it read), and the statement that counts
--- its rows now. The server runs a check when the rows it reads change, when the check is created or replaced, and
--- when the lake is opened. It keeps the latest result in memory (gloss_model.check_result), not in the lake.
+-- its rows now. The server runs a check when the rows it reads change, when its schema is loaded, when the check is
+-- created or replaced, and when the lake is opened. It keeps the latest result in memory (gloss_model.check_result), not in the lake.
 -- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,

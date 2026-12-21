@@ -34,6 +34,7 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
 | Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. Keeps the result of each check in memory. |
+| A table is loaded | Runs every check of its schema, also when no row changed: a check that reads the delivered file beside the table has no table whose rows changed (21 December, #364). |
 | A check is created or replaced, or metadata is recorded on it | Runs that check for the result and keeps the result in memory. |
 | A view is replaced | The same as for changed rows: the rows that violate its rules, and the checks that read it. |
 | A definition changes below a check whose latest run ended with a DuckDB error | Runs that check again, so that a repaired check does not keep the error as its latest result. |

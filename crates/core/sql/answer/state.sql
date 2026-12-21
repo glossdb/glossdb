@@ -1,7 +1,7 @@
 -- Generates the reads that give a call its answer. What runs follows from what the call changed (_gloss_touched,
 -- read again after the server's work, so the tables a load filled and the row views written are among it):
 -- rows of a table changed: its rows, the rows that break each stated filter, the checks that read it, and each
--- output above it read to the end; a view was replaced: its filters and the checks that read it;
+-- output above it read to the end; a table was loaded: every check of its schema; a view was replaced: its filters and the checks that read it;
 -- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
 -- accepts it and the views above it, and it runs the checks above it whose latest run ended with a DuckDB error; a filter or a key was stated: the row view the server wrote for it;
 -- anything else stated, a question asked or decided: nothing.
@@ -14,12 +14,15 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.measured))
-SELECT 'checks' AS list, concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name) AS name,
+SELECT 'checks' AS list, concat_ws('.', r.schema_name, r.part, r.object_name) AS name,
        'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run,
        r.schema_name AS check_schema, r.object_name AS check_name
-FROM _gloss_reached r
-WHERE r.kind = 'view' AND r.part = '_checks'
-  AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined) OR (r.schema_name, r.object_name) IN (SELECT (schema_name, object_name) FROM gloss_model.check_result WHERE error IS NOT NULL))
+FROM (SELECT schema_name, part, object_name FROM _gloss_reached r
+      WHERE r.kind = 'view' AND r.part = '_checks'
+        AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined) OR (r.schema_name, r.object_name) IN (SELECT (schema_name, object_name) FROM gloss_model.check_result WHERE error IS NOT NULL))
+      -- a load runs every check of its source: one that reads the delivered file beside the table has no row that changed
+      UNION SELECT schema_name, part, object_name FROM gloss.objects
+            WHERE kind = 'view' AND part = '_checks' AND schema_name IN (SELECT schema_name FROM _gloss_due)) r
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.

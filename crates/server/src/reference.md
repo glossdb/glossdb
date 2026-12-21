@@ -96,8 +96,8 @@ Every view in `_checks` is a check: it returns the rows that violate its rule. W
 each check fails on its own and identifies the table whose owner must act. `dimension`: `uniqueness`, `completeness`,
 `conformity`, `consistency`, `accuracy`, `timeliness` or `coverage`.
 
-The lake runs a check when the check is created or replaced, when the rows it reads change (at a load and when a
-view it reads is replaced), and when the server starts. `gloss.checks('<schema>')` and the contract return the result
+The lake runs a check when the check is created or replaced, when the rows it reads change, when a table or view it
+reads is replaced, and when the server starts. A load runs every check of its source. `gloss.checks('<schema>')` and the contract return the result
 of the latest run of each check with the snapshot that was read; they run no check. `FROM <schema>._checks.<check>`
 computes the result now, and with `AT (VERSION => n)` for an earlier snapshot.
 
