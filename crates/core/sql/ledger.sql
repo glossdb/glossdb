@@ -26,7 +26,7 @@ INSERT INTO gloss.vocabulary VALUES
   ('maximum', 'UBIGINT|BIGINT|DOUBLE|VARCHAR|OBJECT', 'rule: the largest permitted value; or {"column": c}'),
   ('pattern', 'VARCHAR', 'rule: a regular expression the text must match'),
   ('leave_out', 'ARRAY', 'the rules whose violating rows an output excludes: on a column the names of its rules, ["minimum"]; on a table ["key"] for a repeated key. Rows that violate a rule not listed here are flagged and kept'),
-  ('references', 'OBJECT', 'rule: a foreign key; the value must exist in a column of another table: {"table": "<schema>.<table>", "column": c}');
+  ('references', 'OBJECT', 'rule: a foreign key; the value must exist in a column of another table: {"table": ["<schema>", "<table>"], "column": c}');
 
 -- The views and macros an agent reads, one row each. `call`: how to call it; `purpose`: its purpose; `returns`: its columns.
 -- The lineage of columns is for the screen and is not listed.

@@ -311,8 +311,8 @@ async fn two_sources_that_reference_each_other_each_have_their_row_view_and_stil
     l.write(
         "agent:a",
         "each references the other",
-        "COMMENT ON COLUMN c.u.t IS '{\"references\": {\"table\": \"s.t\", \"column\": \"k\"}}';
-         COMMENT ON COLUMN s.t.k IS '{\"references\": {\"table\": \"c.u\", \"column\": \"k\"}}'",
+        "COMMENT ON COLUMN c.u.t IS '{\"references\": {\"table\": [\"s\", \"t\"], \"column\": \"k\"}}';
+         COMMENT ON COLUMN s.t.k IS '{\"references\": {\"table\": [\"c\", \"u\"], \"column\": \"k\"}}'",
     )
     .await
     .unwrap();

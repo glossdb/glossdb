@@ -21,7 +21,7 @@ c AS (
          'CASE WHEN ' || CASE WHEN f.property = 'references' THEN
            -- a relationship: the value is filled and the other table's column does not hold it
            '_gloss_t.' || gloss._lib.ident(f.column_name) || ' IS NOT NULL AND _gloss_t.' || gloss._lib.ident(f.column_name) || ' NOT IN (SELECT ' || gloss._lib.ident(f.value->>'column')
-           || ' FROM ' || gloss._lib.sql_name(gloss._lib.referenced(f.value).schema_name, gloss._lib.referenced(f.value).part, gloss._lib.referenced(f.value).object_name)
+           || ' FROM ' || gloss._lib.sql_name(gloss._lib.asked(f.value->'table').schema_name, gloss._lib.asked(f.value->'table').part, gloss._lib.asked(f.value->'table').object_name)
            || ' WHERE ' || gloss._lib.ident(f.value->>'column') || ' IS NOT NULL)'
          ELSE 'gloss._lib.breaks_' || f.property || '(_gloss_t.' || gloss._lib.ident(f.column_name) || ', ' || gloss._lib.lit(f.value::VARCHAR) || '::JSON'
          || CASE WHEN f.other IS NOT NULL THEN ', r := {' || gloss._lib.lit(f.other) || ': _gloss_t.' || gloss._lib.ident(f.other) || '}' ELSE '' END

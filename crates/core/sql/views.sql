@@ -84,11 +84,13 @@ about AS (
   GROUP BY 1)
 SELECT f.*, g.question_id,
        f.author LIKE 'person:%' OR coalesce(g.decided, false) AS decided,
-       (f.part = '' AND f.column_name <> '' AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
+       (f.part = '' AND f.column_name <> '' AND (f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern')
+                                                 OR (f.property = 'references' AND gloss._lib.asked(f.value->'table') IS NOT NULL)))
          OR (f.column_name = '' AND f.object_name <> '' AND ((f.property = 'check' AND f.part = '_checks')
            OR (f.property = 'key' AND f.part IN ('', '_build') AND json_type(f.value) = 'ARRAY'))) AS measured,
        CASE WHEN p.name IS NULL THEN 'gloss.vocabulary does not define this property'
             WHEN NOT list_contains(string_split(p.shape, '|'), json_type(f.value)) THEN 'the value has the JSON type ' || json_type(f.value) || '; gloss.vocabulary defines ' || p.shape
+            WHEN f.property = 'references' AND gloss._lib.asked(f.value->'table') IS NULL THEN '`table` is not a list ["<schema>", "<table>"]'
             WHEN f.property = 'leave_out' AND len(list_filter(TRY_CAST(f.value AS VARCHAR[]), lambda x: NOT list_contains(b.stated, x))) > 0
             THEN 'lists a rule that is not defined on this table or column' END AS problem
 FROM f
@@ -119,12 +121,8 @@ CREATE MACRO gloss._lib.breaks_minimum(v, stated, r := NULL) AS
 CREATE MACRO gloss._lib.breaks_maximum(v, stated, r := NULL) AS
   coalesce(gloss._lib.number(v) > gloss._lib.number(gloss._lib.bound(stated, r)), v > cast_to_type(gloss._lib.bound(stated, r), v));
 CREATE MACRO gloss._lib.breaks_pattern(v, stated, r := NULL) AS NOT regexp_matches(v::VARCHAR, stated->>'$');
--- A relationship reads another table, so the row view holds it as a query of its own and no macro: the table a
--- stated `references` names, by its parts.
-CREATE MACRO gloss._lib.referenced(stated) AS {
-  'schema_name': string_split(stated->>'table', '.')[1],
-  'part': CASE WHEN len(string_split(stated->>'table', '.')) > 2 THEN string_split(stated->>'table', '.')[2] ELSE '' END,
-  'object_name': string_split(stated->>'table', '.')[-1]};
+-- A relationship reads another table, so the row view holds it as a query of its own and no macro. `references`
+-- names the table as a build view's `table` does: `["<schema>", "<table>"]` (gloss._lib.asked).
 
 
 -- 2. The graph, column by column. (Who depends on whom: gloss.upstream and gloss.downstream.)

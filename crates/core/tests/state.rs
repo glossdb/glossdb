@@ -289,7 +289,7 @@ async fn a_stated_relationship_marks_the_rows_that_find_no_row_on_the_other_side
             "n refers to the codes",
             "
         CREATE TABLE s.c AS SELECT unnest(['a', 'b']) AS n;
-        COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"n\"}}'",
+        COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": [\"s\", \"c\"], \"column\": \"n\"}}'",
         )
         .await
         .unwrap();
@@ -401,7 +401,7 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
         .write(
             "agent:a",
             "a reference",
-            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"nope\"}}'",
+            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": [\"s\", \"c\"], \"column\": \"nope\"}}'",
         )
         .await
         .unwrap();
@@ -410,7 +410,7 @@ async fn a_filter_the_engine_refused_is_no_longer_reported_once_it_is_corrected(
         .write(
             "agent:a",
             "the reference, corrected",
-            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": \"s.c\", \"column\": \"n\"}}'",
+            "COMMENT ON COLUMN s.t.n IS '{\"references\": {\"table\": [\"s\", \"c\"], \"column\": \"n\"}}'",
         )
         .await
         .unwrap();
@@ -463,7 +463,7 @@ async fn a_row_view_and_a_refusal_of_it_go_with_their_output() {
         .write(
             "agent:a",
             "a reference to nothing",
-            "COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": \"s.t\", \"column\": \"nope\"}}'",
+            "COMMENT ON COLUMN c.o.code IS '{\"references\": {\"table\": [\"s\", \"t\"], \"column\": \"nope\"}}'",
         )
         .await
         .unwrap();
