@@ -89,16 +89,15 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
 
   // the card's own tool, which the model is not offered. It works as a
   // route does: a path, GET to read it and POST to send it a form; the
-  // answer is a piece of HTML
+  // answer is a piece of HTML, and `failed` where the server could not do what was sent
   async function card(path, method, fields) {
     const result = await app.callServerTool({ name: "card", arguments: { ...fields, path, method } });
-    const html = result?.structuredContent?.html;
-    if (typeof html === "string") return html;
-    const text = result?.content?.[0]?.text ?? "no answer";
+    const answer = result?.structuredContent;
+    if (typeof answer?.html === "string") return answer;
     const p = document.createElement("p");
     p.className = "problem";
-    p.textContent = text;
-    return p.outerHTML;
+    p.textContent = result?.content?.[0]?.text ?? "no answer";
+    return { html: p.outerHTML, failed: true };
   }
 
   // fixi sends a request per fx-action; `card:<path>` goes to the server
@@ -113,7 +112,13 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
       const all = cfg.body.getAll(key);
       fields[key] = all.length > 1 || key.endsWith("[]") ? JSON.stringify(all) : all[0];
     }
-    cfg.fetch = async () => ({ text: async () => card(path, cfg.method, fields) });
+    cfg.fetch = async () => {
+      const answer = await card(path, cfg.method, fields);
+      // an answer that was not saved: the problem is shown in the question, whose form stays. In place of the
+      // question it would count the question as answered.
+      if (answer.failed) cfg.swap = "afterbegin";
+      return { text: async () => answer.html };
+    };
   });
   document.addEventListener("fx:before", (evt) => evt.target.closest("article")?.classList.add("fx-busy"));
   document.addEventListener("fx:finally", (evt) => evt.target.closest("article")?.classList.remove("fx-busy"));
@@ -146,7 +151,7 @@ const { App, applyHostStyleVariables } = globalThis.ExtApps;
 
   async function load() {
     if (!schema) return;
-    main.innerHTML = await card(`${schema}/ask`, "GET", {});
+    main.innerHTML = (await card(`${schema}/ask`, "GET", {})).html;
     state();
   }
 

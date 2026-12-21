@@ -444,10 +444,13 @@ pub async fn fragment(
     }
 }
 
-/// A tool's answer that carries HTML for the card.
+/// A tool's answer that carries HTML for the card. `failed`: the HTML is the problem, and nothing was done.
 pub fn html(result: Result<String, String>) -> Value {
     match result {
         Ok(html) => json!({ "html": html }),
-        Err(problem) => json!({ "html": format!("<p class=\"problem\">{}</p>", esc(&problem)) }),
+        Err(problem) => json!({
+            "html": format!("<p class=\"problem\">{}</p>", esc(&problem)),
+            "failed": true
+        }),
     }
 }
