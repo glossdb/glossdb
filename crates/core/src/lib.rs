@@ -507,7 +507,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     let mut refused = Vec::new();
     // a delivery is taken whole: where one table of a source or an output is refused, none of its tables moves
     let one_delivery = |a: &Step, b: &Step| a.schema_name == b.schema_name;
-    let mut wrote = each_or_its_refusal(s, &builds, &mut refused, &one_delivery, &|build| {
+    let mut wrote = run_batch(s, &builds, &mut refused, &one_delivery, &|build| {
         // what the view delivers is read first: the statements after it depend on its columns
         s.set("delivered", &build.run.as_str())?;
         generated(s, sql!("plan/build_in"))?;
@@ -520,7 +520,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     // a table that came is in the model before its row view is written
     model::sync(s)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
-    wrote += each_or_its_refusal(s, &views, &mut refused, &|_, _| false, &|view| {
+    wrote += run_batch(s, &views, &mut refused, &|_, _| false, &|view| {
         s.run(&view.run, &[])
     })?;
     // a row view is tried whenever its text is not the one its rules give: refused before and not now, it is over
@@ -561,47 +561,58 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// Steps of the server, in their order: the rows they wrote. They are one transaction. The engine's error ends it,
-/// so where it refuses a step, those before it run once more and are committed without it, and the work goes on
-/// after it: a step runs twice at most. `together` says which steps stand or fall with one another: with the
-/// refused step go those, before it and after it, and none of them is committed. What was refused is added to
-/// `refused`, with the engine's words or with the step that took it along.
-fn each_or_its_refusal<'a>(
+/// Steps of the server, in their order: the rows they wrote. They are one transaction. Where the engine refuses a
+/// step, the transaction is rolled back, and the steps that are left run again from the first one without the
+/// refused step and without those that stand or fall with it (`together`): nothing of a refused delivery is
+/// committed. What was refused is added to `refused`, with the engine's words or with the step that took it along.
+fn run_batch<'a>(
     s: &Session,
     steps: &'a [Step],
     refused: &mut Vec<(&'a Step, String)>,
     together: &dyn Fn(&Step, &Step) -> bool,
     run: &dyn Fn(&Step) -> Result<usize, Error>,
 ) -> Result<usize, Error> {
-    let mut wrote = 0;
-    let mut rest: Vec<&Step> = steps.iter().collect();
-    while !rest.is_empty() {
-        let (rows, stopped) = up_to_a_refusal(s, &rest, together, run)?;
-        wrote += rows;
-        let Some((at, e)) = stopped else { break };
-        let stopped = rest[at];
+    let mut pending: Vec<_> = steps.iter().collect();
+    while !pending.is_empty() {
+        begin(s, "server", "Load tables and write row views", "")?;
+        let mut wrote = 0;
+        let mut failure = None;
+        for (index, &step) in pending.iter().enumerate() {
+            let t = std::time::Instant::now();
+            let result = run(step);
+            note(
+                t,
+                &format!("{} {}.{}", step.kind, step.schema_name, step.object_name),
+            );
+            match result {
+                Ok(n) => wrote += n,
+                Err(e) if e.code == Code::Statement => {
+                    failure = Some((index, e));
+                    break;
+                }
+                Err(e) => return or_rolled_back(s, Err(e)),
+            }
+        }
+        let Some((index, e)) = failure else {
+            s.run("COMMIT", &[])?;
+            return Ok(wrote);
+        };
+        let _ = s.run("ROLLBACK", &[]);
+        let failed = pending.remove(index);
         refused.push((
-            stopped,
+            failed,
             format!("{}: {}", e.engine.unwrap_or_default(), e.message),
         ));
-        for (_, with) in rest
-            .iter()
-            .enumerate()
-            .filter(|(i, step)| *i != at && together(step, stopped))
-        {
-            refused.push((
-                with,
-                "Not loaded: the load of another table of this delivery failed. A delivery is loaded as a unit."
-                    .to_string(),
-            ));
-        }
-        rest = rest[at + 1..]
-            .iter()
-            .filter(|step| !together(step, stopped))
-            .copied()
-            .collect();
+        pending.retain(|&step| {
+            if !together(step, failed) {
+                return true;
+            }
+            let why = "Not loaded: the load of another table of this delivery failed. A delivery is loaded as a unit.";
+            refused.push((step, why.to_string()));
+            false
+        });
     }
-    Ok(wrote)
+    Ok(0)
 }
 
 /// Outcomes of steps, stored in one commit: the engine's words where it refused one, no error where an earlier
@@ -624,58 +635,6 @@ fn store_outcomes(
         generated(s, sql!("plan/outcome"))?;
     }
     s.run("COMMIT", &[]).map(|_| ())
-}
-
-/// The steps up to the first one the engine refuses, committed without those that go with it: the rows they wrote,
-/// and which was refused, why.
-fn up_to_a_refusal(
-    s: &Session,
-    steps: &[&Step],
-    together: &dyn Fn(&Step, &Step) -> bool,
-    run: &dyn Fn(&Step) -> Result<usize, Error>,
-) -> Result<(usize, Option<(usize, Error)>), Error> {
-    let mut stopped: Option<(usize, Error)> = None;
-    loop {
-        let before = stopped.as_ref().map_or(steps.len(), |(at, _)| *at);
-        let left: Vec<(usize, &Step)> = steps[..before]
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, step)| {
-                stopped
-                    .as_ref()
-                    .is_none_or(|(at, _)| !together(step, steps[*at]))
-            })
-            .collect();
-        if left.is_empty() {
-            return Ok((0, stopped));
-        }
-        begin(s, "server", "Load tables and write row views", "")?;
-        let mut wrote = 0;
-        let mut refusal = None;
-        for (at, step) in left {
-            let t = std::time::Instant::now();
-            let ran = run(step);
-            note(
-                t,
-                &format!("{} {}.{}", step.kind, step.schema_name, step.object_name),
-            );
-            match ran {
-                Ok(rows) => wrote += rows,
-                Err(e) if e.code == Code::Statement => {
-                    refusal = Some((at, e));
-                    break;
-                }
-                Err(e) => return or_rolled_back(s, Err(e)),
-            }
-        }
-        if refusal.is_none() {
-            s.run("COMMIT", &[])?;
-            return Ok((wrote, stopped));
-        }
-        let _ = s.run("ROLLBACK", &[]);
-        stopped = refusal;
-    }
 }
 
 /// A step, logged with its time.
