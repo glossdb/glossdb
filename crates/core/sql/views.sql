@@ -247,32 +247,23 @@ c AS (SELECT n.object_name, n.column_name, n.kind,
              regexp_matches(n.column_type, '^(u?(tiny|small|big|huge)?int|integer|double|float|decimal|real|numeric)') AS number,
              (SELECT any_value(said) FROM f WHERE (f.object_name, f.column_name, f.property) = (n.object_name, n.column_name, 'role')) AS role
       FROM gloss.columns n WHERE n.schema_name = of AND n.part = ''
-        AND (n.kind = 'view' OR (n.object_name, n.column_name) IN (FROM named)))
-SELECT of AS schema_name, '' AS object_name, '' AS column_name, p.property FROM (SELECT unnest(['owner', 'specification']) AS property) p
-WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.property) = ('', p.property))
-  -- a source is delivered, nobody asked for it
-  AND NOT (p.property = 'specification' AND EXISTS (FROM f WHERE (f.object_name, f.property) = ('', 'source')))
-UNION ALL
-SELECT of, o.object_name, '', p.property FROM o, (SELECT unnest(['grain', 'role']) AS property) p
-WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', p.property))
-UNION ALL
-SELECT of, o.object_name, '', 'key' FROM o WHERE o.object_name NOT IN (SELECT object_name FROM gloss._lib.keys_in(of, stated))
-UNION ALL
-SELECT of, o.object_name, '', 'fact_type' FROM o
-WHERE EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property, f.said) = (o.object_name, '', 'role', 'fact'))
-  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (o.object_name, '', 'fact_type'))
-UNION ALL
-SELECT of, c.object_name, c.column_name, 'description' FROM c
-WHERE NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'description'))
-UNION ALL
-SELECT of, c.object_name, c.column_name, 'derivation' FROM c
-WHERE c.kind = 'view' AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, 'derivation'))
-UNION ALL
-SELECT of, object_name, column_name, 'role' FROM c WHERE role IS NULL AND number
-UNION ALL
-SELECT of, c.object_name, c.column_name, p.property FROM c, (SELECT unnest(['unit', 'additivity']) AS property) p
-WHERE c.role = 'measure'
-  AND NOT EXISTS (FROM f WHERE (f.object_name, f.column_name, f.property) = (c.object_name, c.column_name, p.property))
+        AND (n.kind = 'view' OR (n.object_name, n.column_name) IN (FROM named))),
+expected AS (
+    SELECT '' AS object_name, '' AS column_name, unnest(['owner','specification']) AS property
+    UNION ALL
+    SELECT object_name, '', unnest(['grain','role','key']) FROM o
+    UNION ALL
+    SELECT object_name, '', 'fact_type' FROM f SEMI JOIN o USING (object_name) WHERE column_name = '' AND property = 'role' AND said = 'fact'
+    UNION ALL
+    SELECT object_name, column_name, unnest(list_concat(
+        ['description'], IF(kind = 'view', ['derivation'], []), IF(number, ['role'], []),
+        IF(role = 'measure', ['unit','additivity'], []))) FROM c
+), covered AS (
+    SELECT object_name, column_name, property FROM f
+    UNION ALL SELECT object_name, '', 'key' FROM gloss._lib.keys_in(of, stated)
+    UNION ALL SELECT '', '', 'specification' FROM f WHERE object_name = '' AND property = 'source'
+)
+SELECT of AS schema_name, * FROM expected ANTI JOIN covered USING (object_name, column_name, property)
 ORDER BY object_name, column_name, property;
 
 -- The lines of its files a source's newest load left out, per build view: what the engine's reader rejected, with
