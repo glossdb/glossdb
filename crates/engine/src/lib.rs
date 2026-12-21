@@ -31,12 +31,33 @@ pub use tokio_util::sync::CancellationToken as Caller;
 pub type Row = Map<String, Value>;
 pub type Params<'a> = &'a [&'a dyn QueryParameter];
 
+/// A check at a snapshot of the lake: what a compiled function is asked for ([`Session::function`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Asked {
+    pub schema_name: String,
+    pub check_name: String,
+    pub snapshot_id: i64,
+}
+
+/// What a check found at a snapshot: the number of its rows, or the engine's error.
+#[derive(Clone, Debug, duckdb_neo::AsDuckDB)]
+#[duckdb(writer)]
+pub struct Found {
+    pub rows_found: Option<i64>,
+    pub error: Option<String>,
+}
+
 /// One connection, for one call.
 pub struct Session {
     base: Arc<Base>,
     conn: Connection,
     stop: CancellationToken,
+    /// Of a connection that works for a compiled function: where it and each connection beside it can be
+    /// interrupted, because the engine does not stop them with the statement that called the function.
+    watched: Option<Watched>,
 }
+
+type Watched = Arc<std::sync::Mutex<Vec<InterruptHandle>>>;
 
 /// A result's column names, each once, as the engine itself names them where a query is read as a table: a name
 /// the result has again gets behind it how many came before (`k`, `k_1`, `K_2`), so that a row keeps every column.
@@ -145,11 +166,107 @@ fn unwritten(e: serde_json::Error) -> Error {
 impl Session {
     /// A connection beside this one, with transactions of its own. It starts nothing more once this call is stopped.
     pub fn beside(&self) -> Result<Session, Error> {
+        let conn = self.base.instance.connect()?;
+        if let Some(watched) = &self.watched {
+            watched
+                .lock()
+                .map_err(|_| Error::new(Code::Internal, "A stopped call left a lock.".to_string()))?
+                .push(conn.interrupt_handle());
+        }
         Ok(Session {
-            conn: self.base.instance.connect()?,
+            conn,
             base: Arc::clone(&self.base),
             stop: self.stop.clone(),
+            watched: self.watched.clone(),
         })
+    }
+
+    /// Compiles a function into the engine, for what SQL cannot do: SQL calls `name(schema, check, snapshot_id)`
+    /// and gets what `work` found for each row of a batch. `work` gets the rows of the batch and a way to a
+    /// connection of its own: the statement that called the function still runs on its connection. The engine
+    /// cannot stop that work with the statement, so it is stopped `deadline` after the function was called.
+    pub fn function(
+        &self,
+        name: &str,
+        deadline: Duration,
+        work: impl Fn(&dyn Fn() -> Result<Session, Error>, &[Asked]) -> Result<Vec<Found>, Error>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), Error> {
+        use duckdb_neo::DuckDBType;
+        use duckdb_neo::scalar::MicroScalar;
+        use duckdb_neo::signature::{FunctionParameter, SignatureBuilder};
+        use duckdb_neo::vector::RowWriter;
+        // the instance holds the function: a strong reference to the instance from it would keep both for ever
+        let base = Arc::downgrade(&self.base);
+        let signature = SignatureBuilder::new()
+            .param(FunctionParameter::new::<String>("schema_name"))
+            .param(FunctionParameter::new::<String>("check_name"))
+            .param(FunctionParameter::new::<i64>("snapshot_id"))
+            .return_type(Found::logical_type(&self.conn)?);
+        let function =
+            move |_: &duckdb_neo::connection::Context,
+                  input: &mut duckdb_neo::data_chunk::VectorCollection,
+                  mut output: duckdb_neo::vector::Vector<'_, Found>| {
+                let asked: Vec<Asked> = {
+                    let schemas = input.get_vector_at::<String>(0)?;
+                    let checks = input.get_vector_at::<String>(1)?;
+                    let snapshots = input.get_vector_at::<i64>(2)?;
+                    (schemas.row_reader()?.iter())
+                        .zip(checks.row_reader()?.iter())
+                        .zip(snapshots.row_reader()?.iter())
+                        .map(|((schema, check), snapshot)| Asked {
+                            schema_name: schema.unwrap_or_default().to_string(),
+                            check_name: check.unwrap_or_default().to_string(),
+                            snapshot_id: snapshot.copied().unwrap_or_default(),
+                        })
+                        .collect()
+                };
+                let stop = CancellationToken::new();
+                let watched = Watched::default();
+                let beside = || {
+                    let base = base.upgrade().ok_or_else(|| {
+                        Error::new(Code::Internal, "The lake is closed.".to_string())
+                    })?;
+                    let first = Session {
+                        conn: base.instance.connect()?,
+                        base,
+                        stop: stop.clone(),
+                        watched: Some(Arc::clone(&watched)),
+                    };
+                    // registered like the connections beside it
+                    first.beside()
+                };
+                let found = std::thread::scope(|scope| {
+                    let (done, wait) = std::sync::mpsc::channel::<()>();
+                    let (stop, watched) = (&stop, &watched);
+                    scope.spawn(move || {
+                        if wait
+                            .recv_timeout(deadline)
+                            .is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Timeout)
+                        {
+                            stop.cancel();
+                            for running in watched.lock().iter().flat_map(|w| w.iter()) {
+                                let _ = running.interrupt();
+                            }
+                        }
+                    });
+                    let found = work(&beside, &asked);
+                    drop(done);
+                    found
+                })
+                // not as an internal error: the engine takes one as fatal and closes the database
+                .map_err(|e| duckdb_neo::Error::invalid_input(e.message))?;
+                output.set_size(asked.len())?;
+                let mut writer = output.row_writer()?;
+                for (row, found) in found.iter().enumerate() {
+                    writer.set(row, found)?;
+                }
+                Ok(())
+            };
+        MicroScalar::with_signature(name, signature, function).register(&self.conn)?;
+        Ok(())
     }
 
     fn query(
@@ -291,7 +408,7 @@ pub struct Own<'a> {
     pub schema: &'a str,
     pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
     /// Run each time the lake is opened: what the server keeps in memory beside the lake.
-    pub memory: &'a str,
+    pub memory: &'a dyn Fn(&Session) -> Result<(), Error>,
     /// Run last each time the lake is opened, the own schema being there: fills what is kept in memory.
     pub ready: &'a dyn Fn(&Session) -> Result<(), Error>,
 }
@@ -337,10 +454,11 @@ impl Db {
             conn: base.instance.connect()?,
             base: Arc::clone(&base),
             stop: CancellationToken::new(),
+            watched: None,
         };
         session.script(init)?;
         session.run("USE lake", &[])?;
-        session.script(own.memory)?;
+        (own.memory)(&session)?;
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
             "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",
@@ -429,6 +547,7 @@ impl Db {
             base: Arc::clone(&self.base),
             conn,
             stop: stop.0.clone(),
+            watched: None,
         };
         // the permit is held as long as the connection works, whoever waits for it
         let mut job = tokio::task::spawn_blocking(move || {

@@ -140,7 +140,7 @@ questions of a source or output, as a web page.
 |---|---|
 | What does a data contract state, and which of its checks fail? | `gloss.contract('<schema>')` |
 | What changed, who changed it, why and when? | `lake.snapshots()` |
-| How many rows did each check return at its latest run, and which data quality dimension does it measure? | `gloss.checks('<schema>')`; the query in `sql` counts the rows now |
+| How many rows does each check return, and which data quality dimension does it measure? | `gloss.checks('<schema>')`; the query in `sql` counts the rows now |
 | Which rows violate a rule? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and loaded table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Which views reference a column that no longer exists? | `gloss.broken_views('<schema>')` |

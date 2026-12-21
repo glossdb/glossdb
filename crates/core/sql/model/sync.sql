@@ -5,9 +5,6 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   UNION ALL
   SELECT o.thing FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss._lib.here o ON o.object_id = c.table_id
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
--- The result of a check that is no longer there goes with the check.
-DELETE FROM gloss_model.check_result
-WHERE (schema_name, object_name) NOT IN (SELECT (schema_name, object_name) FROM gloss._lib.here WHERE kind = 'view' AND part = '_checks');
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
 -- read, and its macros are no part of the graph, like the engine's functions.
 DELETE FROM gloss_model.edge WHERE relationship = 'filled by' OR thing IN (SELECT unnest(getvariable('model_defined')));

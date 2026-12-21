@@ -1274,7 +1274,7 @@ async fn a_contract_is_active_by_its_owners_word_and_shows_what_was_stated_since
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() {
+async fn the_result_of_a_check_is_read_at_the_current_snapshot_and_with_the_contract() {
     let mut l = lake();
     l.source().await;
     let checks = "SELECT rows_found, error, snapshot_id FROM gloss.checks('s')";
@@ -1286,7 +1286,7 @@ async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() 
         )
         .await
         .unwrap();
-    // created: the check ran, and its result is kept with the snapshot it read. The lake has no snapshot for it.
+    // created: the result is of the snapshot that is read. The lake has no snapshot for it.
     let first = l.rows(checks).await;
     assert_eq!(first[0]["rows_found"], 1);
     assert_eq!(first[0]["snapshot_id"], made.snapshot_id.unwrap());
@@ -1294,11 +1294,11 @@ async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() 
         .rows("SELECT max(snapshot_id) AS n FROM lake.snapshots()")
         .await;
     assert_eq!(newest[0]["n"], made.snapshot_id.unwrap());
-    // a load changes the rows the check reads: it runs again
+    // a load changes the rows the check reads
     l.load("k,n,v\n1,a,\n2,b,\n3,c,0.1\n").await;
     let loaded = l.rows(checks).await;
     assert_eq!(loaded[0]["rows_found"], 2);
-    // the contract returns the latest result on the row of the check, and reading it runs nothing
+    // the contract returns the result on the row of the check
     let contract = l
         .rows("SELECT result->>'rows_found' AS rows_found, result->>'snapshot_id' AS snapshot_id FROM gloss.contract('s') WHERE part = '_checks'")
         .await;
@@ -1308,7 +1308,7 @@ async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() 
         contract[0]["snapshot_id"],
         loaded[0]["snapshot_id"].to_string()
     );
-    // metadata on the table runs no check
+    // metadata on the table: the call runs no check, and the result is of the new snapshot
     let said = l
         .write(
             "agent:a",
@@ -1318,11 +1318,10 @@ async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() 
         .await
         .unwrap();
     assert!(said.state_after_call.checks.is_empty());
-    assert_eq!(
-        l.rows(checks).await[0]["snapshot_id"],
-        loaded[0]["snapshot_id"]
-    );
-    // the lake is opened again: every check is run, and its result is there
+    let after = l.rows(checks).await;
+    assert_eq!(after[0]["rows_found"], 2);
+    assert_eq!(after[0]["snapshot_id"], said.snapshot_id.unwrap());
+    // the lake is opened again: the result is there
     let start = glossdb_engine::start::workspace(l.dir.path());
     drop(l.lake);
     l.lake = glossdb_core::Lake::open(&start, common::limits(120)).unwrap();
@@ -1339,7 +1338,7 @@ async fn the_result_of_each_run_of_a_check_is_kept_and_read_with_the_contract() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_check_the_engine_rejected_runs_again_when_a_definition_below_it_changes() {
+async fn a_check_the_engine_rejected_has_a_result_again_when_a_definition_below_it_is_repaired() {
     let l = lake();
     l.source().await;
     l.write(
@@ -1359,32 +1358,21 @@ async fn a_check_the_engine_rejected_runs_again_when_a_definition_below_it_chang
         broken[0]["rows_found"].is_null() && broken[0]["error"].is_string(),
         "{broken:?}"
     );
-    // the name restored: no row changed and the check was not replaced, and it ran again
-    let restored = l
-        .write(
-            "agent:a",
-            "renamed back",
-            "ALTER TABLE s.t RENAME COLUMN m TO n",
-        )
-        .await
-        .unwrap();
-    assert_eq!(restored.state_after_call.checks[0]["rows_found"], 0);
+    // the name restored: no row changed and the check was not replaced
+    l.write(
+        "agent:a",
+        "renamed back",
+        "ALTER TABLE s.t RENAME COLUMN m TO n",
+    )
+    .await
+    .unwrap();
     let repaired = l.rows(checks).await;
     assert!(repaired[0]["error"].is_null(), "{repaired:?}");
     assert_eq!(repaired[0]["rows_found"], 0);
 }
 
-async fn kept_and_now(l: &common::Scratch) -> (serde_json::Value, serde_json::Value) {
-    let r = l
-        .rows(
-            "SELECT rows_found, (SELECT count(*) FROM s._checks.bad) AS now FROM gloss.checks('s')",
-        )
-        .await;
-    (r[0]["rows_found"].clone(), r[0]["now"].clone())
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn a_table_replaced_by_an_empty_one_runs_its_checks() {
+async fn a_check_on_a_table_replaced_by_an_empty_one_finds_no_row() {
     let l = lake();
     l.write(
         "agent:a",
@@ -1394,16 +1382,46 @@ async fn a_table_replaced_by_an_empty_one_runs_its_checks() {
     )
     .await
     .unwrap();
-    assert_eq!(kept_and_now(&l).await, (1.into(), 1.into()));
+    let found = "SELECT rows_found FROM gloss.checks('s')";
+    assert_eq!(l.rows(found).await[0]["rows_found"], 1);
     l.write("agent:a", "replaced", "CREATE OR REPLACE TABLE s.t(i INT)")
         .await
         .unwrap();
-    assert_eq!(kept_and_now(&l).await, (0.into(), 0.into()));
+    assert_eq!(l.rows(found).await[0]["rows_found"], 0);
     // a check that is dropped leaves no result
     l.write("agent:a", "dropped", "DROP VIEW s._checks.bad")
         .await
         .unwrap();
-    assert!(l.rows("FROM gloss_model.check_result").await.is_empty());
+    assert!(l.rows("FROM gloss.checks('s')").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_names_its_table_in_a_text_or_reads_metadata_is_current() {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "a check through query_table and one on the questions",
+        "CREATE VIEW s._checks.any_row AS FROM query_table('s.t');
+         CREATE VIEW s._checks.asked AS FROM s._gloss.question",
+    )
+    .await
+    .unwrap();
+    let found = "SELECT object_name, rows_found, error FROM gloss.checks('s') ORDER BY object_name";
+    let before = l.rows(found).await;
+    assert_eq!(before[0]["rows_found"], 3, "{before:?}");
+    assert_eq!(before[1]["rows_found"], 0, "{before:?}");
+    l.write(
+        "agent:a",
+        "a row and a question",
+        r#"INSERT INTO s.t VALUES (4, 'd', 0.4);
+           INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q', '[["s", "t"]]', 'What is one row?')"#,
+    )
+    .await
+    .unwrap();
+    let after = l.rows(found).await;
+    assert_eq!(after[0]["rows_found"], 4, "{after:?}");
+    assert_eq!(after[1]["rows_found"], 1, "{after:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

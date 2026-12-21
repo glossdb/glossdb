@@ -217,18 +217,19 @@ SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max(snapshot_id, built_snapshot_id) AS snapshot_id
 FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
--- Each check of a source or output, a view in _checks, with its rule where one is recorded, the result of its latest
--- run by the server (the rows it found or the DuckDB error, and the snapshot it read), and the statement that counts
--- its rows now. The server runs a check when the rows it reads change, when its schema is loaded, when the check is
--- created or replaced, and when the lake is opened. It keeps the latest result in memory (gloss_model.check_result), not in the lake.
--- Add AT (VERSION => n) after the name for its state at an earlier snapshot.
+-- Each check of a source or output, a view in _checks, with its rule where one is recorded, its result at the current
+-- snapshot (the rows it finds or the DuckDB error), and the statement that counts its rows. The server runs a check
+-- when its result is read (`gloss_check`, a function compiled into the server) and keeps the result in memory under
+-- the check and the snapshot: a second read at the same snapshot runs nothing. No result is stored in the lake.
+-- Add AT (VERSION => n) after the name in `sql` for its state at an earlier snapshot.
 CREATE MACRO gloss.checks(of) AS TABLE
-SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
-       r.rows_found, r.error, r.snapshot_id,
-       'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
-FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
-LEFT JOIN gloss_model.check_result r ON (r.schema_name, r.object_name) = (o.schema_name, o.object_name)
-WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks';
+SELECT schema_name, part, object_name, rule, severity, dimension, found.rows_found, found.error, snapshot_id, sql
+FROM (SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
+             gloss_check(o.schema_name, o.object_name, s.id::BIGINT) AS found, s.id::BIGINT AS snapshot_id,
+             'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
+      FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
+      CROSS JOIN lake.current_snapshot() s
+      WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks');
 
 -- What of a source or an output nobody stated yet: the rows of the contract without a value. Of the contract itself
 -- its owner, and of an output what was asked for (`specification`). For each table and each view: what one row is,
@@ -374,7 +375,7 @@ term AS (
            (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
             WHERE q.proposal IS NULL AND (q.part, q.object_name, q.column_name, q.property) = ('', u.object_name, u.column_name, u.property))))
   FROM gloss._lib.not_stated(of, (SELECT stated FROM contract_facts)) u),
--- the latest load of each table, on the row of the table that the build view names, and the latest run of each check
+-- the latest load of each table, on the row of the table that the build view names, and the result of each check at the current snapshot
 outcome AS (
   SELECT '' AS part, gloss._lib.asked(t.value).object_name AS object_name, r.built_snapshot_id,
          json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END,
@@ -383,8 +384,8 @@ outcome AS (
   FROM f t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL
-  SELECT o.part, o.object_name, k.snapshot_id, json_object('rows_found', k.rows_found, 'error', k.error)
-  FROM o JOIN gloss_model.check_result k ON k.schema_name = of AND k.object_name = o.object_name WHERE o.part = '_checks'),
+  SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss_check(of, o.object_name, s.id::BIGINT))
+  FROM o CROSS JOIN lake.current_snapshot() s WHERE o.part = '_checks'),
 -- a column has a row where something is stated about it or a question names it
 place AS (
   SELECT '' AS part, '' AS object_name, '' AS column_name

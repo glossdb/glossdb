@@ -112,8 +112,29 @@ each series run twice, the three binaries in turn on the same lake:
 | replace a check on a small view | 152 and 154 ms | 155 and 156 ms | 159 and 160 ms |
 | a comment on a column (runs no check) | 136 and 138 ms | 138 and 140 ms | 138 and 140 ms |
 
-The server runs every check when it opens the lake. On this lake (97 checks) the time from the start of the process
+The server ran every check when it opened the lake. On this lake (97 checks) the time from the start of the process
 to the first answer went from about 330 ms to about 1,800 ms.
+
+The result of a check computed when it is read and kept under the check and the snapshot (22 December 2026), in
+place of the results kept by the write path. The same lake, medians, the build before against this one:
+
+| Call | Results kept by the write path | Computed at the read |
+|---|---|---|
+| `gloss.checks` of a source with 4 checks, first read at a new snapshot | 17 ms | 61 ms |
+| `gloss.checks` of the output with 73 checks, first read at a new snapshot | 18 ms | 1,507 ms |
+| `gloss.contract` of that source, first read at a new snapshot | 46 ms | 85 ms |
+| `gloss.contract` of the output, first read at a new snapshot | 48 ms | 1,200 ms |
+| each of these reads again at the same snapshot | as above | 18, 19, 48 and 49 ms |
+| the terms of one view of the output from `gloss.contract`, first read at a new snapshot (runs no check) | 47 ms | 47 ms |
+| start of the process until the first answer | 1,780 to 1,970 ms | 320 ms |
+| replace a check on a view over 30 million rows | 286 to 288 ms | 292 ms |
+| a comment on a column | 122 ms | 124 ms |
+| a load of a source with 40 checks on a table of 2 million rows (the checks now run side by side) | 470 ms | 409 ms |
+| `gloss.checks` of that source, first read after the load | 17 ms | 18 ms |
+| `gloss.checks` of that source, first read after a comment | 17 ms | 101 ms |
+
+Nine of the 73 checks of the output take more than 50 ms each on the views over 30 million rows. Running the 73
+checks side by side takes about 1.2 s against 1.6 s one after another: DuckDB already uses every core for one check.
 
 The metadata of a schema (`gloss._lib.facts`) is read once per contract read and once per write (21 December 2026).
 Before, a contract read computed it three times (for the terms, for the keys and for the terms that are not recorded)

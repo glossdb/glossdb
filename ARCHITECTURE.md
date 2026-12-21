@@ -20,11 +20,16 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
    n; verified). The result of a call contains the current state of what the call changed. The server stores only
    what the lake does not show: the outcome of a load (the rows delivered, the lines of a file that its reader
    left out, or the DuckDB error), and the fact that DuckDB rejected a row view, until DuckDB accepts it.
-   The result of the latest run of each check (the rows found or the DuckDB error, with the snapshot that was
-   read) is kept in the server's memory and not in the lake (`gloss_model.check_result`, 21 December). The server
-   runs every check when it opens the lake and at every change that can alter the result, so the contract returns
-   the results without running a check. A check whose result depends on the current time or on a file is current
-   only as of its latest run; a query of the check view computes it now.
+   The result of a check (the rows found or the DuckDB error) is computed when `gloss.checks` or `gloss.contract`
+   is read, by a function compiled into the server (`gloss_check`). It reads the check at the snapshot of the read
+   (`AT (VERSION => n)`), and that result does not change, so the server keeps it in memory under the check and
+   the snapshot (an LRU cache of 10,000 results, not in the lake; 22 December). Nothing invalidates a result: a new
+   snapshot is a new key, and the first read at it runs the checks again, side by side. The result of a write reads
+   its checks through the same function, so a read after a load runs none. A read that selects no result runs no
+   check. The function works on connections of its own, which the engine does not stop with the statement that
+   called it: they are interrupted when the deadline of a call has passed since the function was called, and a
+   check that was interrupted has no result. A check whose result depends on the current time or on a file is
+   current as of the first read at its snapshot; a query of the check view computes it now.
 
 ## What the server does for each event
 
@@ -33,18 +38,17 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added; a `full` delivery without a column of the table fails. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
 | An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
-| Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. Keeps the result of each check in memory. |
-| A table is loaded | Runs every check of its schema, also when no row changed: a check that reads the delivered file beside the table has no table whose rows changed (21 December, #364). |
-| A check is created or replaced, or metadata is recorded on it | Runs that check for the result and keeps the result in memory. |
+| Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. |
+| A table is loaded | Runs every check of its schema and returns the results, also when no row changed: a check that reads the delivered file beside the table has no table whose rows changed (21 December, #364). |
+| A check is created or replaced, or metadata is recorded on it | Runs that check and returns its result. |
 | A view is replaced | The same as for changed rows: the rows that violate its rules, and the checks that read it. |
-| A definition changes below a check whose latest run ended with a DuckDB error | Runs that check again, so that a repaired check does not keep the error as its latest result. |
-| The server opens the lake | Runs every check once and keeps the results in memory. |
 | Another view is created, or a table or view is dropped | Reads no data. Returns each dependent view that DuckDB no longer accepts. |
 | Any other metadata is recorded | Reads nothing for the result. |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | Inside the call, right after DuckDB created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it. |
 | A view is created or replaced | Inside the call, right after DuckDB ran the statement: if the view's query can reference an object of the lake, the server binds the query once more on its own. This finds a name without a schema and a view that reads itself. After the commit the server reads the view into its model (its columns and the lineage of each). |
 | A question or a decision is recorded | Nothing. |
 | Somebody wants the current state | Queries the view: the output's view, the check, or the row view. |
+| `gloss.checks` or `gloss.contract` is read | Runs each check of the schema that has no result at the current snapshot and keeps the results in memory. |
 
 **After a call the server builds one plan from what the call changed, and runs it once.** DuckLake's record of the
 call's snapshot names the tables and views that were created, dropped, redefined or received rows. Together with
@@ -243,7 +247,7 @@ after all the loaded tables it depends on (`gloss.upstream`).
    (`upstream`): a question that is open on a source is in the contract of the source (21 December, #365). The
    row holds its metadata entries as one JSON object of terms, each with its basis, including the terms that are
    not defined yet (`gloss._lib.not_stated`); the questions with their answers; the latest load of a table
-   (`gloss.results`) and the latest run of a check (`gloss_model.check_result`); and the snapshot that recorded the terms, which is one comment per row.
+   (`gloss.results`) and the result of each check at the current snapshot (`gloss_check`); and the snapshot that recorded the terms, which is one comment per row.
 
 From the second layer on, each takes its schema as an argument. The graph does not read the metadata: the edges of
 a row view come from its text, as for any view.

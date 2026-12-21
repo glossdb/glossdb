@@ -56,7 +56,7 @@ followed by its columns. A column has a row when a term is stated on it or a que
 | `columns_not_stated` | on the row of a table or view: its other columns, on which nothing is stated yet, as `{"<column>": "<type>"}` |
 | `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. On the row of the schema, `upstream` lists the schemas that its tables and views read; each has its own contract. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
 | `questions` | the questions about the row. The row of a table or view lists each question about it or about one of its columns once, with its text and the owner's answer where one exists. The row of a column lists the `question_id` of each question that names it, with the `property` where the question names a term |
-| `result` | on a table of a source its latest load, on a check its latest run: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
+| `result` | on a table of a source its latest load, on a check its result at the current snapshot: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
 | `changed_since` | whether the row changed after the owner accepted the contract |
 
@@ -98,9 +98,9 @@ Every view in `_checks` is a check: it returns the rows that violate its rule. W
 each check fails on its own and identifies the table whose owner must act. `dimension`: `uniqueness`, `completeness`,
 `conformity`, `consistency`, `accuracy`, `timeliness` or `coverage`.
 
-The lake runs a check when the check is created or replaced, when the rows it reads change, when a table or view it
-reads is replaced, and when the server starts. A load runs every check of its source. `gloss.checks('<schema>')` and the contract return the result
-of the latest run of each check with the snapshot that was read; they run no check. `FROM <schema>._checks.<check>`
+`gloss.checks('<schema>')` and the contract return the result of each check at the current snapshot, with its
+`snapshot_id`. The first read after a change of the lake runs the checks; a further read at the same snapshot runs
+none. The result of a write lists the checks that read what the write changed, and the result of a load every check of its source. `FROM <schema>._checks.<check>`
 computes the result now, and with `AT (VERSION => n)` for an earlier snapshot.
 
 ## A question, its answer, a remark

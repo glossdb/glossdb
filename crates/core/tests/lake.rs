@@ -169,6 +169,13 @@ async fn a_committed_call_is_answered_as_committed_when_the_work_after_it_is_sto
     assert!(said.snapshot_id.is_some());
     assert_eq!(said.failed_after_call.len(), 1);
     assert_eq!(said.failed_after_call[0]["kind"], "after the call");
+    // a read of that check is stopped as well
+    let read = l
+        .lake
+        .read(glossdb_engine::Caller::new(), "FROM gloss.checks('c')")
+        .await;
+    let e = read.unwrap_err();
+    assert_eq!(e.code, glossdb_engine::Code::Deadline, "{e:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -205,7 +212,7 @@ async fn a_first_start_that_stopped_after_the_schema_is_finished_by_the_next_sta
     let own = glossdb_engine::Own {
         schema: glossdb_core::OWN,
         fill: &|s| s.script("SELECT * FROM not_there"),
-        memory: "",
+        memory: &|_| Ok(()),
         ready: &|_| Ok(()),
     };
     assert!(glossdb_engine::Db::open(&start, limits(120), &own).is_err());

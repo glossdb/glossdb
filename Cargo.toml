@@ -38,6 +38,8 @@ debug = false
 opt-level = 3
 
 [workspace.dependencies]
+# The results of checks, each under its check and its snapshot; the least recently read ones go.
+moka = { version = "0.12", default-features = false, features = ["sync"] }
 # `preserve_order`: a JSON object keeps its authored key order, so a
 # comment reads back as it was written.
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth", "raw_value"] }
