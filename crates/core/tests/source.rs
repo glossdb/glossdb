@@ -401,9 +401,9 @@ async fn something_stated_on_a_build_view_reads_no_file() {
     // the view written anew is a new way to read the file: the table is read through it
     l.write(
         "agent:a",
-        "one column fewer",
+        "the columns by name",
         &format!(
-            "CREATE OR REPLACE VIEW s._build.t AS SELECT k, n FROM read_csv('{}')",
+            "CREATE OR REPLACE VIEW s._build.t AS SELECT k, n, v FROM read_csv('{}')",
             l.file("t.csv", "k,n,v\n1,a,0.2\n9,z,0.9\n")
         ),
     )

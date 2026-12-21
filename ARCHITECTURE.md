@@ -30,7 +30,7 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 
 | Event | What the server does after the call |
 |---|---|
-| A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
+| A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added; a `full` delivery without a column of the table fails. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
 | An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
 | Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. Keeps the result of each check in memory. |
@@ -305,6 +305,9 @@ Size of the spike: 375 lines of SQL in 18 files, and 251 lines of Rust for the c
 
    **A value that does not fit the type of its column fails the load in the same way**: DuckDB would round it
    silently.
+
+   **A `full` delivery without a column that the table has fails the load** (21 December, #352): the rows that stay
+   would keep the values of the delivery before, and nothing would say so. The error names the columns.
 
    **A key that names a column the table does not have** (new, renamed or misspelled) is DuckDB's own error on the
    `MERGE`. A new column of a delivery is added to the table, but a new key column is not, because no existing row
