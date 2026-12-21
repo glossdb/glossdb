@@ -1373,3 +1373,119 @@ async fn a_check_the_engine_rejected_runs_again_when_a_definition_below_it_chang
     assert!(repaired[0]["error"].is_null(), "{repaired:?}");
     assert_eq!(repaired[0]["rows_found"], 0);
 }
+
+async fn kept_and_now(l: &common::Scratch) -> (serde_json::Value, serde_json::Value) {
+    let r = l
+        .rows(
+            "SELECT rows_found, (SELECT count(*) FROM s._checks.bad) AS now FROM gloss.checks('s')",
+        )
+        .await;
+    (r[0]["rows_found"].clone(), r[0]["now"].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_replaced_by_an_empty_one_runs_its_checks() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "a table and a check",
+        "CREATE SCHEMA s; CREATE SCHEMA s._checks; CREATE TABLE s.t(i INT); INSERT INTO s.t VALUES (1);
+         CREATE VIEW s._checks.bad AS SELECT * FROM s.t WHERE i > 0",
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_and_now(&l).await, (1.into(), 1.into()));
+    l.write("agent:a", "replaced", "CREATE OR REPLACE TABLE s.t(i INT)")
+        .await
+        .unwrap();
+    assert_eq!(kept_and_now(&l).await, (0.into(), 0.into()));
+    // a check that is dropped leaves no result
+    l.write("agent:a", "dropped", "DROP VIEW s._checks.bad")
+        .await
+        .unwrap();
+    assert!(l.rows("FROM gloss_model.check_result").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_stated_as_text_keeps_the_contract_readable() {
+    let l = lake();
+    let answer = l
+        .write(
+            "agent:a",
+            "a key that is no list",
+            r#"CREATE SCHEMA s; CREATE TABLE s.t(i INT); COMMENT ON TABLE s.t IS '{"key": "i"}'"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.state_after_call.metadata_invalid.len(), 1);
+    let key = terms(&l, "s", "t.key = 'key'").await;
+    assert_eq!(key.len(), 1, "{key:?}");
+    assert_eq!(key[0]["says"], "i");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_newest_answer_to_a_question_is_one_row() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "a question",
+        "CREATE SCHEMA s; CREATE TABLE s.t(i INT);
+         INSERT INTO s._gloss.question (question_id, subjects, question) VALUES ('q', [['s', 't', 'i', 'unit']], 'unit?')",
+    )
+    .await
+    .unwrap();
+    for (reason, answer) in [
+        ("an answer", r#"('q', 'answered', 'old', '{"unit": "m"}')"#),
+        ("a correction", "('q', 'unknown', NULL, NULL)"),
+    ] {
+        l.write(
+            "person:p",
+            reason,
+            &format!("INSERT INTO s._gloss.decision VALUES {answer}"),
+        )
+        .await
+        .unwrap();
+    }
+    let q = l.rows("FROM gloss.questions('s')").await;
+    assert_eq!(q[0]["answer"], "unknown");
+    assert!(q[0]["note"].is_null() && q[0]["value"].is_null(), "{q:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_on_a_column_of_a_build_view_is_not_measured() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "a rule where no row view is written",
+        r#"CREATE SCHEMA s; CREATE SCHEMA s._build; CREATE VIEW s._build.v AS SELECT 1 AS i;
+           COMMENT ON COLUMN s._build.v.i IS '{"minimum": 5}'"#,
+    )
+    .await
+    .unwrap();
+    let rule = terms(&l, "s", "c.part = '_build' AND t.key = 'minimum'").await;
+    assert_eq!(rule[0]["basis"], "assumed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_created_after_acceptance_is_a_change() {
+    let l = lake();
+    l.write(
+        "person:p",
+        "accepted",
+        r#"CREATE SCHEMA s; CREATE SCHEMA s._checks; CREATE TABLE s.t(i INT);
+           INSERT INTO s._gloss.schema_comment VALUES ('{"owner": "p", "status": "active"}')"#,
+    )
+    .await
+    .unwrap();
+    l.write(
+        "agent:a",
+        "a check",
+        "CREATE VIEW s._checks.bad AS SELECT i FROM s.t WHERE i > 0",
+    )
+    .await
+    .unwrap();
+    let rows = l
+        .rows("SELECT changed_since FROM gloss.contract('s') WHERE part = '_checks'")
+        .await;
+    assert_eq!(rows[0]["changed_since"], true);
+}

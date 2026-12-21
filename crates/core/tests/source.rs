@@ -806,3 +806,123 @@ async fn a_load_is_compared_after_a_later_load_added_a_column() {
     l.load("k,n,v,w\n1,a,0.2,x\n2,b,0.5,y\n3,c,0.1,z\n").await;
     assert_eq!(l.rows(&compare).await.len(), lines);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_is_compared_with_the_table_before_it_whatever_is_loaded_later() {
+    let l = lake();
+    l.source_of("s", "t", "append", &[], "i,v\n1,1\n2,2\n")
+        .await;
+    let second = l.load("i,v\n3,3\n").await;
+    let compare = second.state_after_call.load_changed[0]["query"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let typical = format!(
+        "SELECT before FROM ({compare}) WHERE column_name = 'v' AND line = 'typical value'"
+    );
+    let first = l.rows(&typical).await;
+    assert_eq!(first[0]["before"], "1.5");
+    // the row of the table in the contract names the same comparison
+    let named = l
+        .rows("SELECT result->>'query' AS query FROM gloss.contract('s') WHERE (part, object_name, column_name) = ('', 't', '')")
+        .await;
+    let named = named[0]["query"].as_str().unwrap();
+    assert_eq!(l.rows(named).await, l.rows(&compare).await);
+    l.load("i,v\n4,100\n5,200\n").await;
+    assert_eq!(l.rows(&typical).await, first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_delivery_without_a_column_of_the_table_fails() {
+    let l = lake();
+    l.source().await;
+    let answer = l.load("k,n\n1,a\n2,b\n3,c\n4,d\n").await;
+    let failed = &answer.failed_after_call;
+    assert_eq!(failed.len(), 1, "{answer:?}");
+    assert!(
+        failed[0]["error"].as_str().unwrap().contains("\"v\""),
+        "{failed:?}"
+    );
+    let stands = l.rows("SELECT count(*) AS n, count(v) AS v FROM s.t").await;
+    assert_eq!((&stands[0]["n"], &stands[0]["v"]), (&3.into(), &2.into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_failures_do_not_split_a_delivery() {
+    let l = lake();
+    l.write(
+        "agent:a",
+        "three tables of two schemas",
+        "CREATE SCHEMA a; CREATE SCHEMA b; CREATE SCHEMA a._build; CREATE SCHEMA b._build;
+         CREATE TABLE a.x(i INT); INSERT INTO a.x VALUES (0);
+         CREATE TABLE a.y(i INT); INSERT INTO a.y VALUES (0);
+         CREATE TABLE b.z(i INT); INSERT INTO b.z VALUES (0)",
+    )
+    .await
+    .unwrap();
+    // x and z depend on nothing, y on x: the order is x, z, y. z and y cannot be converted
+    let answer = l
+        .write(
+            "agent:a",
+            "their build views",
+            r#"CREATE VIEW a._build.x AS SELECT 1 AS i;
+               COMMENT ON VIEW a._build.x IS '{"table": ["a", "x"]}';
+               CREATE VIEW b._build.z AS SELECT 1.5 AS i;
+               COMMENT ON VIEW b._build.z IS '{"table": ["b", "z"]}';
+               CREATE VIEW a._build.y AS SELECT i + 0.5 AS i FROM a.x;
+               COMMENT ON VIEW a._build.y IS '{"table": ["a", "y"]}'"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.failed_after_call.len(), 3, "{answer:?}");
+    let stands = l
+        .rows("SELECT a.x.i AS x, a.y.i AS y, b.z.i AS z FROM a.x, a.y, b.z")
+        .await;
+    assert_eq!(stands[0]["x"], 0, "{stands:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_beside_a_load_does_not_load_the_file_again() {
+    let l = lake();
+    l.source_of("s", "t", "append", &[], "i\n1\n2\n").await;
+    l.file("t.csv", "i\n3\n4\n");
+    // the first call changes nothing and takes long; the load is sent while it runs
+    let (slow, load) = tokio::join!(
+        l.write(
+            "agent:a",
+            "nothing is written",
+            "SELECT sum(sqrt(i)) FROM range(500000000) t(i)"
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            l.write(
+                "agent:b",
+                "a load",
+                "INSERT INTO s._gloss.load VALUES ('again')",
+            )
+            .await
+        }
+    );
+    assert_eq!(slow.unwrap().snapshot_id, None);
+    assert!(load.unwrap().failed_after_call.is_empty());
+    let rows = l.rows("SELECT list(i ORDER BY i) AS i FROM s.t").await;
+    assert_eq!(rows[0]["i"], serde_json::json!([1, 2, 3, 4]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_runs_a_check_that_reads_the_file_and_no_table() {
+    let l = lake();
+    l.source().await;
+    let file = l.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
+    l.write(
+        "agent:a",
+        "a check on the delivered file",
+        &format!("CREATE VIEW s._checks.high AS SELECT k FROM read_csv('{file}') WHERE k > 100"),
+    )
+    .await
+    .unwrap();
+    let found = "SELECT rows_found FROM gloss.checks('s') WHERE object_name = 'high'";
+    assert_eq!(l.rows(found).await[0]["rows_found"], 0);
+    let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n101,d,0.4\n").await;
+    assert_eq!(l.rows(found).await[0]["rows_found"], 1, "{answer:?}");
+}
