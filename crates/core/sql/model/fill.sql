@@ -11,6 +11,23 @@ CREATE OR REPLACE TEMP TABLE _gloss_edge AS
 SELECT thing, e.position, e.basis, e.in_column,
        CASE WHEN len(e.needs) > 0 THEN gloss._lib.thing(e.needs[1], CASE len(e.needs) WHEN 3 THEN e.needs[2] ELSE '' END, e.needs[-1], 'table') END AS needs
 FROM (SELECT thing, unnest(edges) AS e FROM _gloss_read);
+-- Read both value and row sources before column-less constants are encoded as self references.
+-- Retire old inferred reads only after sync.sql used the previous graph to find affected dependents.
+DELETE FROM gloss_model.edge WHERE evidence = 'plan' AND thing IN (SELECT unnest(getvariable('model_again')));
+INSERT INTO gloss_model.edge
+WITH RECURSIVE candidate AS MATERIALIZED (
+  SELECT DISTINCT thing, needs FROM _gloss_edge
+  WHERE needs IS NOT NULL AND thing <> needs AND basis IN ('rows','value')
+  EXCEPT SELECT thing, needs FROM gloss_model.edge WHERE evidence = 'text'
+),
+-- Macros expand in the plan. A scan reachable via explicit reads already has a path and keeps that distance.
+covered(thing, needs) AS (
+  SELECT e.thing, e.needs FROM gloss_model.edge e
+  WHERE e.evidence = 'text' AND e.thing IN (SELECT thing FROM candidate)
+  UNION
+  SELECT c.thing, e.needs FROM covered c JOIN gloss_model.edge e ON c.needs = e.thing WHERE e.evidence = 'text'
+)
+SELECT thing, 'reads', 'plan', needs FROM candidate ANTI JOIN covered USING (thing, needs);
 INSERT INTO gloss_model.column_edge
 SELECT e.thing, coalesce(c.column_name, ''), CASE e.basis WHEN 'no plan' THEN 'not read' ELSE e.basis END, CASE e.basis WHEN 'value' THEN coalesce(e.needs, e.thing) ELSE e.needs END, e.in_column
 FROM _gloss_edge e LEFT JOIN gloss_model.column c ON c.thing = e.thing AND c.column_order = e.position

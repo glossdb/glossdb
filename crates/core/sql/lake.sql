@@ -52,10 +52,8 @@ SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.co
 FROM gloss_model.column c JOIN gloss._lib.here o USING (thing)
 ORDER BY schema_name, part, object_name, column_order;
 
--- The graph (gloss_model.edge): one thing depends on another, and each row is a sentence. `<view or macro> reads
--- <thing>`: its text names it. `<table> filled by <view>`: the newest comment on the view asks for it (`table`).
--- A row follows from one text or one comment alone: what comes or goes elsewhere does not change it, and a name nothing
--- belongs to is a thing that is not there.
+-- Edges go from dependent to input. The model reconciles parsed names and bound scans in one transaction.
+-- A table reads through its producer only along a separate 'filled by' edge.
 
 -- The full names in a query, as the engine's parser reads it. A first part before a schema is a schema with a part
 -- (`<schema>._build.<view>`). A table without a schema is a name inside the query or a file, and a function without one is
@@ -103,8 +101,8 @@ UNION ALL
 SELECT error(concat_ws('.', of, nullif(of_part, ''), of_object) || ' has no column ' || of_column)
 WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_name, part, object_name, column_name) = (of, of_part, of_object, of_column));
 
--- Everything that depends on a thing, through everything between, with the shortest distance (1: its text names it, or
--- it is the table the view fills). Where a table and a macro share the name: of_kind := 'table macro'. For something in a
+-- Everything that depends on a thing, through everything between, with the shortest distance (1: a direct read or
+-- the table the view fills). Where a table and a macro share the name: of_kind := 'table macro'. For something in a
 -- part: gloss.downstream('<schema>', '<name>', of_part := '_build'). A name the lake does not have has no `kind`.
 CREATE MACRO gloss.downstream(of, of_object, of_part := '', of_kind := NULL) AS TABLE
 WITH RECURSIVE d(thing, distance) USING KEY (thing) AS (

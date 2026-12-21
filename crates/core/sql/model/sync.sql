@@ -15,12 +15,12 @@ WITH t AS MATERIALIZED (
                  SELECT o.thing, CASE i.type WHEN 'scalar' THEN 'SELECT ' ELSE '' END || i.sql
                  FROM gloss._lib.here o JOIN __ducklake_metadata_lake.ducklake_macro_impl i ON i.macro_id = o.object_id)
   WHERE thing.schema_name <> 'gloss' AND thing IN (SELECT unnest(getvariable('model_defined'))))
-SELECT DISTINCT t.thing, 'reads', n.thing FROM t, gloss._lib.names(t.sql) n
+SELECT DISTINCT t.thing, 'reads', 'text', n.thing FROM t, gloss._lib.names(t.sql) n
 -- a call is of a macro where the lake has or had one there: `k.upper()` is the engine's function on a column
 WHERE n.thing.kind = 'table or view' OR (n.thing.schema_name <> 'gloss' AND n.thing IN (SELECT thing FROM gloss._lib.named));
 -- Who is filled by whom: the newest comment on each view, also where it was stated on the view that had the name before.
 INSERT INTO gloss_model.edge
-SELECT gloss._lib.thing(t.schema_name, t.part, t.object_name, 'table'), 'filled by', thing
+SELECT gloss._lib.thing(t.schema_name, t.part, t.object_name, 'table'), 'filled by', 'target', thing
 FROM (SELECT o.thing, gloss._lib.asked(CASE WHEN json_valid(c.value) THEN c.value::JSON->'table' END) AS t
       FROM (SELECT n.thing, arg_max_null(t.value, t.begin_snapshot) AS value
             FROM __ducklake_metadata_lake.ducklake_tag t
@@ -30,4 +30,6 @@ WHERE t IS NOT NULL;
 -- The columns of a view, and what each is made from, can change with its own text and with the definition of anything it
 -- reads, through everything between. All of those are read again (model/again.sql).
 SET VARIABLE model_again = (SELECT coalesce(list(thing), [])
-  FROM gloss._lib.reached(list_transform(getvariable('model_defined'), lambda t: {'thing': t, 'by_rows': false, 'by_definition': true}), false));
+  FROM gloss._lib.reached(list_transform(list_distinct(list_concat(getvariable('model_defined'),
+       -- A plan may be unavailable while an input is missing. Retry on definition changes, including after reopen.
+       (SELECT list(thing) FROM gloss_model.column_edge WHERE basis = 'not read'))), lambda t: {'thing': t, 'by_rows': false, 'by_definition': true}), false));

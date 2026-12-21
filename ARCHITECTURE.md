@@ -165,7 +165,7 @@ source or output as an argument. A metadata table is queried like any other tabl
 Where the schema is a value, the macro uses DuckDB's `query(...)` (`gloss._lib.rows`). After a call the server
 reads the metadata of the affected schemas with one generated statement that names each of them.
 
-**The dependency graph: a node is a name and a kind, and an edge follows from one text.** A node is a location,
+**The dependency graph uses names and kinds.** A node is a location,
 `<schema>.<part>.<name>`, and one of three kinds: table or view, table macro, scalar macro. These are DuckDB's
 three namespaces. The id of an object in DuckLake identifies one version of it and changes with every
 replacement, so the graph does not use it. An edge goes from the dependent object to the object it depends on:
@@ -173,12 +173,17 @@ replacement, so the graph does not use it. An edge goes from the dependent objec
 | Object | Relationship | Depends on | Derived from |
 |---|---|---|---|
 | a view | `reads` | a table, a view, a macro | the text of the view |
+| a view | `reads` | a table or view | a bound input without a path through the parsed names |
 | a macro | `reads` | a table, a view, a macro | the text of the macro, in each of its overloads |
 | a table | `filled by` | a view | the latest comment on the view, its property `table` |
 
-An edge is derived from one text or one comment, so it does not change when another object is created or
-dropped. A name that no object has is a node that does not exist: dropped, or not loaded yet. This holds because
-texts contain schema-qualified names.
+Every non-local input in a view's column lineage must be reachable by following its `reads` edges.
+The model records how each edge was found (`evidence`). Parsed names (`text`) survive a missing input.
+A build comment (`target`) connects a table to its producer. When DuckDB resolves a table name in a
+string such as `query_table('s.t')`, the bound plan supplies a `plan` edge if no path of text reads
+already reaches the input. This includes a scan that supplies only rows to `count(*)`. Macros expand
+in the plan, so adding every scan directly would shorten paths through macros. A view that calls two
+nested macros to read a table is three object steps from it and one column step.
 
 DuckDB resolves a name without a schema each time the view runs: first in the schema of the view, then in `main`;
 inside a macro, in the schema of the view that calls it. No DuckDB setting turns this off (`search_path` only adds
@@ -191,9 +196,8 @@ A macro must not have the name of a DuckDB function, because it would replace th
 same schema.
 
 What remains: a table in `main` is found without its schema, which nothing in glossdb uses; a macro whose text
-cannot be bound without its arguments is only checked when a view calls it; and a table named in a string
-(`query_table('…')`, `query('…')`) has no edge, although column lineage follows it. The server's own macros are not
-in the graph.
+cannot be bound without its arguments is only checked when a view calls it. A reference in a string requires a plan DuckDB can bind.
+The server's own macros are outside the graph.
 
 Considered and not used (16 December 2026): a graph library in Rust (petgraph: a traversal under 1 ms where SQL
 takes 2 to 5 ms of a call of about 120 ms, at the price of a second copy whose results go back into SQL), and a
