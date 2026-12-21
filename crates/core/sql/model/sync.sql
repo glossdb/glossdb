@@ -5,6 +5,15 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   UNION ALL
   SELECT o.thing FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss._lib.here o ON o.object_id = c.table_id
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
+-- Follow the old reads before removing them. Every new read is owned by a changed or rebound
+-- definition, already in this set. A new outgoing edge cannot add a consumer of its owner.
+-- Retry unavailable bindings on DDL, including a missing string input after a cold start.
+SET VARIABLE model_again = (
+  WITH seeds AS (SELECT unnest(getvariable('model_defined')) AS thing
+                  UNION SELECT thing FROM gloss_model.issue
+                        WHERE state IN ('broken', 'unknown') AND len(getvariable('model_defined')) > 0)
+  SELECT coalesce(list(thing), []) FROM gloss._lib.reached(
+    (SELECT list({'thing': thing, 'by_rows': false, 'by_definition': true}) FROM seeds), false));
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
 -- read, and its macros are no part of the graph, like the engine's functions.
 DELETE FROM gloss_model.edge WHERE relationship = 'filled by' OR thing IN (SELECT unnest(getvariable('model_defined')));
@@ -27,9 +36,3 @@ FROM (SELECT o.thing, gloss._lib.asked(CASE WHEN json_valid(c.value) THEN c.valu
             JOIN (SELECT object_id, arg_max(thing, begin_snapshot) AS thing FROM gloss._lib.named WHERE schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1) n USING (object_id)
             WHERE t.key = 'comment' GROUP BY 1) c JOIN gloss._lib.here o USING (thing) WHERE o.kind = 'view')
 WHERE t IS NOT NULL;
--- The columns of a view, and what each is made from, can change with its own text and with the definition of anything it
--- reads, through everything between. All of those are read again (model/again.sql).
-SET VARIABLE model_again = (SELECT coalesce(list(thing), [])
-  FROM gloss._lib.reached(list_transform(list_distinct(list_concat(getvariable('model_defined'),
-       -- A plan may be unavailable while an input is missing. Retry on definition changes, including after reopen.
-       (SELECT list(thing) FROM gloss_model.column_edge WHERE basis = 'not read'))), lambda t: {'thing': t, 'by_rows': false, 'by_definition': true}), false));

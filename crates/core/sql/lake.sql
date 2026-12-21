@@ -68,9 +68,10 @@ WHERE s <> '';
 
 -- Whether a query, as the engine's parser has it, can name something of the lake: it names a table, or calls a function that is
 -- not the engine's or one that takes a table's name as a string.
-CREATE MACRO gloss._lib.names_any(tree) AS EXISTS (
+-- For lineage, skip bare file paths and local names (CTEs). The admission check still binds bare names.
+CREATE MACRO gloss._lib.names_any(tree, qualified_only := false) AS EXISTS (
   FROM json_tree(tree) WHERE type = 'OBJECT'
-  AND (value->>'type' = 'BASE_TABLE'
+  AND ((value->>'type' = 'BASE_TABLE' AND (NOT qualified_only OR coalesce(value->>'schema_name', '') <> ''))
     OR (value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function) OR lower(value->>'function_name') IN ('query', 'query_table')))));
 
 -- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.

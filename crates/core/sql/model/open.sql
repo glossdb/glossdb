@@ -15,12 +15,15 @@ CREATE TABLE gloss_model.edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, o
 CREATE TABLE gloss_model.column (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                  column_order BIGINT, column_name VARCHAR, column_type VARCHAR);
 -- per view, each of its columns with the columns its value is made from (`basis` 'value') and, with no column name, the
--- columns that decide which rows it has, with `*` for each table or view whose rows it reads (`basis` 'rows'), from the
+-- columns that decide which rows it has, including the rows of each table or view whose rows it reads (`basis` 'rows'), from the
 -- engine's plan of its text (crates/core/src/plan.rs). One step: the columns are of the tables and views named there. What is made from
--- no column of the lake (constants, a file) names the view itself and no column. `basis` 'not read': there is no plan,
--- `in_column` says why.
+-- no column of the lake (constants, a file) names the view itself and no column. For another input, NULL means
+-- its rows. Only the public read renders this as '*', so a real column named "*" remains distinct.
 CREATE TABLE gloss_model.column_edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR, basis VARCHAR,
                                       needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), in_column VARCHAR);
+-- A failed analysis belongs to a definition, never to an invented column.
+CREATE TABLE gloss_model.issue (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
+                                state VARCHAR, reason VARCHAR);
 -- per view the engine no longer accepts: the columns its text names that a table no longer has
 CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR);

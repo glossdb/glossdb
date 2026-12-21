@@ -27,6 +27,11 @@ SELECT schema_name FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'l
 SET VARIABLE changed = (SELECT coalesce(list({'thing': thing, 'by_rows': by_rows, 'by_definition': by_definition}), []) FROM (
   SELECT thing, rows_changed AS by_rows, defined AS by_definition FROM _gloss_touched WHERE part <> '_gloss'
   UNION ALL
+  -- A missing plan can hide a dependency. Reconsider that view on data changes without inventing
+  -- an edge to every table. Source loads still require the normal delivery event.
+  SELECT thing, true, false FROM gloss_model.issue WHERE state = 'unknown'
+    AND (EXISTS (FROM _gloss_touched WHERE rows_changed AND part <> '_gloss') OR EXISTS (FROM _gloss_loaded))
+  UNION ALL
   SELECT thing, false, true FROM gloss._lib.named WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss'
   UNION ALL
   SELECT e.needs, true, false FROM gloss_model.edge e LEFT JOIN _gloss_touched t ON t.thing = e.needs

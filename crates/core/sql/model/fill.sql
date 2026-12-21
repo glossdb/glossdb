@@ -1,24 +1,29 @@
 -- What was read again goes into the model: `model_read`, with each thing by its place in `model_again`.
 DELETE FROM gloss_model.column WHERE thing IN (SELECT unnest(getvariable('model_again')));
 DELETE FROM gloss_model.column_edge WHERE thing IN (SELECT unnest(getvariable('model_again')));
+DELETE FROM gloss_model.issue WHERE thing IN (SELECT unnest(getvariable('model_again')));
 DELETE FROM gloss_model.gone WHERE thing IN (SELECT unnest(getvariable('model_again')));
 CREATE OR REPLACE TEMP TABLE _gloss_read AS
 SELECT getvariable('model_again')[r.place] AS thing, r.* EXCLUDE (place)
-FROM (SELECT unnest(from_json(getvariable('model_read'), '[{"place": "BIGINT", "columns": [["VARCHAR"]], "edges": [{"position": "BIGINT", "basis": "VARCHAR", "needs": ["VARCHAR"], "in_column": "VARCHAR"}], "gone": [["VARCHAR"]]}]')) AS r);
+FROM (SELECT unnest(from_json(getvariable('model_read'), '[{"place": "BIGINT", "columns": [["VARCHAR"]], "scans": [["VARCHAR"]], "issue": {"state": "VARCHAR", "reason": "VARCHAR"}, "edges": [{"position": "BIGINT", "needs": ["VARCHAR"], "in_column": "VARCHAR"}], "gone": [["VARCHAR"]]}]')) AS r);
 INSERT INTO gloss_model.column
 SELECT thing, generate_subscripts(columns, 1), unnest(columns)[1], lower(unnest(columns)[2]) FROM _gloss_read;
 CREATE OR REPLACE TEMP TABLE _gloss_edge AS
-SELECT thing, e.position, e.basis, e.in_column,
+SELECT thing, e.position, e.in_column,
        CASE WHEN len(e.needs) > 0 THEN gloss._lib.thing(e.needs[1], CASE len(e.needs) WHEN 3 THEN e.needs[2] ELSE '' END, e.needs[-1], 'table') END AS needs
 FROM (SELECT thing, unnest(edges) AS e FROM _gloss_read);
--- Read both value and row sources before column-less constants are encoded as self references.
--- Retire old inferred reads only after sync.sql used the previous graph to find affected dependents.
-DELETE FROM gloss_model.edge WHERE evidence = 'plan' AND thing IN (SELECT unnest(getvariable('model_again')));
+INSERT INTO gloss_model.issue
+SELECT thing, issue.state, issue.reason FROM _gloss_read WHERE issue IS NOT NULL;
+-- Keep a missing input as a repair hint only while the same view is broken. sync.sql already
+-- removed edges owned by definitions that were replaced or dropped.
+DELETE FROM gloss_model.edge WHERE evidence = 'plan' AND thing IN (
+  SELECT thing FROM _gloss_read WHERE issue.state IS DISTINCT FROM 'broken');
 INSERT INTO gloss_model.edge
 WITH RECURSIVE candidate AS MATERIALIZED (
-  SELECT DISTINCT thing, needs FROM _gloss_edge
-  WHERE needs IS NOT NULL AND thing <> needs AND basis IN ('rows','value')
-  EXCEPT SELECT thing, needs FROM gloss_model.edge WHERE evidence = 'text'
+  SELECT * FROM (SELECT thing, gloss._lib.thing(n[1], IF(len(n) = 3, n[2], ''), n[-1], 'table') AS needs
+                 FROM (SELECT thing, unnest(scans) AS n FROM _gloss_read))
+  WHERE thing <> needs
+  EXCEPT SELECT thing, needs FROM gloss_model.edge WHERE relationship = 'reads'
 ),
 -- Macros expand in the plan. A scan reachable via explicit reads already has a path and keeps that distance.
 covered(thing, needs) AS (
@@ -29,14 +34,13 @@ covered(thing, needs) AS (
 )
 SELECT thing, 'reads', 'plan', needs FROM candidate ANTI JOIN covered USING (thing, needs);
 INSERT INTO gloss_model.column_edge
-SELECT e.thing, coalesce(c.column_name, ''), CASE e.basis WHEN 'no plan' THEN 'not read' ELSE e.basis END, CASE e.basis WHEN 'value' THEN coalesce(e.needs, e.thing) ELSE e.needs END, e.in_column
-FROM _gloss_edge e LEFT JOIN gloss_model.column c ON c.thing = e.thing AND c.column_order = e.position
--- the engine writes no plan of a query over a file
-WHERE e.basis <> 'no plan' OR e.thing IN (SELECT thing FROM gloss_model.edge WHERE relationship = 'reads');
+SELECT e.thing, coalesce(c.column_name, ''), IF(e.position IS NULL, 'rows', 'value'),
+       coalesce(e.needs, e.thing), e.in_column
+FROM _gloss_edge e LEFT JOIN gloss_model.column c ON c.thing = e.thing AND c.column_order = e.position;
 -- the columns of a view that names nothing of the lake end there
 INSERT INTO gloss_model.column_edge
 SELECT c.thing, c.column_name, 'value', c.thing, NULL FROM gloss_model.column c
-WHERE c.thing IN (SELECT unnest(getvariable('model_again'))) AND c.thing NOT IN (SELECT thing FROM gloss_model.column_edge);
+WHERE c.thing IN (SELECT thing FROM _gloss_read WHERE issue IS NULL AND len(edges) = 0);
 INSERT INTO gloss_model.gone
 SELECT r.thing, o.thing, r.g[2] FROM (SELECT thing, unnest(gone) AS g FROM _gloss_read) r
 JOIN gloss._lib.here o ON o.kind = 'table' AND gloss._lib.sql_name(o.thing.schema_name, o.thing.part, o.thing.object_name) = r.g[1];

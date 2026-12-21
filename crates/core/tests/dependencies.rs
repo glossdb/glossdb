@@ -167,6 +167,10 @@ async fn replacing_a_definition_removes_old_paths_even_after_restart() {
     .await;
     put(&l, "CREATE OR REPLACE VIEW s.v AS FROM query_table('s.u')").await;
     let q = "SELECT object_name FROM gloss.upstream('s','v')";
+    let model = "SELECT * FROM gloss_model.edge ORDER BY ALL;
+                 SELECT * FROM gloss_model.column_edge ORDER BY ALL;
+                 SELECT * FROM gloss_model.column ORDER BY ALL";
+    let incremental = l.read(model).await.unwrap();
     let before = l.rows(q).await;
     assert_eq!(before.len(), 1);
     assert_eq!(before[0]["object_name"], "u");
@@ -174,6 +178,7 @@ async fn replacing_a_definition_removes_old_paths_even_after_restart() {
     drop(l.lake);
     l.lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
     assert_eq!(l.rows(q).await, before);
+    assert_eq!(l.read(model).await.unwrap(), incremental);
 }
 
 #[tokio::test]
@@ -220,4 +225,62 @@ async fn a_literal_is_not_an_input_and_a_filter_affects_rows_only() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_column_named_star_is_distinct_from_row_membership() {
+    let l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA s; CREATE TABLE s.t("*" INT, i INT);
+        CREATE VIEW s.v AS SELECT "*" AS k, i FROM s.t;
+        CREATE VIEW s.w AS SELECT count(*) AS n FROM s.v"#,
+    )
+    .await;
+    let affected = l
+        .rows("SELECT object_name, column_name FROM gloss.column_impact('s','t','*')")
+        .await;
+    assert_eq!(affected.len(), 1, "{affected:?}");
+    assert_eq!(affected[0]["column_name"], "k");
+}
+
+#[tokio::test]
+async fn an_indirect_dependency_survives_a_missing_input_and_goes_away_on_replacement() {
+    let l = lake();
+    put(
+        &l,
+        "CREATE SCHEMA s; CREATE TABLE s.t(i INT); CREATE VIEW s.v AS FROM query_table('s.t')",
+    )
+    .await;
+    let a = put(&l, "DROP TABLE s.t").await;
+    assert_eq!(a.state_after_call.views_broken.len(), 1, "{a:?}");
+    let q = "SELECT basis FROM gloss.column_lineage('s','v')";
+    assert_eq!(l.rows(q).await[0]["basis"], "not read");
+    put(
+        &l,
+        "CREATE OR REPLACE VIEW s.v AS SELECT 1 AS i; CREATE TABLE s.t(i INT)",
+    )
+    .await;
+    assert!(l.rows("FROM gloss.downstream('s','t')").await.is_empty());
+    assert_eq!(l.rows(q).await[0]["basis"], "value");
+}
+
+#[tokio::test]
+async fn an_unserializable_indirect_input_is_reported_and_reconsidered() {
+    let l = lake();
+    let file = l.file("f.csv", "x\n1\n");
+    put(
+        &l,
+        &format!(
+            r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
+        CREATE TABLE s.t(i INT);
+        CREATE VIEW o._build.v AS SELECT i FROM query_table('s.t'), read_csv('{file}');
+        COMMENT ON VIEW o._build.v IS '{{"table":["o","v"]}}'"#
+        ),
+    )
+    .await;
+    let impact=l.rows("SELECT basis FROM gloss.column_impact('s','t','i') WHERE object_name='v' AND part='_build'").await;
+    assert_eq!(impact[0]["basis"], "not read");
+    put(&l, "INSERT INTO s.t VALUES(7)").await;
+    assert_eq!(l.rows("FROM o.v").await.len(), 1);
 }

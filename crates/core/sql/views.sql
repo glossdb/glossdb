@@ -130,15 +130,19 @@ CREATE MACRO gloss._lib.breaks_pattern(v, stated, r := NULL) AS NOT regexp_match
 -- view that fills it. Where that view reads nothing of the lake the column ends at the table, as it was delivered.
 CREATE VIEW gloss._lib.column_edge AS
 WITH f AS (SELECT thing, needs FROM gloss_model.edge WHERE relationship = 'filled by'
-           AND needs IN (SELECT thing FROM gloss_model.column_edge WHERE needs IS DISTINCT FROM thing))
+           AND needs IN (SELECT thing FROM gloss_model.column_edge WHERE needs IS DISTINCT FROM thing
+                         UNION ALL SELECT thing FROM gloss_model.issue))
+SELECT thing, column_name, basis, needs, {'is_rows': in_column IS NULL AND needs <> thing, 'name': in_column} AS input
 FROM gloss_model.column_edge
 UNION ALL
-SELECT f.thing, t.column_name, 'value', f.needs, v.column_name
+SELECT thing, '', 'not read', NULL, {'is_rows': false, 'name': reason} FROM gloss_model.issue
+UNION ALL
+SELECT f.thing, t.column_name, 'value', f.needs, {'is_rows': false, 'name': v.column_name}
 FROM f JOIN gloss_model.column v ON v.thing = f.needs
 JOIN gloss._lib.here o ON o.thing = f.thing
 JOIN __ducklake_metadata_lake.ducklake_column t ON t.table_id = o.object_id AND t.end_snapshot IS NULL AND t.parent_column IS NULL AND lower(t.column_name) = lower(v.column_name)
 UNION ALL
-SELECT thing, '', 'rows', needs, '*' FROM f;
+SELECT thing, '', 'rows', needs, {'is_rows': true, 'name': NULL} FROM f;
 
 -- Where the columns of a view or of a table the server fills come from: for each the columns of tables its value is
 -- made from, through everything between and across schemas (`basis` 'value'); and, with no column name, the columns of
@@ -152,21 +156,21 @@ CREATE MACRO gloss.column_lineage(of, of_view, of_part := '') AS TABLE
 WITH RECURSIVE s AS MATERIALIZED (FROM gloss._lib.asked_for(of, of_part, of_view, of_kind := 'table')),
 h AS MATERIALIZED (SELECT * FROM gloss._lib.column_edge WHERE thing IN (
   FROM s UNION ALL SELECT gloss._lib.thing(schema_name, part, object_name, kind) FROM gloss.upstream(of, of_view, of_part := of_part, of_kind := 'table'))),
-w(column_name, basis, needs, in_column, distance) USING KEY (column_name, basis, needs, in_column) AS (
-  SELECT DISTINCT column_name, basis, needs, in_column, 1 FROM h WHERE thing IN (FROM s) AND basis <> 'not read'
+w(column_name, basis, needs, input, distance) USING KEY (column_name, basis, needs, input) AS (
+  SELECT DISTINCT column_name, basis, needs, input, 1 FROM h WHERE thing IN (FROM s) AND basis <> 'not read'
   UNION
   -- through a view: of a column what its value is made from, of its rows (`*`) what decides them
   SELECT n.* FROM (
-    SELECT w.column_name, w.basis, h.needs, h.in_column, min(w.distance) + 1 AS distance
-    FROM w JOIN h ON h.thing = w.needs AND CASE w.in_column WHEN '*' THEN h.basis = 'rows' ELSE h.basis = 'value' AND h.column_name = w.in_column END
+    SELECT w.column_name, w.basis, h.needs, h.input, min(w.distance) + 1 AS distance
+    FROM w JOIN h ON h.thing = w.needs AND CASE WHEN w.input.is_rows THEN h.basis = 'rows' ELSE h.basis = 'value' AND h.column_name = w.input.name END
     GROUP BY 1, 2, 3, 4) n
-  LEFT JOIN recurring.w r ON (r.column_name, r.basis, r.needs) = (n.column_name, n.basis, n.needs) AND r.in_column IS NOT DISTINCT FROM n.in_column
+  LEFT JOIN recurring.w r ON (r.column_name, r.basis, r.needs, r.input) = (n.column_name, n.basis, n.needs, n.input)
   WHERE r.distance IS NULL)
-SELECT w.column_name, w.basis, o.schema_name AS in_schema, o.part AS in_part, o.object_name AS in_object, w.in_column, w.distance
+SELECT w.column_name, w.basis, o.schema_name AS in_schema, o.part AS in_part, o.object_name AS in_object, IF(w.input.is_rows, '*', w.input.name) AS in_column, w.distance
 FROM w JOIN gloss._lib.here o ON o.thing = w.needs
-WHERE w.in_column IS NULL OR (o.kind = 'table' AND NOT EXISTS (FROM h WHERE h.thing = w.needs AND h.column_name = CASE w.in_column WHEN '*' THEN '' ELSE w.in_column END))
+WHERE (NOT w.input.is_rows AND w.input.name IS NULL) OR (o.kind = 'table' AND NOT EXISTS (FROM h WHERE h.thing = w.needs AND h.column_name = CASE WHEN w.input.is_rows THEN '' ELSE w.input.name END))
 UNION ALL
-SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.in_column, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
+SELECT DISTINCT h.column_name, 'not read', o.schema_name, o.part, o.object_name, h.input.name, NULL FROM h JOIN gloss._lib.here o USING (thing) WHERE h.basis = 'not read'
 ORDER BY column_name, basis, distance, in_schema, in_part, in_object, in_column;
 
 -- What rests on a column of a table: the columns of views, and of the tables they fill, whose value is made from it,
@@ -176,14 +180,15 @@ ORDER BY column_name, basis, distance, in_schema, in_part, in_object, in_column;
 CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABLE
 WITH RECURSIVE s AS MATERIALIZED (FROM gloss._lib.asked_for(of, of_part, of_table, of_kind := 'table', of_column := of_column)),
 h AS MATERIALIZED (SELECT * FROM gloss._lib.column_edge WHERE thing IN (
+  SELECT thing FROM gloss_model.issue WHERE state = 'unknown' UNION ALL
   SELECT gloss._lib.thing(schema_name, part, object_name, kind) FROM gloss.downstream(of, of_table, of_part := of_part, of_kind := 'table'))),
 w(thing, column_name, basis, distance) USING KEY (thing, column_name, basis) AS (
-  SELECT DISTINCT thing, column_name, basis, 1 FROM h WHERE needs IN (FROM s) AND in_column = of_column
+  SELECT DISTINCT thing, column_name, basis, 1 FROM h WHERE needs IN (FROM s) AND input.name = of_column
   UNION
   -- what reads a dependent column, and where the rows depend, what reads the rows (`*`)
   SELECT n.* FROM (
     SELECT h.thing, h.column_name, h.basis, min(w.distance) + 1 AS distance
-    FROM w JOIN h ON h.needs = w.thing AND h.in_column = CASE w.basis WHEN 'rows' THEN '*' ELSE w.column_name END
+    FROM w JOIN h ON h.needs = w.thing AND CASE WHEN w.basis = 'rows' THEN h.input.is_rows ELSE h.input.name = w.column_name END
     GROUP BY 1, 2, 3) n
   LEFT JOIN recurring.w r ON (r.thing, r.column_name, r.basis) = (n.thing, n.column_name, n.basis) WHERE r.distance IS NULL)
 SELECT o.schema_name, o.part, o.object_name, w.column_name, w.basis, w.distance FROM w JOIN gloss._lib.here o USING (thing)

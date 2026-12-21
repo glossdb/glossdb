@@ -256,7 +256,11 @@ fn reading<T>(
     statements: &[Statement],
     mut run: impl FnMut(&str) -> Result<T, Error>,
 ) -> Result<Vec<T>, Error> {
-    s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+    let begin_read = || {
+        s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+        or_rolled_back(s, model::ensure_current(s))
+    };
+    begin_read()?;
     let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
         match run(&statement.text) {
@@ -269,7 +273,7 @@ fn reading<T>(
         }
         // a caller that ended the transaction reads on in a new read-only one
         if statement.transaction {
-            s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+            begin_read()?;
         }
     }
     s.run("ROLLBACK", &[])?;

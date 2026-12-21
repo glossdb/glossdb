@@ -41,7 +41,7 @@ message for a failed statement can quote a value. Both are kept for now.
   added when a bottleneck is found (tracked as an issue).
 - The steps that update the server's model after a definition in the lake changed are debug events named `step`,
   with `ms`: the columns and the placeholder table of each table and view, the macros, the query plans, the
-  dropped columns.
+  dropped columns. A read that encounters a model version mismatch records `busy` before running the next statement.
 
 ## Measured: the six-system lake (10 December 2026)
 

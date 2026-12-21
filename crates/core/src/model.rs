@@ -118,17 +118,66 @@ struct Column(String, String);
 struct Read {
     place: usize,
     columns: Vec<Column>,
-    edges: Vec<Edge>,
+    #[serde(flatten)]
+    analysis: Analysis,
     /// Each column the view names that is gone, with its table.
     gone: Vec<[String; 2]>,
 }
+
+#[derive(Serialize, Default)]
+struct Analysis {
+    scans: BTreeSet<Vec<String>>,
+    edges: Vec<Edge>,
+    issue: Option<Issue>,
+}
+
+#[derive(Serialize)]
+struct Issue {
+    state: Resolution,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Resolution {
+    Broken,  // DuckDB could not bind the view.
+    Partial, // The scans are known but column analysis failed.
+    Unknown, // No usable plan. The parser may still know some inputs.
+}
+
 #[derive(Serialize)]
 struct Edge {
-    /// The view's column, from 1. None: the rows.
+    /// The view's column, from 1. None means the view's rows.
     position: Option<usize>,
-    basis: &'static str,
     needs: Vec<String>,
     in_column: Option<String>,
+}
+
+impl Edge {
+    fn input(position: Option<usize>, (needs, port): plan::Source) -> Self {
+        let in_column = match port {
+            plan::Port::Rows => None,
+            plan::Port::Column(name) => Some(name),
+        };
+        Self {
+            position,
+            needs,
+            in_column,
+        }
+    }
+}
+
+/// Pin the definition version of both databases in this read transaction. A writer can be between
+/// committing the DDL and publishing its model. Row-only commits need no new model.
+pub fn ensure_current(s: &Session) -> Result<(), Error> {
+    if s.read::<Moved>(sql!("model/moved"), &[])?.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(
+            Code::Busy,
+            "The dependency model is being updated. Retry the read.",
+        ))
+    }
 }
 
 /// Brings the model up to the lake, where the lake's definitions moved since it was last done: when the lake is opened,
@@ -185,9 +234,9 @@ fn read_again(s: &Session) -> Result<(), Error> {
                 .filter(|_| is_view(thing))
                 .unwrap_or_default(),
             // where the engine does not accept the view, its words are why it is not followed
-            edges: match &thing.query {
-                Some(query) => lineage(s, query, columns.as_ref().map_or(0, Vec::len))?,
-                None => Vec::new(),
+            analysis: match &thing.query {
+                Some(query) => lineage(s, query, columns.as_ref().map(Vec::len))?,
+                None => Analysis::default(),
             },
             gone: Vec::new(),
         })
@@ -325,43 +374,62 @@ fn planned(s: &Session, query: &str) -> Result<Plan, Error> {
 
 /// The lineage of a view's text, over the stand-ins. A stand-in has the columns and not what DuckLake gives each row beside them
 /// (`snapshot_id`): a text that names one is planned on the lake itself.
-fn lineage(s: &Session, query: &str, columns: usize) -> Result<Vec<Edge>, Error> {
+fn lineage(s: &Session, query: &str, columns: Option<usize>) -> Result<Analysis, Error> {
     let mut plan = planned(s, query)?;
     if plan.refused() {
         s.run("USE lake", &[])?;
         plan = planned(s, query)?;
         s.run("USE gloss_shape", &[])?;
     }
-    let edge = |position, basis, needs, in_column| Edge {
-        position,
-        basis,
-        needs,
-        in_column,
-    };
-    let why = match plan::read(&plan.plan) {
-        Ok(of) if of.columns.len() == columns => {
-            let rows = of
-                .rows
-                .into_iter()
-                .map(|s| edge(None, "rows", s.0, Some(s.1)));
-            let mut edges: Vec<_> = rows.collect();
-            for (at, sources) in of.columns.into_iter().enumerate() {
-                if sources.is_empty() {
-                    edges.push(edge(Some(at + 1), "value", Vec::new(), None));
-                }
-                let value = |s: plan::Source| edge(Some(at + 1), "value", s.0, Some(s.1));
-                edges.extend(sources.into_iter().map(value));
-            }
-            return Ok(edges);
+    let mut result = Analysis::default();
+    let analysis = match plan::read(&plan.plan) {
+        Ok(analysis) => analysis,
+        Err(reason) => {
+            let state = if columns.is_none() {
+                Resolution::Broken
+            } else {
+                Resolution::Unknown
+            };
+            result.issue = Some(Issue { state, reason });
+            return Ok(result);
         }
-        Ok(_) => "the plan has a different number of columns than the view".into(),
-        Err(why) => why,
     };
-    let basis = match plan.error {
-        Some(_) if !plan.refused() => "no plan",
-        _ => "not read",
-    };
-    Ok(vec![edge(None, basis, Vec::new(), Some(why))])
+    result.scans = analysis.scans;
+    match analysis.lineage {
+        Ok(of) if Some(of.columns.len()) == columns => {
+            result
+                .edges
+                .extend(of.rows.into_iter().map(|input| Edge::input(None, input)));
+            for (at, sources) in of.columns.into_iter().enumerate() {
+                let position = Some(at + 1);
+                if sources.is_empty() {
+                    result.edges.push(Edge {
+                        position,
+                        needs: Vec::new(),
+                        in_column: None,
+                    });
+                }
+                result.edges.extend(
+                    sources
+                        .into_iter()
+                        .map(|input| Edge::input(position, input)),
+                );
+            }
+        }
+        other => {
+            result.issue = Some(Issue {
+                state: if columns.is_none() {
+                    Resolution::Broken
+                } else {
+                    Resolution::Partial
+                },
+                reason: other.err().unwrap_or_else(|| {
+                    "the plan has a different number of columns than the view".into()
+                }),
+            });
+        }
+    }
+    Ok(result)
 }
 
 /// Which of the columns tables no longer have each of these views names. With all of them back in the stand-ins the
