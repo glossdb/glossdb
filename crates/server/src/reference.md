@@ -53,7 +53,7 @@ applies.
 | `part`, `object_name`, `column_name` | the table or view and the column. `part` is empty, `_build` or `_checks`. `column_name` is empty on the row of a table or view; both names are empty on the row of the schema |
 | `type` | the type of a column |
 | `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
-| `questions` | the questions about the row, with the owner's answer where one exists |
+| `questions` | the questions about the row. The row of a table or view lists each question about it or about one of its columns once, with its text and the owner's answer where one exists. The row of a column lists the `question_id` of each question that names it, with the `property` where the question names a term |
 | `result` | on a table of a source its latest load, on a check its latest run: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
 | `changed_since` | whether the row changed after the owner accepted the contract |

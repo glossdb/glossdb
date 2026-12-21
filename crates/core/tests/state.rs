@@ -1147,42 +1147,50 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     // a term nobody stated shows the question that asks it
     assert!(named(&all, "o.v.additivity")["says"].is_null());
     assert_eq!(named(&all, "o.v.additivity")["question_id"], "sums");
-    // each question is on the row it is about, with the answer in the person's words; one that names nothing
-    // that exists is on the row of the schema
+    // each question is once on the row of the view it is about, with its text and the answer in the person's
+    // words; the row of a column it names and each term it names hold its id. One that names nothing that exists
+    // is on the row of the schema.
     let asked = l
         .rows(
             "SELECT q.value->>'question_id' AS question_id, concat_ws('.', c.object_name, c.column_name) AS place, \
-                    q.value->>'property' AS property, q.value->>'answer' AS answer, q.value->>'note' AS note, \
+                    q.value->>'question' AS question, coalesce(q.value->>'property', '') AS property, \
+                    q.value->>'answer' AS answer, q.value->>'note' AS note, \
                     q.value->>'asked_by' AS asked_by, q.value->>'answered_by' AS answered_by \
-             FROM gloss.contract('c') c, json_each(c.questions) q ORDER BY question_id, place",
+             FROM gloss.contract('c') c, json_each(c.questions) q ORDER BY question_id, place, question IS NULL, property",
         )
         .await;
-    let at: Vec<(&str, &str)> = asked
+    let at: Vec<(&str, &str, bool, &str)> = asked
         .iter()
         .map(|r| {
             (
                 r["question_id"].as_str().unwrap(),
                 r["place"].as_str().unwrap(),
+                !r["question"].is_null(),
+                r["property"].as_str().unwrap(),
             )
         })
         .collect();
     assert_eq!(
         at,
         [
-            ("column", "o.k"),
-            ("grain", "o."),
-            ("look", "o."),
-            ("look", "o.n"),
-            ("look", "o.n"),
-            ("no word", "."),
-            ("nowhere", "."),
-            ("sums", "o.v"),
-            ("unit", "o.n"),
-            ("unknown", "o.")
+            ("column", "o.", true, ""),
+            ("column", "o.k", false, ""),
+            ("grain", "o.", true, ""),
+            ("grain", "o.", false, "grain"),
+            ("look", "o.", true, ""),
+            ("look", "o.n", false, ""),
+            ("look", "o.n", false, "description"),
+            ("no word", ".", true, ""),
+            ("nowhere", ".", true, ""),
+            ("sums", "o.", true, ""),
+            ("sums", "o.v", false, "additivity"),
+            ("unit", "o.", true, ""),
+            ("unit", "o.n", false, "unit"),
+            ("unknown", "o.", true, ""),
+            ("unknown", "o.", false, "role")
         ]
     );
     let unit = asked.iter().find(|r| r["question_id"] == "unit").unwrap();
-    assert_eq!(unit["property"], "unit");
     assert_eq!(unit["answer"], "u");
     assert_eq!(unit["note"], "always");
     assert_eq!(unit["answered_by"], "person:p");

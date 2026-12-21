@@ -323,7 +323,10 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- does not define (`problem`). On the row of the schema, `status` says whether the owner accepted the contract
 -- (gloss._lib.accepted).
 -- `type`: the type of a column. `questions`: the questions about the row (gloss._lib.subjects), open and answered,
--- in the order they were asked. gloss.questions has every column of a question.
+-- in the order they were asked. The row of a table or view holds each question about it or about one of its columns
+-- once, with its text and answer; the row of the schema holds the questions about the schema. The row of a column
+-- the question names, and each term it names, holds its `question_id` and the `property`. gloss.questions has every
+-- column of a question.
 -- `result`: on a table of a source the outcome of its latest load, on a check the outcome of its latest run
 -- (gloss.results): the rows or the DuckDB error, and the snapshot that was read.
 -- `snapshot_id`: the snapshot that recorded the terms of the row. A row is one comment, so its terms have one
@@ -341,9 +344,19 @@ r AS MATERIALIZED (FROM gloss.results(of)),
 asked AS MATERIALIZED (
   SELECT q.question_id, q.proposal, q.snapshot_id AS asked_in, coalesce(q.answered_snapshot, q.snapshot_id) AS newest,
          coalesce(s.part, '') AS part, coalesce(s.object_name, '') AS object_name, coalesce(s.column_name, '') AS column_name, s.property,
-         json_merge_patch('{}', json_object('question_id', q.question_id, 'property', s.property, 'question', q.question, 'proposal', q.proposal,
+         json_merge_patch('{}', json_object('question_id', q.question_id, 'question', q.question, 'proposal', q.proposal,
            'asked_by', q.asked_by, 'answer', q.answer, 'note', q.note, 'value', q.value, 'answered_by', q.answered_by)) AS entry
   FROM gloss.questions(of) q LEFT JOIN gloss._lib.subjects(of) s USING (question_id)),
+-- the entries of each row: the question in full once on the row of its schema, table or view, and its id on the
+-- row of each column and with each term that it names. `newest` is of the row's own subjects.
+listed AS (
+  SELECT part, object_name, '' AS column_name, question_id, 0 AS reference, min(asked_in) AS asked_in, any_value(entry) AS entry,
+         max(newest) FILTER (WHERE column_name = '') AS newest
+  FROM asked GROUP BY part, object_name, question_id
+  UNION ALL
+  SELECT part, object_name, column_name, question_id, 1, asked_in, json_merge_patch('{}', json_object('question_id', question_id, 'property', property)),
+         CASE WHEN column_name <> '' THEN newest END
+  FROM asked WHERE column_name <> '' OR property IS NOT NULL),
 term AS (
   SELECT f.part, f.object_name, f.column_name, f.property,
          json_merge_patch(json_object('value', f.value), json_object('basis', CASE WHEN f.decided THEN 'decided' WHEN f.measured THEN 'measured' ELSE 'assumed' END,
@@ -384,8 +397,8 @@ SELECT * EXCLUDE (column_order) FROM (
   LEFT JOIN (SELECT part, object_name, column_name, to_json(map_from_entries(list((property, term) ORDER BY property))) AS terms
              FROM term GROUP BY ALL) t USING (part, object_name, column_name)
   LEFT JOIN (SELECT part, object_name, column_name, max(snapshot_id) AS snapshot_id FROM f GROUP BY ALL) s USING (part, object_name, column_name)
-  LEFT JOIN (SELECT part, object_name, column_name, to_json(list(entry ORDER BY asked_in, question_id)) AS questions, max(newest) AS newest
-             FROM asked GROUP BY ALL) q USING (part, object_name, column_name)
+  LEFT JOIN (SELECT part, object_name, column_name, to_json(list(entry ORDER BY reference, asked_in, question_id)) AS questions, max(newest) AS newest
+             FROM listed GROUP BY ALL) q USING (part, object_name, column_name)
   LEFT JOIN (SELECT part, object_name, '' AS column_name,
                     json_merge_patch('{}', json_merge_patch(arg_max(result, built_snapshot_id), json_object('snapshot_id', max(built_snapshot_id)))) AS result
              FROM outcome GROUP BY ALL) m USING (part, object_name, column_name)
