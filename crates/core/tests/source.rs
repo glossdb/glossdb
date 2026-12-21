@@ -790,3 +790,19 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
         "{stands:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_is_compared_after_a_later_load_added_a_column() {
+    let l = lake();
+    l.source().await;
+    // a delivery that only changes a row: the answer names the statement that compares it
+    let second = l.load("k,n,v\n1,a,0.2\n2,b,0.5\n3,c,0.1\n").await;
+    let changed = &second.state_after_call.load_changed[0];
+    assert_eq!(changed["rows_changed"], 1, "{changed:?}");
+    let compare = changed["query"].as_str().unwrap().to_string();
+    let lines = l.rows(&compare).await.len();
+    assert!(lines > 0);
+    // a later delivery adds a column: the earlier load is compared as before
+    l.load("k,n,v,w\n1,a,0.2,x\n2,b,0.5,y\n3,c,0.1,z\n").await;
+    assert_eq!(l.rows(&compare).await.len(), lines);
+}

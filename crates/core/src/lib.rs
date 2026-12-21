@@ -382,8 +382,8 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 if count("rows_rejected") != 0 {
                     entry.push(("rows_rejected", count("rows_rejected")));
                 }
-                // what came against what stood is a read of its own, where rows came
-                if added != 0
+                // what came against what stood is a read of its own, where rows came or changed
+                if (added != 0 || count("rows_changed") != 0)
                     && let Some(query) = rows
                         .iter()
                         .find(|r| got(r, "measure").as_str() == Some("query"))
