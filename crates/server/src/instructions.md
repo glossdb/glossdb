@@ -47,9 +47,9 @@ consumer must be able to use the schema correctly from its contract alone.
 ## Loading a later delivery
 
 `INSERT INTO <source>._gloss.load` loads the new files. The result reports per table the rows added, removed and
-changed, and the rules and checks that fail now. `gloss.load_change` compares the delivery with the previous snapshot
-column by column. A change that contradicts a term of the contract is a question to the owner. A change that no rule
-or check would detect in the next delivery needs a new check.
+changed, and the rules and checks that fail now. The `query` of a table, in the result and in the contract, compares
+its delivery with the table before it column by column. A change that contradicts a term of the contract is a
+question to the owner. A change that no rule or check would detect in the next delivery needs a new check.
 
 ## Decisions of the owner
 

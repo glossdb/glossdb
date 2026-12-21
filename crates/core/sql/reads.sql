@@ -87,32 +87,35 @@ f AS (UNPIVOT (SELECT count(COLUMNS(*)) FROM query_table(t)) ON COLUMNS(*) INTO 
 SELECT d.column_name, n.row_count FROM d JOIN f USING (column_name), n
 WHERE n.row_count > 1 AND d.distinct_values = n.row_count AND f.filled = n.row_count ORDER BY d.column_name;
 
--- What a load brought to a table, against what stood: the rows that came between two snapshots (DuckLake's
--- change feed) and the rows of the table that did not, column by column. Per column: how often it is empty; the
--- share of each value where it has at most 30; the typical value (the median) and the range of a number; the range
--- of a date. A stated fact decides which lines a column gets: with a `unit` it is an amount (typical value and
--- range), with `allowed_values` or `references`, or as a part of the stated key, a code (shares); without one the
--- engine's type decides. No
--- threshold: within each kind of line the biggest difference comes first, and the reader judges.
--- The engine gives a macro no table as of a snapshot: the rows that stood are the rows of the table now that the
--- range did not insert or update, identified by their row id. The rows that came have the columns the table had
--- then; a column that was added later is compared for no row.
-CREATE MACRO gloss.load_change(t, from_snapshot, to_snapshot) AS TABLE
-WITH changed AS MATERIALIZED (FROM ducklake_table_changes('lake', gloss._lib.name_parts(t)[1], gloss._lib.name_parts(t)[2], from_snapshot, to_snapshot)
-                              WHERE change_type IN ('insert', 'update_postimage')),
-came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type) FROM changed),
+-- What a load brought to a table, compared with the table before the load. `from_snapshot`, `to_snapshot`: the
+-- snapshots of the load, as the result of the load and the contract name them. The delivery is the rows that the
+-- range inserted or updated (DuckLake's change feed); the previous state is the table as of `to_snapshot` without
+-- these rows and with the rows that the range deleted or updated, as they were. Both are fixed by the two
+-- snapshots: a later load does not change the answer. A column that was added after `to_snapshot` is not compared.
+-- Per column: how often it is empty; the share of each value where it has at most 30; the typical value (the
+-- median) and the range of a number; the range of a date. A stated fact decides which lines a column gets: with a
+-- `unit` it is an amount (typical value and range), with `allowed_values` or `references`, or as a part of the
+-- stated key, a code (shares); without one the engine's type decides. No threshold: within each kind of line the
+-- biggest difference comes first, and the reader judges.
+CREATE MACRO gloss.load_change(of, of_table, from_snapshot, to_snapshot) AS TABLE
+WITH feed AS MATERIALIZED (FROM ducklake_table_changes('lake', of, of_table, from_snapshot, to_snapshot)),
+came AS (SELECT * EXCLUDE (snapshot_id, rowid, change_type) FROM feed WHERE change_type IN ('insert', 'update_postimage')),
+-- the table before the range: as of its end, without the rows the range brought and with the rows it took. Not
+-- `AT (VERSION => from_snapshot - 1)`: the first load creates the table, and the table has no earlier version
 stood AS (SELECT * EXCLUDE (_gloss_rowid)
-          FROM query('SELECT rowid AS _gloss_rowid, * FROM lake.' || gloss._lib.sql_name(gloss._lib.name_parts(t)[1], '', gloss._lib.name_parts(t)[2]))
-          WHERE _gloss_rowid NOT IN (SELECT rowid FROM changed)),
+          FROM query('SELECT rowid AS _gloss_rowid, * FROM lake.' || gloss._lib.sql_name(of, '', of_table) || ' AT (VERSION => ' || to_snapshot::BIGINT || ')')
+          WHERE _gloss_rowid NOT IN (SELECT rowid FROM feed WHERE change_type IN ('insert', 'update_postimage'))
+          UNION ALL BY NAME
+          SELECT * EXCLUDE (snapshot_id, rowid, change_type) FROM feed WHERE change_type IN ('delete', 'update_preimage')),
 ty AS (SELECT c.column_name AS col,
               coalesce(bool_or(f.property = 'unit'), false) AS amount, -- a code, or a part of the stated key: its size says nothing
               coalesce(bool_or(f.property IN ('allowed_values', 'references')), false)
-                OR EXISTS (FROM gloss._lib.keys(gloss._lib.name_parts(t)[1]) k WHERE k.object_name = gloss._lib.name_parts(t)[2] AND list_contains(k.key, c.column_name)) AS code,
+                OR EXISTS (FROM gloss._lib.keys(of) k WHERE k.object_name = of_table AND list_contains(k.key, c.column_name)) AS code,
               any_value(c.column_type) IN ('date') OR any_value(c.column_type) LIKE 'timestamp%' AS date,
               any_value(c.column_type) NOT IN ('varchar', 'boolean', 'date', 'blob', 'uuid') AND any_value(c.column_type) NOT LIKE 'timestamp%' AS number
-       FROM gloss.columns c LEFT JOIN gloss._lib.facts(gloss._lib.name_parts(t)[1]) f
+       FROM gloss.columns c LEFT JOIN gloss._lib.facts(of) f
          ON (f.part, f.object_name, f.column_name) = (c.part, c.object_name, c.column_name) AND f.property IN ('unit', 'allowed_values', 'references')
-       WHERE c.part = '' AND c.schema_name = gloss._lib.name_parts(t)[1] AND c.object_name = gloss._lib.name_parts(t)[2] GROUP BY 1),
+       WHERE c.part = '' AND c.schema_name = of AND c.object_name = of_table GROUP BY 1),
 u AS (SELECT 'came' AS side, col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM came) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))
       UNION ALL SELECT 'stood', col, v FROM (SELECT COLUMNS(*)::VARCHAR FROM stood) UNPIVOT INCLUDE NULLS (v FOR col IN (COLUMNS(*)))),
 n AS (SELECT side, col, count(*) AS n, count(*) FILTER (v IS NULL) / count(*) AS empty, count(DISTINCT v) AS vals,

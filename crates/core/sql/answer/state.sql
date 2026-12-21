@@ -61,7 +61,7 @@ SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        || coalesce((SELECT 'UNION ALL SELECT ''rows_rejected'', count(*), NULL FROM ' || gloss._lib.sql_name(t.schema_name, '_gloss', 'rejected')
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
                     FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
-       || 'UNION ALL SELECT ''query'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')'), NULL, NULL
+       || 'UNION ALL SELECT ''query'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(t.schema_name) || ', ' || gloss._lib.lit(t.object_name) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')'), NULL, NULL
 FROM gloss.objects t
 LEFT JOIN (SELECT schema_name, object_name, list_transform(list_sort(key), lambda c: gloss._lib.ident(c)).list_aggr('string_agg', ', ') AS cols, key FROM _gloss_key WHERE len(key) > 0) k
   ON (k.schema_name, k.object_name) = (t.schema_name, t.object_name)

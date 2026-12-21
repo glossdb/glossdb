@@ -211,9 +211,12 @@ CREATE MACRO gloss._lib.keys(of) AS TABLE FROM gloss._lib.keys_in(of, (SELECT li
 -- 3. State.
 -- The latest outcome of what the server did for a source or output and the lake does not show by itself: a load, a
 -- row view that DuckDB rejected. A row view that DuckDB accepted afterwards is not listed: the lake shows the view.
+-- `built_snapshot_id`: the snapshot the work started from. `snapshot_id`: the snapshot that recorded the outcome;
+-- for a load that is the snapshot of its rows.
 CREATE MACRO gloss.results(of) AS TABLE
 SELECT schema_name, kind, part, object_name, column_name, measure,
-       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id
+       arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id,
+       arg_max(snapshot_id, built_snapshot_id) AS snapshot_id
 FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
 -- Each check of a source or output, a view in _checks, with its rule where one is recorded, the result of its latest
@@ -318,8 +321,9 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- once, with its text and answer; the row of the schema holds the questions about the schema. The row of a column
 -- the question names, and each term it names, holds its `question_id` and the `property`. gloss.questions has every
 -- column of a question.
--- `result`: on a table of a source the outcome of its latest load, on a check the outcome of its latest run
--- (gloss.results): the rows or the DuckDB error, and the snapshot that was read.
+-- `result`: on a table of a source the outcome of its latest load (gloss.results), with the statement that compares
+-- the load with the table before it (`query`); on a check the outcome of its latest run: the rows or the DuckDB
+-- error, and the snapshot that was read.
 -- `snapshot_id`: the snapshot that recorded the terms of the row. A row is one comment, so its terms have one
 -- snapshot; lake.snapshots() has its author and reason. `changed_since`: the row was recorded, defined, asked about
 -- or answered after the owner accepted the contract.
@@ -364,7 +368,9 @@ term AS (
 -- the latest load of each table, on the row of the table that the build view names, and the latest run of each check
 outcome AS (
   SELECT '' AS part, gloss._lib.asked(t.value).object_name AS object_name, r.built_snapshot_id,
-         json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END) AS result
+         json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END,
+                     -- a load is one transaction: the snapshot that recorded its outcome is the snapshot of its rows
+                     'query', CASE WHEN r.error IS NULL THEN 'FROM gloss.load_change(' || gloss._lib.lit(of) || ', ' || gloss._lib.lit(gloss._lib.asked(t.value).object_name) || ', ' || r.snapshot_id || ', ' || r.snapshot_id || ')' END) AS result
   FROM f t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL
