@@ -341,7 +341,7 @@ receives is documented in `docs/errors.md`, logs and traces in `docs/telemetry.m
 
 1. PostgreSQL 18 as the catalog for several processes; a DuckDB file for one user. One process is one DuckDB
    instance on the shared lake. One error enum. For now one user and one process: no queue, lock or retry logic of
-   our own; the DuckDB error is returned. The server's in-memory model is updated by one call at a time.
+   our own; the DuckDB error is returned. One write runs at a time, from the snapshot it starts from to its result; reads run beside it (21 December).
 2. No extension, no branching, no facade in front of DuckDB's connections. SQL is kept in its own files. A step is
    one set-based statement. Temporary tables have a fixed prefix.
 3. The server does not reject data or metadata for being wrong. Checks fail, and the business decides. Two things
