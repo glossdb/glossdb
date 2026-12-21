@@ -1036,6 +1036,7 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
             "..owner",
             "..specification",
             "..status",
+            "..upstream",
             "o..fact_type",
             "o..grain",
             "o..key",
@@ -1073,24 +1074,23 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
     ] {
         assert!(named(&all, nobody)["says"].is_null(), "{nobody}: {all:?}");
     }
-    // a source: nobody asked for it; its table's key is the one its build view states, and watched there;
-    // of its columns those an output reads, and `n` nothing reads
+    // the output names the schema it reads
+    assert_eq!(named(&all, "..upstream")["says"], "[\"s\"]");
+    // a source: nobody asked for it; its table's key is the one its build view states, and watched there
     let source = terms(&l, "s", "t.value->>'value' IS NULL OR t.key = 'key'").await;
     let mut open: Vec<&str> = source.iter().map(|r| r["term"].as_str().unwrap()).collect();
     open.sort_unstable();
-    assert_eq!(
-        open,
-        [
-            "_build.t..key",
-            "t..grain",
-            "t..role",
-            "t.k.description",
-            "t.k.role",
-            "t.v.description",
-            "t.v.role"
-        ]
-    );
+    assert_eq!(open, ["_build.t..key", "t..grain", "t..role"]);
     assert_eq!(named(&source, "_build.t..key")["basis"], "measured");
+    // nothing is stated on its columns: they are on the row of the table and have no row of their own
+    let rows = l
+        .rows("SELECT column_name, columns_not_stated FROM gloss.contract('s') WHERE object_name = 't' AND part = ''")
+        .await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0]["columns_not_stated"],
+        serde_json::json!({"k": "int64", "n": "varchar", "v": "float64"})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

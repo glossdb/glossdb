@@ -237,7 +237,10 @@ after all the loaded tables it depends on (`gloss.upstream`).
    `gloss._lib.facts(schema)`.
 3. The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact`.
 4. State: `gloss.checks`, `gloss.results`, `gloss.broken_views`.
-5. The data contract: `gloss.contract`. It returns one row for the schema and one per table, view and column. The
+5. The data contract: `gloss.contract`. It returns one row for the schema, one per table and view, and one per
+   column on which a term is stated or about which a question is asked; the row of a table or view lists its
+   other columns with their types (`columns_not_stated`). The row of the schema names the schemas it reads
+   (`upstream`): a question that is open on a source is in the contract of the source (21 December, #365). The
    row holds its metadata entries as one JSON object of terms, each with its basis, including the terms that are
    not defined yet (`gloss._lib.not_stated`); the questions with their answers; the latest load of a table
    (`gloss.results`) and the latest run of a check (`gloss_model.check_result`); and the snapshot that recorded the terms, which is one comment per row.
@@ -366,8 +369,10 @@ receives is documented in `docs/errors.md`, logs and traces in `docs/telemetry.m
    requested, and it is the basis for the reports and analyses built on it. The owner can mark a contract as
    `active` (`status`, counted only when a person wrote it); this is not what defines a contract (18 December).
    State is computed at query time, and no measurement is stored. A rule applies to the rows of one table. The
-   contract is one query, `gloss.contract('<schema>')`, with one row per table, view and column (one row per term
-   until 21 December: a contract of 16,000 to 118,000 characters did not fit a result of 45,000, #361).
+   contract is one query, `gloss.contract('<schema>')`, with one row per table, view and described column (one row per term
+   until 21 December: a contract of 16,000 to 118,000 characters did not fit a result of 45,000, #361; a column
+   without metadata has no row of its own since then: in the evaluation of that day 88% of the rows of sources
+   were such columns).
    `gloss.facts`, `gloss.unspecified`
    and the counts of a contract were removed. An output records the request as the consumer gave it
    (`specification`). The answer of a person decides the term that its question names in `subjects`, and no other

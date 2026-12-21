@@ -13,7 +13,7 @@ checks and questions. A `source` is a schema of tables loaded from files: its co
 delivered. An `output` is a schema of views on sources: its contract exposes the cleaned or aggregated data
 that a consumer requested. The `owner` of a schema is the person who decides about it.
 
-`gloss.contract('<schema>')` returns the contract, one row per table, view and column. Each term has a basis:
+`gloss.contract('<schema>')` returns the contract, one row per table, view and described column. Each term has a basis:
 decided by a person, measured by a rule or a check, or assumed by an agent. The contract also lists the terms
 that are not stated yet, the latest result of each load and each check, and whether the owner accepted it.
 

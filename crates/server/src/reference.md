@@ -46,13 +46,15 @@ A comment replaces the previous comment: state every property each time. Metadat
 survives `CREATE OR REPLACE VIEW`. For a schema, metadata is a row in `<schema>._gloss.schema_comment`; the latest row
 applies.
 
-`FROM gloss.contract('<schema>')` returns the contract: one row for the schema, then one per table, view and column.
+`FROM gloss.contract('<schema>')` returns the contract: one row for the schema, then one per table and view, each
+followed by its columns. A column has a row when a term is stated on it or a question names it.
 
 | Column | Content |
 |---|---|
 | `part`, `object_name`, `column_name` | the table or view and the column. `part` is empty, `_build` or `_checks`. `column_name` is empty on the row of a table or view; both names are empty on the row of the schema |
 | `type` | the type of a column |
-| `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
+| `columns_not_stated` | on the row of a table or view: its other columns, on which nothing is stated yet, as `{"<column>": "<type>"}` |
+| `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. On the row of the schema, `upstream` lists the schemas that its tables and views read; each has its own contract. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
 | `questions` | the questions about the row. The row of a table or view lists each question about it or about one of its columns once, with its text and the owner's answer where one exists. The row of a column lists the `question_id` of each question that names it, with the `property` where the question names a term |
 | `result` | on a table of a source its latest load, on a check its latest run: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
