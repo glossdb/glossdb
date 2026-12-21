@@ -240,9 +240,6 @@ after all the loaded tables it depends on (`gloss.upstream`).
    row holds its metadata entries as one JSON object of terms, each with its basis, including the terms that are
    not defined yet (`gloss._lib.not_stated`); the questions with their answers; the latest load of a table
    (`gloss.results`) and the latest run of a check (`gloss_model.check_result`); and the snapshot that recorded the terms, which is one comment per row.
-   After the rows of an output it lists the open questions on the tables of other schemas that its views read. A macro cannot read a table whose name it learns
-   from a row, so the server keeps an in-memory macro that returns, for a schema, the statement naming the schemas to read
-   (`gloss_model.upstream_question`), written again when the lake's definitions change.
 
 From the second layer on, each takes its schema as an argument. The graph does not read the metadata: the edges of
 a row view come from its text, as for any view.

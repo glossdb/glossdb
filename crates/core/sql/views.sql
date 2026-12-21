@@ -326,10 +326,6 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- `snapshot_id`: the snapshot that recorded the terms of the row. A row is one comment, so its terms have one
 -- snapshot; lake.snapshots() has its author and reason. `changed_since`: the row was recorded, defined, asked about
 -- or answered after the owner accepted the contract.
--- After the rows of the schema: the open questions on the tables and views of other schemas that its views read,
--- directly or through other views, each under the schema it was asked in.
--- The macro cannot read a table whose name it learns from a row, so the server keeps the statement that names them
--- (gloss_model.upstream_question, model/questions.sql).
 CREATE MACRO gloss.contract(of) AS TABLE
 WITH f AS MATERIALIZED (FROM gloss._lib.facts(of) WHERE property <> 'status'),
 a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
@@ -372,11 +368,11 @@ place AS (
   UNION SELECT part, object_name, column_name FROM term
   UNION SELECT part, object_name, column_name FROM asked
   UNION SELECT part, object_name, '' FROM outcome)
-SELECT * EXCLUDE (above, column_order) FROM (
+SELECT * EXCLUDE (column_order) FROM (
   SELECT of AS schema_name, p.part, p.object_name, p.column_name, CASE WHEN p.part = '' THEN c.column_type END AS type,
          coalesce(t.terms, '{}'::JSON) AS terms, coalesce(q.questions, '[]'::JSON) AS questions, m.result, s.snapshot_id,
          coalesce(greatest(s.snapshot_id, q.newest, CASE WHEN p.part = '' THEN o.snapshot_id END) > a.accepted_snapshot, false) AS changed_since,
-         false AS above, coalesce(c.column_order, 0) AS column_order
+         coalesce(c.column_order, 0) AS column_order
   FROM place p
   LEFT JOIN c USING (part, object_name, column_name)
   LEFT JOIN o USING (part, object_name)
@@ -388,12 +384,5 @@ SELECT * EXCLUDE (above, column_order) FROM (
   LEFT JOIN (SELECT part, object_name, '' AS column_name,
                     json_merge_patch('{}', json_merge_patch(arg_max(result, built_snapshot_id), json_object('snapshot_id', max(built_snapshot_id)))) AS result
              FROM outcome GROUP BY ALL) m USING (part, object_name, column_name)
-  CROSS JOIN a
-  UNION ALL
-  -- the open questions on the tables and views of other schemas that the views of this one read, each under its own schema
-  SELECT u.schema_name, '', u.object_name, u.column_name, NULL, '{}'::JSON,
-         to_json(list(json_merge_patch('{}', json_object('question_id', u.question_id, 'property', u.property, 'question', u.question, 'asked_by', u.asked_by))
-                      ORDER BY u.snapshot_id, u.question_id)),
-         NULL, NULL, coalesce(max(u.snapshot_id) > any_value(a.accepted_snapshot), false), true, 0
-  FROM query(gloss_model.upstream_question(of)) u, a GROUP BY u.schema_name, u.object_name, u.column_name)
-ORDER BY above, schema_name, object_name <> '', part <> '', part, object_name, column_order, column_name;
+  CROSS JOIN a)
+ORDER BY object_name <> '', part <> '', part, object_name, column_order, column_name;

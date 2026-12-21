@@ -58,9 +58,6 @@ applies.
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
 | `changed_since` | whether the row changed after the owner accepted the contract |
 
-After the rows of an output it lists the open questions on the tables of other schemas that its views read, each with
-the schema it was asked in as `schema_name`.
-
 ```sql read
 SELECT object_name, column_name, t.key AS property, t.value->>'value' AS value, t.value->>'basis' AS basis
 FROM gloss.contract('<source>') c, json_each(c.terms) t;

@@ -1203,50 +1203,6 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_contract_of_an_output_lists_the_open_questions_on_the_tables_it_reads() {
-    let l = lake();
-    l.source().await;
-    l.write(
-        "agent:a",
-        "an output and a table it does not read",
-        "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, v FROM s.t; CREATE TABLE s.other (k INTEGER)",
-    )
-    .await
-    .unwrap();
-    l.write(
-        "agent:a",
-        "two doubts about the source",
-        "INSERT INTO s._gloss.question (question_id, subjects, question) VALUES
-           ('unit', [['s', 't', 'v']], 'which unit?'), ('other', [['s', 'other']], 'what is it?')",
-    )
-    .await
-    .unwrap();
-    let above = "SELECT schema_name, object_name, column_name, questions->0->>'question' AS question \
-                 FROM gloss.contract('c') WHERE schema_name <> 'c'";
-    let rows = l.rows(above).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["schema_name"], "s");
-    assert_eq!(rows[0]["object_name"], "t");
-    assert_eq!(rows[0]["column_name"], "v");
-    assert_eq!(rows[0]["question"], "which unit?");
-    // the source's contract holds no question of another schema
-    assert!(
-        l.rows("FROM gloss.contract('s') WHERE schema_name <> 's'")
-            .await
-            .is_empty()
-    );
-    // once a person decided it, it is no longer open
-    l.write(
-        "person:p",
-        "decided",
-        "INSERT INTO s._gloss.decision (question_id, answer) VALUES ('unit', 'u')",
-    )
-    .await
-    .unwrap();
-    assert!(l.rows(above).await.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_contract_is_active_by_its_owners_word_and_shows_what_was_stated_since() {
     let l = lake();
     l.source().await;

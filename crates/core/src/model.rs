@@ -119,10 +119,7 @@ pub fn sync(s: &Session, one_at_a_time: &Mutex<()>) -> Result<(), Error> {
     s.set("model_at", &moved.at)?;
     s.set("model_to", &moved.snapshot_id)?;
     s.run("BEGIN", &[])?;
-    let done = s
-        .script(sql!("model/sync"))
-        .and_then(|()| read_again(s))
-        .and_then(|()| super::generated(s, sql!("model/questions")).map(|_| ()));
+    let done = s.script(sql!("model/sync")).and_then(|()| read_again(s));
     or_rolled_back(s, done)?;
     s.run("COMMIT", &[])?;
     note(t, "-- the model, brought up to the lake");
