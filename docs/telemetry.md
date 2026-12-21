@@ -115,6 +115,23 @@ each series run twice, the three binaries in turn on the same lake:
 The server runs every check when it opens the lake. On this lake (97 checks) the time from the start of the process
 to the first answer went from about 330 ms to about 1,800 ms.
 
+The metadata of a schema (`gloss._lib.facts`) is read once per contract read and once per write (21 December 2026).
+Before, a contract read computed it three times (for the terms, for the keys and for the terms that are not recorded)
+and a write twice; it also listed all functions of DuckDB to find the rule macros (7 ms). On the same lake, medians of
+15 reads and 12 writes, each series run twice:
+
+| Call | Before | After |
+|---|---|---|
+| contract of a source with 22 tables | 77 and 77 ms | 47 and 47 ms |
+| contract of one view of the output with 380 views | 77 and 78 ms | 47 and 47 ms |
+| `gloss.checks` of the output | 20 and 20 ms | 18 and 18 ms |
+| a comment on a column | 133 and 133 ms | 113 and 114 ms |
+| replace a check on a small view | 149 and 149 ms | 129 and 130 ms |
+
+Measured and not built: a prepared statement saves 4 to 7% of these reads (17.7 to 16.5 ms for the metadata of the
+output, 74.6 to 71.6 ms for a contract), because the time is execution and not planning. Converting a result to JSON
+costs about 2 ms for 31,000 characters, so reading results as Arrow would save at most that.
+
 Reading the contract runs no check. Asking a question on that schema takes 23 ms. It took 16 ms before the
 result reported whether the subject of the question matches an object.
 
