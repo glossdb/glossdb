@@ -44,9 +44,28 @@ COMMENT ON COLUMN <source>.<table>.<column> IS $${"description": "<what it means
 
 A comment replaces the previous comment: state every property each time. Metadata is looked up by object name, so it
 survives `CREATE OR REPLACE VIEW`. For a schema, metadata is a row in `<schema>._gloss.schema_comment`; the latest row
-applies. `FROM gloss.contract('<schema>')` returns each property as one term with its basis, and lists the terms that are
-not stated yet. After the terms of an output it lists the open questions on the tables of other schemas that its views
-read, each with the schema it was asked in as `schema_name`.
+applies.
+
+`FROM gloss.contract('<schema>')` returns the contract: one row for the schema, then one per table, view and column.
+
+| Column | Content |
+|---|---|
+| `part`, `object_name`, `column_name` | the table or view and the column. `part` is empty, `_build` or `_checks`. `column_name` is empty on the row of a table or view; both names are empty on the row of the schema |
+| `type` | the type of a column |
+| `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
+| `questions` | the questions about the row, with the owner's answer where one exists |
+| `result` | on a table of a source its latest load, on a check its latest run: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
+| `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
+| `changed_since` | whether the row changed after the owner accepted the contract |
+
+After the rows of an output it lists the open questions on the tables of other schemas that its views read, each with
+the schema it was asked in as `schema_name`.
+
+```sql read
+SELECT object_name, column_name, t.key AS property, t.value->>'value' AS value, t.value->>'basis' AS basis
+FROM gloss.contract('<source>') c, json_each(c.terms) t;
+SELECT object_name, column_name, type, terms->'unit'->>'value' AS unit FROM gloss.contract('<source>') WHERE part = '';
+```
 
 `key` and the rule properties (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`) are validated.
 The row view `<schema>._rows.<table>` returns every row with the rules it violates in the column `violations`. A violating row
@@ -79,6 +98,11 @@ COMMENT ON VIEW <source>._checks.<check> IS $${"check": {"rule": "<the rule in w
 Every view in `_checks` is a check: it returns the rows that violate its rule. Write one check per rule and table, so that
 each check fails on its own and identifies the table whose owner must act. `dimension`: `uniqueness`, `completeness`,
 `conformity`, `consistency`, `accuracy`, `timeliness` or `coverage`.
+
+The lake runs a check when the check is created or replaced, when the rows it reads change (at a load and when a
+view it reads is replaced), and when the server starts. `gloss.checks('<schema>')` and the contract return the result
+of the latest run of each check with the snapshot that was read; they run no check. `FROM <schema>._checks.<check>`
+computes the result now, and with `AT (VERSION => n)` for an earlier snapshot.
 
 ## A question, its answer, a remark
 
@@ -123,7 +147,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `state_after_call` | the current state of the objects the call affected: |
 | `.load_changed` | per loaded table: the rows added, removed and changed, and in `columns_changed` the columns in which the changed rows differ. A row is changed when its key is the same before and after; without a stated `key`, a `full` delivery reports it as one row removed and one row added, the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
 | `.tables` | each table whose rows changed and each view that depends on it, with its row count |
-| `.checks` | each check that reads a changed object, with the number of rows it returns |
+| `.checks` | each check that reads a changed object, with the number of rows it returns or the DuckDB error |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
 | `.metadata_invalid` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
 | `.views_broken` | each view that DuckDB can no longer bind |

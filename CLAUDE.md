@@ -123,6 +123,8 @@ Write SQL as several simple set-based statements, not as one statement that does
 - Two concurrent inserts into one table never conflict. Two concurrent changes to one row conflict at commit. The
   error kind `DatabaseTransaction` is returned for that conflict and also for "no transaction is active".
 - Lambda syntax is `lambda v: ...`. A lambda body cannot contain a subquery.
+- `j->'k' IS NOT NULL` is a binder error: `->` binds weaker than `IS`. Write `(j->'k') IS NOT NULL` or end the path
+  with `->>`. `json_group_object` is a macro and takes no `ORDER BY`: use `to_json(map_from_entries(list(... ORDER BY ...)))`.
 - `json_serialize_plan` cannot serialize a query that reads a file. `json_deserialize_sql` rejects a tree deeper
   than 256 levels. If either raises an error inside a transaction, the transaction is aborted; a result with
   `"error": true` does not abort it.

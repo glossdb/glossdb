@@ -76,9 +76,46 @@ entries, and a source with one table): 77 ms for the schema and 74 ms for the so
 duration does not grow with the size of the contract: reading the metadata of a schema takes 18 ms regardless of
 the number of entries, and the contract reads it three times (for the contract itself, for the terms that are not
 stated yet, and for the keys). The three queries that it replaced took 17, 34 and 36 ms, in three calls. A reading
-call returns at most 45,000 characters, about 200 terms. A larger contract is read one view at a time
+call returns at most 45,000 characters. A larger contract is read one view at a time
 (`WHERE object_name = '<view>'`), and each such read costs as much as reading the whole contract. The error message
-of the call says to reduce the result. Asking a question on that schema takes 23 ms. It took 16 ms before the
+of the call says to reduce the result.
+
+`gloss.contract` with one row per table, view and column, and the result of the latest run of each check kept in
+memory (21 December 2026).
+Size of a whole contract in characters, on a lake that agents built (four of nine schemas; before with one row per
+term, own rows):
+
+| Schema | Rows | Terms | Before | After |
+|---|---|---|---|---|
+| a source, 3 tables, 6 checks | 26 | 80 | 33,920 | 10,900 |
+| a source, 4 tables, 4 checks | 30 | 97 | 41,520 | 12,914 |
+| an output, 1 view, 2 checks | 11 | 37 | 14,391 | 5,099 |
+| an output, 2 views, 2 checks | 13 | 50 | 20,258 | 6,279 |
+
+About 170 characters of each row are column names and empty fields. On a lake with 30 million rows (six sources
+with 189 tables, one output with 380 views and 73 checks), before and after, one call each:
+
+| Call | Before | After |
+|---|---|---|
+| contract of a source with 22 tables and 4 checks | 76 ms, too large to return | 80 ms, 20,869 characters |
+| contract of the output | 147 ms, too large to return | 149 ms, too large to return: 1,370 rows, about 320,000 characters |
+| contract of one view of the output | not measured | 145 ms, 1,946 characters |
+| `gloss.checks` of the output, now with the latest result of each check | 21 ms | 22 ms |
+
+Keeping the results of the checks of a call in memory costs about 5 ms on a call that runs a check. Storing them in
+the lake, which was built first and removed, cost about 11 ms and one more snapshot per call. Medians of 12 calls,
+each series run twice, the three binaries in turn on the same lake:
+
+| Call | Before | Kept in memory | Stored in the lake |
+|---|---|---|---|
+| replace a check on a view over 30 million rows | 282 and 286 ms | 288 and 290 ms | 296 and 294 ms |
+| replace a check on a small view | 152 and 154 ms | 155 and 156 ms | 159 and 160 ms |
+| a comment on a column (runs no check) | 136 and 138 ms | 138 and 140 ms | 138 and 140 ms |
+
+The server runs every check when it opens the lake. On this lake (97 checks) the time from the start of the process
+to the first answer went from about 330 ms to about 1,800 ms.
+
+Reading the contract runs no check. Asking a question on that schema takes 23 ms. It took 16 ms before the
 result reported whether the subject of the question matches an object.
 
 A load of a source with `full` delivery, one table of 300,000 rows and six columns (the same day): 210 ms when the

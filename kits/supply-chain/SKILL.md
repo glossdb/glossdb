@@ -93,6 +93,6 @@ the effect of each on a figure. State the unit of a quantity or the additivity o
 figure as metadata where it is missing. Do not change what the owner decided.
 
 ```sql read
-SELECT object_name, column_name, property, value, decided, measured FROM gloss.contract('<output>') WHERE part = '';
+SELECT object_name, column_name, type, terms FROM gloss.contract('<output>') WHERE part = '';
 SELECT object_name, rule, severity, dimension FROM gloss.checks('<output>');
 ```

@@ -16,7 +16,7 @@ load a later delivery, `skill://review/SKILL.md` to review a schema.
 - An **output contract** exposes the cleaned or aggregated data that a consumer requested. An output is a top-level
   schema of views on sources. Its owner is that consumer.
 
-`FROM gloss.contract('<schema>')` returns the whole contract, one row per term:
+`FROM gloss.contract('<schema>')` returns the whole contract, one row per table, view and column:
 
 - **Metadata**: the meaning of each table, view and column, such as description, grain, primary key, role, unit,
   codes and derivation. It is JSON in the comment of the object. `gloss.vocabulary` lists the properties.
@@ -28,7 +28,7 @@ load a later delivery, `skill://review/SKILL.md` to review a schema.
   decision.
 
 Each term has a basis: decided by a person, measured by a rule or a check, or assumed by an agent. The contract also
-lists the terms that are not stated yet. A violated rule or a failing check never blocks a write: the result of each
+lists the terms that are not stated yet and the latest result of each check. A violated rule or a failing check never blocks a write: the result of each
 write reports it, and the check returns the violating rows until they are resolved.
 
 ## Building a contract

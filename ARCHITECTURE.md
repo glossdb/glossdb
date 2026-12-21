@@ -20,6 +20,11 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
    n; verified). The result of a call contains the current state of what the call changed. The server stores only
    what the lake does not show: the outcome of a load (the rows delivered, the lines of a file that its reader
    left out, or the DuckDB error), and the fact that DuckDB rejected a row view, until DuckDB accepts it.
+   The result of the latest run of each check (the rows found or the DuckDB error, with the snapshot that was
+   read) is kept in the server's memory and not in the lake (`gloss_model.check_result`, 21 December). The server
+   runs every check when it opens the lake and at every change that can alter the result, so the contract returns
+   the results without running a check. A check whose result depends on the current time or on a file is current
+   only as of its latest run; a query of the check view computes it now.
 
 ## What the server does for each event
 
@@ -28,9 +33,11 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
 | An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
-| Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. |
-| A check is created or replaced, or metadata is recorded on it | Runs that check for the result. |
+| Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. Keeps the result of each check in memory. |
+| A check is created or replaced, or metadata is recorded on it | Runs that check for the result and keeps the result in memory. |
 | A view is replaced | The same as for changed rows: the rows that violate its rules, and the checks that read it. |
+| A definition changes below a check whose latest run ended with a DuckDB error | Runs that check again, so that a repaired check does not keep the error as its latest result. |
+| The server opens the lake | Runs every check once and keeps the results in memory. |
 | Another view is created, or a table or view is dropped | Reads no data. Returns each dependent view that DuckDB no longer accepts. |
 | Any other metadata is recorded | Reads nothing for the result. |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | Inside the call, right after DuckDB created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it. |
@@ -229,9 +236,11 @@ after all the loaded tables it depends on (`gloss.upstream`).
    `gloss._lib.facts(schema)`.
 3. The graph: `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact`.
 4. State: `gloss.checks`, `gloss.results`, `gloss.broken_views`.
-5. The data contract: `gloss.contract`. It returns each metadata entry as one term with its basis, the terms that
-   are not defined yet (`gloss._lib.not_stated`), the questions with their answers, and for an output the open
-   questions on the tables of other schemas that its views read. A macro cannot read a table whose name it learns
+5. The data contract: `gloss.contract`. It returns one row for the schema and one per table, view and column. The
+   row holds its metadata entries as one JSON object of terms, each with its basis, including the terms that are
+   not defined yet (`gloss._lib.not_stated`); the questions with their answers; the latest load of a table
+   (`gloss.results`) and the latest run of a check (`gloss_model.check_result`); and the snapshot that recorded the terms, which is one comment per row.
+   After the rows of an output it lists the open questions on the tables of other schemas that its views read. A macro cannot read a table whose name it learns
    from a row, so the server keeps an in-memory macro that returns, for a schema, the statement naming the schemas to read
    (`gloss_model.upstream_question`), written again when the lake's definitions change.
 
@@ -356,7 +365,9 @@ receives is documented in `docs/errors.md`, logs and traces in `docs/telemetry.m
    requested, and it is the basis for the reports and analyses built on it. The owner can mark a contract as
    `active` (`status`, counted only when a person wrote it); this is not what defines a contract (18 December).
    State is computed at query time, and no measurement is stored. A rule applies to the rows of one table. The
-   contract is one query, `gloss.contract('<schema>')`, with one row per term. `gloss.facts`, `gloss.unspecified`
+   contract is one query, `gloss.contract('<schema>')`, with one row per table, view and column (one row per term
+   until 21 December: a contract of 16,000 to 118,000 characters did not fit a result of 45,000, #361).
+   `gloss.facts`, `gloss.unspecified`
    and the counts of a contract were removed. An output records the request as the consumer gave it
    (`specification`). The answer of a person decides the term that its question names in `subjects`, and no other
    term: a metadata entry no longer names a decision (18 December).

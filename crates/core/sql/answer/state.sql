@@ -3,8 +3,9 @@
 -- rows of a table changed: its rows, the rows that break each stated filter, the checks that read it, and each
 -- output above it read to the end; a view was replaced: its filters and the checks that read it;
 -- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
--- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
+-- accepts it and the views above it, and it runs the checks above it whose latest run ended with a DuckDB error; a filter or a key was stated: the row view the server wrote for it;
 -- anything else stated, a question asked or decided: nothing.
+-- `check_schema`, `check_name`: the check that a read is about. The server keeps its result in gloss_model.check_result.
 WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
@@ -14,9 +15,11 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references')))
 SELECT 'checks' AS list, concat_ws('.', r.schema_name, nullif(r.part, ''), r.object_name) AS name,
-       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run
+       'SELECT ''rows'' AS measure, count(*) AS value FROM ' || gloss._lib.sql_name(r.schema_name, r.part, r.object_name) AS run,
+       r.schema_name AS check_schema, r.object_name AS check_name
 FROM _gloss_reached r
-WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
+WHERE r.kind = 'view' AND r.part = '_checks'
+  AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined) OR (r.schema_name, r.object_name) IN (SELECT (schema_name, object_name) FROM gloss_model.check_result WHERE error IS NOT NULL))
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.
@@ -25,7 +28,7 @@ SELECT 'tables', concat_ws('.', o.schema_name, o.object_name),
        || gloss._lib.sql_name(o.schema_name, '', o.object_name) || ' _gloss_t UNION ALL SELECT ''rules_defined'', '
        || (SELECT count(*) FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (o.schema_name, '', o.object_name) AND f.column_name <> ''
              AND f.property IN ('required', 'allowed_values', 'minimum', 'maximum', 'pattern', 'references'))
-       || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name))
+       || ' + ' || (SELECT count(*) FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (o.schema_name, o.object_name)), NULL, NULL
 FROM (SELECT schema_name, object_name, kind FROM o WHERE part = '' AND kind = 'table' AND rows_changed
       UNION SELECT schema_name, object_name, kind FROM _gloss_reached
             WHERE by_rows AND part = '' AND kind = 'view' AND EXISTS (FROM o WHERE part = '' AND kind = 'table' AND rows_changed)) o
@@ -33,7 +36,7 @@ UNION ALL
 -- the rows that break each stated filter, and whether the filter leaves them out of an output: of a table whose rows changed, of a table with a relationship to one,
 -- and where the server wrote the row view after this call
 SELECT 'rules_violated', concat_ws('.', r.schema_name, r.object_name),
-       'SELECT measure, count(*) AS value, bool_or(list_contains(left_out, measure)) AS leaves_out FROM (SELECT unnest(violations) AS measure, left_out FROM ' || gloss._lib.sql_name(r.schema_name, '_rows', r.object_name) || ') GROUP BY 1 ORDER BY 1'
+       'SELECT measure, count(*) AS value, bool_or(list_contains(left_out, measure)) AS leaves_out FROM (SELECT unnest(violations) AS measure, left_out FROM ' || gloss._lib.sql_name(r.schema_name, '_rows', r.object_name) || ') GROUP BY 1 ORDER BY 1', NULL, NULL
 FROM row_view r
 WHERE EXISTS (FROM o WHERE o.rows_changed AND (o.schema_name, o.part, o.object_name) = (r.schema_name, '', r.object_name))
    OR r.object_id IN (SELECT object_id FROM o WHERE defined)
@@ -58,7 +61,7 @@ SELECT 'load_changed', concat_ws('.', t.schema_name, t.object_name),
        || coalesce((SELECT 'UNION ALL SELECT ''rows_rejected'', count(*), NULL FROM ' || gloss._lib.sql_name(t.schema_name, '_gloss', 'rejected')
                            || ' WHERE built_snapshot_id > ' || getvariable('since') || ' AND (part, object_name) = (' || gloss._lib.lit(v.part) || ', ' || gloss._lib.lit(v.object_name) || ') '
                     FROM _gloss_due v WHERE v.target = [t.schema_name, '', t.object_name] LIMIT 1), '')
-       || 'UNION ALL SELECT ''query'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')')
+       || 'UNION ALL SELECT ''query'', 0, ' || gloss._lib.lit('FROM gloss.load_change(' || gloss._lib.lit(gloss._lib.name(t.schema_name, t.object_name)) || ', ' || (getvariable('since') + 1) || ', ' || getvariable('base') || ')'), NULL, NULL
 FROM gloss.objects t
 LEFT JOIN (SELECT schema_name, object_name, list_transform(list_sort(key), lambda c: gloss._lib.ident(c)).list_aggr('string_agg', ', ') AS cols, key FROM _gloss_key WHERE len(key) > 0) k
   ON (k.schema_name, k.object_name) = (t.schema_name, t.object_name)
@@ -69,7 +72,7 @@ UNION ALL
 -- or value the vocabulary does not know
 SELECT 'metadata_invalid', o.schema_name,
        'SELECT concat_ws(''.'', schema_name, nullif(part, ''''), nullif(object_name, '''')) AS "object", concat_ws(''.'', nullif(column_name, ''''), property) || '': '' || problem AS measure, 1 AS value FROM _gloss_fact'
-       || ' WHERE problem IS NOT NULL AND schema_name = ' || gloss._lib.lit(o.schema_name) || ' AND list_contains([' || string_agg(DISTINCT '[' || gloss._lib.lit(o.part) || ', ' || gloss._lib.lit(o.object_name) || ']', ', ') || '], [part, object_name]) ORDER BY 1, 2'
+       || ' WHERE problem IS NOT NULL AND schema_name = ' || gloss._lib.lit(o.schema_name) || ' AND list_contains([' || string_agg(DISTINCT '[' || gloss._lib.lit(o.part) || ', ' || gloss._lib.lit(o.object_name) || ']', ', ') || '], [part, object_name]) ORDER BY 1, 2', NULL, NULL
 FROM (SELECT schema_name, part, object_name FROM o WHERE defined
       UNION ALL SELECT schema_name, '', '' FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'schema_comment') AND rows_changed) o
 GROUP BY o.schema_name
@@ -77,6 +80,7 @@ UNION ALL
 -- a view the call defined, or one above something it defined, that the engine no longer accepts: such a view has no
 -- columns in the server's model. The engine's own words are asked for it; no row is read.
 SELECT 'views_broken', concat_ws('.', v.schema_name, nullif(v.part, ''), v.object_name),
-       'SELECT ''accepted'' AS measure, count(*) AS value FROM (DESCRIBE FROM ' || gloss._lib.sql_name(v.schema_name, v.part, v.object_name) || ')'
+       'SELECT ''accepted'' AS measure, count(*) AS value FROM (DESCRIBE FROM ' || gloss._lib.sql_name(v.schema_name, v.part, v.object_name) || ')',
+       CASE WHEN v.part = '_checks' THEN v.schema_name END, CASE WHEN v.part = '_checks' THEN v.object_name END
 FROM _gloss_reached v WHERE v.kind = 'view' AND v.by_definition AND v.thing NOT IN (SELECT thing FROM gloss_model.column)
 ORDER BY 1, 2;

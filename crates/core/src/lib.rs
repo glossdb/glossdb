@@ -36,7 +36,10 @@ pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
             schema: OWN,
             fill: &fill,
             memory: sql!("model/open"),
-            ready: &|s| model::sync(s, &mark.model),
+            ready: &|s| {
+                model::sync(s, &mark.model)?;
+                model::check_all(s)
+            },
         },
     )
 }
@@ -201,6 +204,9 @@ struct Fresh {
     list: String,
     name: String,
     run: String,
+    /// The check the read is about: the server keeps its result.
+    check_schema: Option<String>,
+    check_name: Option<String>,
 }
 /// One thing the server does after a call: a table it fills (`run`: the name its delivery is read into) or a row
 /// view it writes (`run`: the statement).
@@ -308,6 +314,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     let t = std::time::Instant::now();
     let reads = s.read::<Fresh>(sql!("answer/state"), &[])?;
     note(t, "answer: which reads give the state");
+    let mut checked: Vec<model::Checked> = Vec::new();
     for f in reads {
         let t = std::time::Instant::now();
         let name = serde_json::Value::from(f.name.clone());
@@ -316,6 +323,28 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
             .rows(&f.run, &[])
             .map_err(|e| serde_json::Value::from(e.message));
         let got = |r: &Row, k: &str| r.get(k).cloned().unwrap_or_default();
+        // the result of a check: the rows it found when it ran, or the engine's words. The first read of a check counts.
+        if let (Some(schema_name), Some(object_name)) = (&f.check_schema, &f.check_name)
+            && !checked
+                .iter()
+                .any(|c| (&c.schema_name, &c.object_name) == (schema_name, object_name))
+        {
+            let outcome = match &read {
+                Ok(rows) if f.list == "checks" => {
+                    Some((rows.first().and_then(|r| got(r, "value").as_i64()), None))
+                }
+                Ok(_) => None,
+                Err(e) => Some((None, e.as_str().map(str::to_string))),
+            };
+            if let Some((rows_found, error)) = outcome {
+                checked.push(model::Checked {
+                    schema_name: schema_name.clone(),
+                    object_name: object_name.clone(),
+                    rows_found,
+                    error,
+                });
+            }
+        }
         match (f.list.as_str(), read) {
             ("tables", Ok(rows)) => state.tables.push(row(std::iter::once(("table", name))
                 .chain(rows.iter().filter_map(|r| {
@@ -397,6 +426,7 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
         }
         note(t, &f.run);
     }
+    model::checked(s, &checked)?;
     // what the server could not do, for the sources and contracts it worked on after this call
     let mut failed = Vec::new();
     for read in s.read::<Run>(sql!("answer/failed"), &[])? {

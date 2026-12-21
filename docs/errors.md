@@ -44,7 +44,7 @@ DuckDB's error kind (`QueryBinder`, `InputInvalid`) is a field next to the code.
 | `.rules_violated` | per table and rule that rows violate, for a table whose rows changed or on which a rule or a key was defined: `table`, `rule`, `rows`, and `leaves_out` (true if the rule is listed in `leave_out`, so the row view marks these rows as left out of outputs) |
 | `.metadata_invalid` | a metadata property, including one on the schema itself, that `gloss.vocabulary` does not define or whose value has the wrong JSON type; and a question the call asked whose subject matches no object: `object`, `problem` |
 | `.views_broken` | each view that the call created or changed, or that depends on an object the call changed, and that DuckDB can no longer bind: `view`, `error` |
-| `failed_after_call` | the work that the server could not complete after the call, for the sources and outputs the call affected: a load that failed, a load that found no file, a row view that DuckDB rejected, each with `error`. A failure of an earlier call that is still current is returned by `gloss.results('<schema>')` |
+| `failed_after_call` | the work that the server could not complete after the call, for the sources and outputs the call affected: a load that failed, a load that found no file, a row view that DuckDB rejected, each with `error`. A failure of an earlier call that is still current is returned by `gloss.results('<schema>')`. A check that DuckDB rejects is in `.checks` and `.views_broken`, not here |
 
 A reading call returns `results`: per statement, all its rows. A result that is too large is an error with the code
 `statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result.

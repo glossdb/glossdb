@@ -769,8 +769,8 @@ async fn where_one_table_of_a_delivery_is_stopped_none_of_that_source_moves_and_
         "SELECT DISTINCT snapshot_id FROM gloss._lib.rows('s', 'result') WHERE error IS NOT NULL";
     assert_eq!(l.rows(refusals).await.len(), 1);
     // the contract of the source says it at each table, for whoever comes next
-    let loads = "SELECT object_name, value->>'rows' AS rows, value->>'error' IS NOT NULL AS failed, problem IS NOT NULL AS red
-                 FROM gloss.contract('s') WHERE property = 'load' ORDER BY object_name";
+    let loads = "SELECT object_name, result->>'rows_delivered' AS rows, result->>'error' IS NOT NULL AS failed, result->>'problem' IS NOT NULL AS red
+                 FROM gloss.contract('s') WHERE part = '' AND result IS NOT NULL ORDER BY object_name";
     let stands = l.rows(loads).await;
     assert_eq!(stands.len(), 3);
     assert!(
