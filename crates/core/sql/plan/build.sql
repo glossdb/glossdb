@@ -5,22 +5,16 @@
 -- asked for, or when the call itself gives the view other rows; what was appended stays: a changed build view appends nothing
 -- again, the next load reads through it.
 CREATE OR REPLACE TEMP TABLE _gloss_due AS
-WITH f AS (SELECT schema_name, part, object_name, gloss._lib.asked(max(value) FILTER (property = 'table')) AS t
-           FROM _gloss_fact WHERE column_name = '' AND object_name <> '' GROUP BY ALL)
-SELECT f.schema_name, f.part, f.object_name, CASE WHEN o.thing IS NULL THEN [f.t.schema_name, f.t.part, f.t.object_name] ELSE [o.schema_name, o.part, o.object_name] END AS target,
-       (SELECT k.key FROM _gloss_key k WHERE len(k.key) > 0 AND (k.schema_name, '', k.object_name) = (o.schema_name, o.part, o.object_name)) AS key,
-       coalesce(s.value->>'delivery', 'full') AS delivery
-FROM f JOIN _gloss_reached r USING (schema_name, part, object_name)
--- the table as the lake spells it, where it is there
-LEFT JOIN gloss._lib.here o ON o.thing = gloss._lib.thing(f.t.schema_name, f.t.part, f.t.object_name, 'table')
-LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = f.schema_name
-WHERE f.t IS NOT NULL AND r.kind = 'view' AND r.by_rows
-  AND (s.value IS NULL OR f.schema_name IN (FROM _gloss_loaded)
-       OR (coalesce(s.value->>'delivery', 'full') <> 'append' AND r.thing IN (SELECT thing FROM _gloss_touched)));
+SELECT t.*, k.key, coalesce(s.value->>'delivery', 'full') AS delivery
+FROM gloss_model.target t JOIN _gloss_reached r ON r.thing = t.producer
+LEFT JOIN _gloss_key k ON [k.schema_name, '', k.object_name] = t.target AND len(k.key) > 0
+LEFT JOIN _gloss_fact s ON s.property = 'source' AND s.object_name = '' AND s.schema_name = t.schema_name
+WHERE r.by_rows AND (s.value IS NULL OR t.schema_name IN (FROM _gloss_loaded)
+       OR (coalesce(s.value->>'delivery', 'full') <> 'append' AND t.producer IN (SELECT thing FROM _gloss_touched)));
 -- The order: a table is filled after every table it depends on, through anything, that is filled here too: the more
 -- of them, the later.
 CREATE OR REPLACE TEMP TABLE _gloss_build AS
-SELECT d.*, '_gloss_in_' || row_number() OVER (ORDER BY d.schema_name, d.part, d.object_name) AS delivered,
-       (SELECT count(*) FROM gloss.upstream(d.schema_name, d.object_name, of_part := d.part, of_kind := 'table') u
-        WHERE [u.schema_name, u.part, u.object_name] IN (SELECT target FROM _gloss_due)) AS after
-FROM _gloss_due d;
+WITH above AS (SELECT u.root, count(*) AS tables FROM gloss._lib.walk((SELECT list(producer) FROM _gloss_due), false) u
+               WHERE u.thing IN (SELECT destination FROM _gloss_due) GROUP BY 1)
+SELECT d.*, '_gloss_in_' || row_number() OVER (ORDER BY d.schema_name, d.part, d.object_name) AS delivered, coalesce(a.tables, 0) AS after
+FROM _gloss_due d LEFT JOIN above a ON a.root = d.producer;

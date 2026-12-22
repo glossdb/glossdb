@@ -7,26 +7,29 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
 -- read, and its macros are no part of the graph, like the engine's functions.
-DELETE FROM gloss_model.edge WHERE relationship = 'filled by' OR thing IN (SELECT unnest(getvariable('model_defined')));
-INSERT INTO gloss_model.edge
+DELETE FROM gloss_model.reads WHERE thing IN (SELECT unnest(getvariable('model_defined')));
+INSERT INTO gloss_model.reads
 WITH t AS MATERIALIZED (
   SELECT * FROM (SELECT o.thing, v.sql FROM gloss._lib.here o JOIN __ducklake_metadata_lake.ducklake_view v ON v.view_id = o.object_id AND v.end_snapshot IS NULL
                  UNION ALL
                  SELECT o.thing, CASE i.type WHEN 'scalar' THEN 'SELECT ' ELSE '' END || i.sql
                  FROM gloss._lib.here o JOIN __ducklake_metadata_lake.ducklake_macro_impl i ON i.macro_id = o.object_id)
   WHERE thing.schema_name <> 'gloss' AND thing IN (SELECT unnest(getvariable('model_defined'))))
-SELECT DISTINCT t.thing, 'reads', n.thing FROM t, gloss._lib.names(t.sql) n
+SELECT DISTINCT t.thing, n.thing, 'text' FROM t, gloss._lib.names(t.sql) n
 -- a call is of a macro where the lake has or had one there: `k.upper()` is the engine's function on a column
 WHERE n.thing.kind = 'table or view' OR (n.thing.schema_name <> 'gloss' AND n.thing IN (SELECT thing FROM gloss._lib.named));
 -- Who is filled by whom: the newest comment on each view, also where it was stated on the view that had the name before.
-INSERT INTO gloss_model.edge
-SELECT gloss._lib.thing(t.schema_name, t.part, t.object_name, 'table'), 'filled by', thing
-FROM (SELECT o.thing, gloss._lib.asked(CASE WHEN json_valid(c.value) THEN c.value::JSON->'table' END) AS t
-      FROM (SELECT n.thing, arg_max_null(t.value, t.begin_snapshot) AS value
-            FROM __ducklake_metadata_lake.ducklake_tag t
-            JOIN (SELECT object_id, arg_max(thing, begin_snapshot) AS thing FROM gloss._lib.named WHERE schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1) n USING (object_id)
-            WHERE t.key = 'comment' GROUP BY 1) c JOIN gloss._lib.here o USING (thing) WHERE o.kind = 'view')
-WHERE t IS NOT NULL;
+DELETE FROM gloss_model.target;
+INSERT INTO gloss_model.target
+SELECT v.schema_name, v.part, v.object_name, v.thing, gloss._lib.thing(c.t.schema_name, c.t.part, c.t.object_name, 'table'),
+       -- the table as the lake spells it, where it is there
+       [coalesce(s.schema_name, c.t.schema_name), coalesce(s.part, c.t.part), coalesce(o.object_name, c.t.object_name)]
+FROM (SELECT thing, gloss._lib.asked(CASE WHEN json_valid(comment) THEN comment::JSON->'table' END) AS t
+      FROM (SELECT thing, arg_max_null(comment, snapshot_id) AS comment FROM gloss._lib.object_comments GROUP BY 1)) c
+JOIN gloss._lib.here v ON v.thing = c.thing AND v.kind = 'view'
+LEFT JOIN gloss._lib.here o ON o.thing = gloss._lib.thing(c.t.schema_name, c.t.part, c.t.object_name, 'table')
+LEFT JOIN gloss.schemas s ON (lower(s.schema_name), lower(s.part)) = (lower(c.t.schema_name), lower(c.t.part))
+WHERE c.t IS NOT NULL;
 -- The columns of a view, and what each is made from, can change with its own text and with the definition of anything it
 -- reads, through everything between. All of those are read again (model/again.sql).
 SET VARIABLE model_again = (SELECT coalesce(list(thing), [])

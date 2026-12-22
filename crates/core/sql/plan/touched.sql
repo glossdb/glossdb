@@ -29,8 +29,8 @@ SET VARIABLE changed = (SELECT coalesce(list({'thing': thing, 'by_rows': by_rows
   UNION ALL
   SELECT thing, false, true FROM gloss._lib.named WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss'
   UNION ALL
-  SELECT e.needs, true, false FROM gloss_model.edge e LEFT JOIN _gloss_touched t ON t.thing = e.needs
-  WHERE getvariable('planned') AND e.relationship = 'filled by'
-    AND (e.thing.schema_name IN (SELECT lower(schema_name) FROM _gloss_loaded) OR (t.defined AND e.thing NOT IN (SELECT thing FROM gloss._lib.here)))));
+  SELECT b.producer, true, false FROM gloss_model.target b LEFT JOIN _gloss_touched t ON t.thing = b.producer
+  WHERE getvariable('planned')
+    AND (b.schema_name IN (FROM _gloss_loaded) OR (t.defined AND b.destination NOT IN (SELECT thing FROM gloss._lib.here)))));
 CREATE OR REPLACE TEMP TABLE _gloss_reached AS
 SELECT o.*, r.by_rows, r.by_definition FROM gloss._lib.reached(getvariable('changed'), getvariable('planned')) r JOIN gloss._lib.here o USING (thing);

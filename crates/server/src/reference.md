@@ -15,7 +15,8 @@ INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
 A build view (`<source>._build.<table>`) reads a file. A load fills the table from its build view. To load the next
-delivery, run the last line only. Replacing a build view also starts a load. A column that is new in the file is added to
+delivery, run the last line only. Replacing a build view also starts a load, except in a source with `append`
+deliveries: there the next requested load reads through the new view. A column that is new in the file is added to
 the table. A `full` delivery without a column that the table has fails, and the table is unchanged. The server creates `<source>._gloss` with the schema.
 
 | `delivery` | A file contains | Effect on the rows already in the table |

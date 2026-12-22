@@ -9,7 +9,8 @@ p AS (SELECT macro_id, impl_id, string_agg(gloss._lib.ident(parameter_name) || C
 m AS (SELECT i.macro_id, string_agg('(' || coalesce(p.parameters, '') || ') AS ' || CASE i.type WHEN 'table' THEN 'TABLE ' ELSE '' END || i.sql, ', ' ORDER BY i.impl_id) AS forms
       FROM __ducklake_metadata_lake.ducklake_macro_impl i LEFT JOIN p USING (macro_id, impl_id) GROUP BY 1)
 SELECT a.place, gloss._lib.sql_name(a.thing.schema_name, a.thing.part, a.thing.object_name) AS name, a.thing.kind AS stands_as, o.kind,
-       coalesce(CASE WHEN gloss._lib.names_any(json_serialize_sql(v.sql)::JSON) THEN v.sql END, 'CREATE MACRO ' || gloss._lib.sql_name(a.thing.schema_name, a.thing.part, a.thing.object_name) || m.forms) AS query
+       gloss._lib.inputs(json_serialize_sql(v.sql)::JSON) AS inputs,
+       coalesce(CASE WHEN gloss._lib.inputs(json_serialize_sql(v.sql)::JSON) IS NOT NULL THEN v.sql END, 'CREATE MACRO ' || gloss._lib.sql_name(a.thing.schema_name, a.thing.part, a.thing.object_name) || m.forms) AS query
 FROM a LEFT JOIN gloss._lib.here o USING (thing)
 LEFT JOIN __ducklake_metadata_lake.ducklake_view v ON o.kind = 'view' AND v.view_id = o.object_id AND v.end_snapshot IS NULL
 LEFT JOIN m ON o.kind LIKE '% macro' AND m.macro_id = o.object_id

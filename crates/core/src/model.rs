@@ -45,10 +45,16 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
         .eviction_policy(EvictionPolicy::lru())
         .build();
     s.function("gloss_check", deadline, move |beside, asked| {
-        let due: Vec<&Asked> = (asked.iter().collect::<HashSet<_>>().into_iter())
-            .filter(|a| !kept.contains_key(*a))
-            .collect();
-        let mut found: HashMap<&Asked, Found> = HashMap::new();
+        // the kept results are taken first: one that is evicted while the others run is still answered
+        let mut found = HashMap::new();
+        let mut due = Vec::new();
+        for a in asked.iter().collect::<HashSet<_>>() {
+            if let Some(hit) = kept.get(a) {
+                found.insert(a, hit);
+            } else {
+                due.push(a);
+            }
+        }
         if !due.is_empty() {
             let ran = side_by_side(&beside()?, "lake", &due, |s, a| {
                 // the transaction keeps its snapshot, whatever is committed beside it
@@ -92,17 +98,12 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
                 return Err(stopped);
             }
         }
-        Ok(asked
-            .iter()
-            .map(|a| {
-                let none = || Found {
-                    rows_found: None,
-                    error: None,
-                };
-                (found.get(a).cloned())
-                    .or_else(|| kept.get(a))
-                    .unwrap_or_else(none)
-            })
+        let none = || Found {
+            rows_found: None,
+            error: None,
+        };
+        Ok((asked.iter())
+            .map(|a| found.get(a).cloned().unwrap_or_else(none))
             .collect())
     })
 }
@@ -115,9 +116,20 @@ struct Thing {
     stands_as: String,
     /// None: it is gone.
     kind: Option<String>,
+    /// What a view's text can read (gloss._lib.inputs). None: it names no table.
+    inputs: Option<Inputs>,
     /// A view's text, where it can name something of the lake; the statement that makes a macro.
     query: Option<String>,
 }
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Inputs {
+    /// Something of the lake: a table with its schema, a macro, a table looked up by a string.
+    Lake,
+    /// Only tables without a schema: a file, a CTE.
+    Local,
+}
+
 impl Thing {
     fn is_macro(&self) -> bool {
         self.stands_as.ends_with("macro")
@@ -132,17 +144,12 @@ struct Column(String, String);
 struct Read {
     place: usize,
     columns: Vec<Column>,
-    edges: Vec<Edge>,
+    scans: BTreeSet<Vec<String>>,
+    lineage: plan::Lineage,
+    /// Why the plan was not followed.
+    issue: Option<String>,
     /// Each column the view names that is gone, with its table.
     gone: Vec<[String; 2]>,
-}
-#[derive(Serialize)]
-struct Edge {
-    /// The view's column, from 1. None: the rows.
-    position: Option<usize>,
-    basis: &'static str,
-    needs: Vec<String>,
-    in_column: Option<String>,
 }
 
 /// Brings the model up to the lake, where the lake's definitions moved since it was last done: when the lake is opened,
@@ -192,19 +199,17 @@ fn read_again(s: &Session) -> Result<(), Error> {
     let t = std::time::Instant::now();
     let found: Vec<_> = tables.into_iter().zip(columns).collect();
     let mut read = side_by_side(s, "gloss_shape", &found, |s, (thing, columns)| {
-        Ok(Read {
+        let mut read = Read {
             place: thing.place,
-            columns: columns
-                .clone()
-                .filter(|_| is_view(thing))
-                .unwrap_or_default(),
-            // where the engine does not accept the view, its words are why it is not followed
-            edges: match &thing.query {
-                Some(query) => lineage(s, query, columns.as_ref().map_or(0, Vec::len))?,
-                None => Vec::new(),
-            },
-            gone: Vec::new(),
-        })
+            ..Read::default()
+        };
+        if is_view(thing) {
+            read.columns = columns.clone().unwrap_or_default();
+            if let Some(query) = &thing.query {
+                lineage(s, query, thing.inputs, &mut read)?;
+            }
+        }
+        Ok(read)
     })?;
     note(t, "-- -- the plans");
     let broken: Vec<_> = found
@@ -339,43 +344,27 @@ fn planned(s: &Session, query: &str) -> Result<Plan, Error> {
 
 /// The lineage of a view's text, over the stand-ins. A stand-in has the columns and not what DuckLake gives each row beside them
 /// (`snapshot_id`): a text that names one is planned on the lake itself.
-fn lineage(s: &Session, query: &str, columns: usize) -> Result<Vec<Edge>, Error> {
+fn lineage(s: &Session, query: &str, inputs: Option<Inputs>, read: &mut Read) -> Result<(), Error> {
     let mut plan = planned(s, query)?;
     if plan.refused() {
         s.run("USE lake", &[])?;
         plan = planned(s, query)?;
         s.run("USE gloss_shape", &[])?;
     }
-    let edge = |position, basis, needs, in_column| Edge {
-        position,
-        basis,
-        needs,
-        in_column,
-    };
-    let why = match plan::read(&plan.plan) {
-        Ok(of) if of.columns.len() == columns => {
-            let rows = of
-                .rows
-                .into_iter()
-                .map(|s| edge(None, "rows", s.0, Some(s.1)));
-            let mut edges: Vec<_> = rows.collect();
-            for (at, sources) in of.columns.into_iter().enumerate() {
-                if sources.is_empty() {
-                    edges.push(edge(Some(at + 1), "value", Vec::new(), None));
-                }
-                let value = |s: plan::Source| edge(Some(at + 1), "value", s.0, Some(s.1));
-                edges.extend(sources.into_iter().map(value));
-            }
-            return Ok(edges);
-        }
-        Ok(_) => "the plan has a different number of columns than the view".into(),
-        Err(why) => why,
-    };
-    let basis = match plan.error {
-        Some(_) if !plan.refused() => "no plan",
-        _ => "not read",
-    };
-    Ok(vec![edge(None, basis, Vec::new(), Some(why))])
+    // the engine accepts a view over a file and writes no plan of it: where the text names nothing of the lake, its
+    // columns end at the view
+    if inputs == Some(Inputs::Local)
+        && !read.columns.is_empty()
+        && plan.error.is_some()
+        && !plan.refused()
+    {
+        return Ok(());
+    }
+    match plan::read(&plan.plan, read.columns.len(), &mut read.scans) {
+        Ok(lineage) => read.lineage = lineage,
+        Err(reason) => read.issue = Some(reason),
+    }
+    Ok(())
 }
 
 /// Which of the columns tables no longer have each of these views names. With all of them back in the stand-ins the

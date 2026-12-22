@@ -41,7 +41,7 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | Event | What the server does after the call |
 |---|---|
 | A load is requested (`INSERT INTO <source>._gloss.load`, for example by a cron job) | Reads the files of the source into its tables. A delivery is `full`, `patch` or `append`: the table becomes the delivery, or the delivery is merged by the table's key, or it is inserted. A new column is added; a `full` delivery without a column of the table fails. If the load of one table fails, no table of that source changes. Then the server stores the outcome of the load. |
-| An agent changes a build view of a source | Rebuilds that table immediately from the current file. |
+| An agent changes a build view of a source | Loads that table immediately from the current file, for a `full` or `patch` delivery. With `append` the next requested load reads through the changed view. |
 | An agent or a person defines a rule or a key | Rewrites the row view (its text contains the values of the rule, so it can be read for an earlier snapshot) and returns the rows that violate the rule. |
 | Rows of a table change (a load, an insert, a rebuild) | Returns the table's row count, the rows that violate each rule, the checks that read the table directly or through views, and each view of an output that depends on it, read completely: its row count or the DuckDB error. |
 | A table is loaded | Runs every check of its schema and returns the results, also when no row changed: a check that reads the delivered file beside the table has no table whose rows changed (21 December, #364). |
@@ -156,8 +156,8 @@ it did not follow, and it needed threads with 256 MiB of stack.
 `gloss.column_lineage('<schema>', '<view>')` follows the columns of a view back to the columns of tables, through
 all views between them and across schemas. It returns value sources and row-determining columns separately.
 `gloss.column_impact('<schema>', '<table>', '<column>')` is the same in the other direction. Both are recursive
-queries over the column edges of the model, restricted to the objects on the path (`gloss.upstream` and
-`gloss.downstream` return these).
+queries over the column edges of the model, restricted to the objects on the path (`gloss._lib.walk` returns
+these).
 
 ### Metadata and the dependency graph
 
@@ -179,12 +179,20 @@ replacement, so the graph does not use it. An edge goes from the dependent objec
 | Object | Relationship | Depends on | Derived from |
 |---|---|---|---|
 | a view | `reads` | a table, a view, a macro | the text of the view |
+| a view | `reads` | a table, a view | DuckDB's plan of the view, where it scans an object that no path of text edges reaches: a table named in a string (`query_table('…')`, `query('…')`) |
 | a macro | `reads` | a table, a view, a macro | the text of the macro, in each of its overloads |
 | a table | `filled by` | a view | the latest comment on the view, its property `table` |
 
-An edge is derived from one text or one comment, so it does not change when another object is created or
-dropped. A name that no object has is a node that does not exist: dropped, or not loaded yet. This holds because
-texts contain schema-qualified names.
+An edge from a text or a comment is derived from that text or comment alone, so it does not change when another
+object is created or dropped. A name that no object has is a node that does not exist: dropped, or not loaded yet.
+This holds because texts contain schema-qualified names.
+
+An edge from the plan makes the graph agree with the column lineage, which has always followed a table named in a
+string (22 December, #367). A macro is expanded in the plan, so the plan also scans the tables a macro reads. Such a
+scan adds no edge: the path through the macro exists and keeps its length. A view that calls two nested macros to
+read a table is three steps from it in the graph and one step in the column lineage. A view that DuckDB no longer
+binds has no plan. It keeps the edges its last plan gave until it is replaced, so that it is read again when the
+dropped table is back.
 
 DuckDB resolves a name without a schema each time the view runs: first in the schema of the view, then in `main`;
 inside a macro, in the schema of the view that calls it. No DuckDB setting turns this off (`search_path` only adds
@@ -197,22 +205,28 @@ A macro must not have the name of a DuckDB function, because it would replace th
 same schema.
 
 What remains: a table in `main` is found without its schema, which nothing in glossdb uses; a macro whose text
-cannot be bound without its arguments is only checked when a view calls it; and a table named in a string
-(`query_table('…')`, `query('…')`) has no edge, although column lineage follows it. The server's own macros are not
-in the graph.
+cannot be bound without its arguments is only checked when a view calls it; and a table named in a string has no
+edge where DuckDB writes no plan: in a view that also reads a file (`json_serialize_plan` cannot serialize a file
+scan), and after a restart while the table is missing. The server's own macros are not in the graph.
 
 Considered and not used (16 December 2026): a graph library in Rust (petgraph: a traversal under 1 ms where SQL
 takes 2 to 5 ms of a call of about 120 ms, at the price of a second copy whose results go back into SQL), and a
 loadable extension.
 
 **The server's model: what DuckLake does not record, kept in memory.** `gloss_model` is an in-memory database
-attached to DuckDB and visible to every connection. It contains the names of DuckDB's functions and four tables
+attached to DuckDB and visible to every connection. It contains the names of DuckDB's functions and these tables
 keyed by node:
 
-- `edge`: the edges described above.
+- `reads`: the `reads` edges described above, each with its `evidence` (`text` or `plan`).
+- `target`: for each build view the table it fills, from the latest comment on the view. The plan of a load, the
+  key a table has from its build view and the result of a load in the contract read this one mapping.
+  `gloss_model.edge` is a view over `reads` and `target`: the graph. `gloss._lib.walk` follows it in either
+  direction from several starting points and returns the shortest distance to each object; `gloss.upstream`,
+  `gloss.downstream`, the column lineage and the order of a load use it.
 - `column`: the columns of each view with their types, as DuckDB binds the view.
 - `column_edge`: for each column of a view, the columns its value is computed from, and the row-determining
-  columns, with `*` for each table or view whose rows the view reads.
+  columns, with `*` for each table or view whose rows the view reads. A view whose plan could not be followed has
+  one row with the reason (`not read`).
 - `gone`: the columns that a view references and a table no longer has.
 
 A column of a table that the server loads corresponds to the column of the same name in its build view. This
@@ -230,6 +244,24 @@ objects. It asks DuckDB again about each view that is new or depends on a change
 its columns, which become its placeholder table, then for its plan. The model is written in a transaction of its
 own, because DuckDB allows one transaction to write to one database.
 
+**The model is a cache that stands at one snapshot, and a reading call is of that snapshot** (22 December). A write
+commits to the lake first and updates the model after, about 25 ms later on a lake with 400 views. A read does not
+wait for the update. A reading call takes the snapshot the model stands at once, when its transaction starts, into
+the variable `read_at` of its connection. This is how a database with snapshots serves a read: the snapshot is
+fixed at the start and every part of the read uses it. The server's views read DuckLake's record of the schemas,
+tables, views, macros, columns and comments as of that snapshot (`gloss._lib.as_of`, `gloss._lib.began`), and
+`gloss.checks` and `gloss.contract` ask for each check at the newest snapshot that has those definitions
+(`gloss._lib.snapshot`). So a read returns the state before the write or the state after it, never a new view
+without its columns, a dropped check with an error, or a metadata entry the model does not have yet. A snapshot
+that changes only rows changes no definition, so the model stays where it is and the read is of the current
+snapshot. `getvariable` is a constant when DuckDB binds a statement, so the views cost what they cost with
+`end_snapshot IS NULL`. A view of the server that reads a catalog table of DuckLake follows this rule.
+
+Without the variable the records are the current ones: in a writing call, whose answer is computed after its own
+update of the model, and in the server's work. Updating the model before the commit was considered: inside the open
+transaction DuckLake's catalog tables do not show the change and the snapshot has no id yet, so the model could not
+be computed there.
+
 **A view that references a dropped column is found by trial.** The server puts the columns that tables no longer
 have back into the placeholder tables, all except one. A view that DuckDB then rejects references that one
 column. `gloss.broken_views` reads the result from the model. It lists the views that reference the column, not
@@ -238,7 +270,7 @@ the views that depend on them.
 **One traversal per change.** `gloss._lib.reached` starts at the objects a call changed. It always follows `reads`
 edges, and follows `filled by` edges where rows changed and the tables still have to be loaded. It returns the
 views whose columns must be read again, the tables to load, and what to read for the result. A table is loaded
-after all the loaded tables it depends on (`gloss.upstream`).
+after all the loaded tables it depends on (`gloss._lib.walk`).
 
 **The views and macros form five layers, and each reads only the layers before it.**
 
@@ -269,7 +301,7 @@ a row view come from its text, as for any view.
 | **Names in a view**: each object of the lake is schema-qualified | DuckDB, which binds the view's query once more on its own, inside the caller's transaction | one fixed sentence below the DuckDB error |
 | The semantic model: what a table and a column are (`grain`, `role`, `fact_type`, `additivity`, `unit`, `hierarchy`, `validity`, `codes`, `empty_means`, `derivation`, `classification`) | metadata entries; their names and JSON types in `gloss.vocabulary` | the terms of `gloss.contract('<schema>')` without a value: the properties that are not defined yet for the tables of a source and the columns a view references, and for the views of an output |
 | Rule on a column (`required`, `allowed_values`, `minimum`, `maximum`, `pattern`, `references`; may reference another column of the row) | JSON in the comment of the column; macros. `leave_out` next to them names the rules (on the table: the key) whose violating rows an output leaves out. Without it a rule marks its rows and passes them on | 1 generated view per table: each row with the rules it violates (`violations`) and the subset that leaves it out (`left_out`) |
-| **The dependency graph, by object and by column**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over the text of each view and macro, once; `DESCRIBE` of each view; `json_serialize_plan` over the placeholder tables for column lineage; DuckLake's record of what was created and dropped | `gloss_model.edge`, `gloss_model.column`, `gloss_model.column_edge`, `gloss_model.gone` and the placeholder tables, in memory; the plan traversal in Rust; `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact` |
+| **The dependency graph, by object and by column**, and the columns of views | DuckDB's parser (`json_serialize_sql`) over the text of each view and macro, once; `DESCRIBE` of each view; `json_serialize_plan` over the placeholder tables for column lineage; DuckLake's record of what was created and dropped | `gloss_model.reads`, `gloss_model.target`, `gloss_model.column`, `gloss_model.column_edge`, `gloss_model.gone` and the placeholder tables, in memory; the plan traversal in Rust; `gloss.upstream`, `gloss.downstream`, `gloss.column_lineage`, `gloss.column_impact` |
 | What a load changed | DuckLake's change feed (`ducklake_table_changes`) | `load_changed` in the result, `gloss.load_change` |
 | What the server does after a call | `snapshots().changes` of the call's snapshot, the graph, the metadata of the affected schemas | `plan/*.sql`: one plan, run once |
 | Queries for people and agents: the state of checks, what changed, the state of a contract | | views and macros |

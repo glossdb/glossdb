@@ -7,22 +7,31 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
 /// A column of a table, by the table's name in the plan without the database. `*`: the table's rows.
-pub type Source = (Vec<String>, String);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+struct Source {
+    needs: Vec<String>,
+    in_column: String,
+}
 type Sources = BTreeSet<Source>;
 
 /// What a query gives: per output column what its value is made from, and what decides its rows.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Lineage {
-    pub columns: Vec<Sources>,
-    pub rows: Sources,
+    columns: Vec<Sources>,
+    rows: Sources,
 }
 
-/// The lineage of a query from its plan. `Err`: why there is none, in the engine's words or ours.
-pub fn read(plan: &str) -> Result<Lineage, String> {
+/// The lineage of a query from its plan, for a view of `width` columns. `Err`: why there is none, in the engine's
+/// words or ours. `scans` gets every table the plan reads, also where the plan is not followed column by column.
+pub fn read(
+    plan: &str,
+    width: usize,
+    scans: &mut BTreeSet<Vec<String>>,
+) -> Result<Lineage, String> {
     let mut text = serde_json::Deserializer::from_str(plan);
     // a sum of a few hundred terms is nested that deep; the stack is the caller's (model.rs)
     text.disable_recursion_limit();
@@ -30,7 +39,20 @@ pub fn read(plan: &str) -> Result<Lineage, String> {
         Answer::deserialize(&mut text).map_err(|e| format!("the plan cannot be parsed: {e}"))?;
     match answer.plans.first() {
         _ if answer.error => Err(answer.error_message),
-        Some(top) => follow(top, &HashMap::new()),
+        Some(top) => {
+            let mut pending = vec![top];
+            while let Some(op) = pending.pop() {
+                if let Some(name) = op.scan() {
+                    scans.insert(name.to_vec());
+                }
+                pending.extend(&op.children);
+            }
+            let lineage = follow(top, &HashMap::new())?;
+            if lineage.columns.len() != width {
+                return Err("the plan has a different number of columns than the view".into());
+            }
+            Ok(lineage)
+        }
         None => Err("DuckDB returned no plan".into()),
     }
 }
@@ -374,17 +396,27 @@ fn follow_with(
     }
 }
 
+impl Operator {
+    /// The table of the lake a scan reads, by its name without the database: its stand-in, or the table itself where
+    /// the text names the database. A table of another database is none: the server's model and DuckLake's catalog,
+    /// which a macro of the server reads.
+    fn scan(&self) -> Option<&[String]> {
+        let name = &self.function_data.as_ref()?.qualified_name.as_ref()?.path;
+        let scan = matches!(
+            self.qname.path.last().map(String::as_str),
+            Some("ducklake_scan" | "seq_scan")
+        );
+        let of_the_lake = matches!(
+            name.first().map(String::as_str),
+            Some("gloss_shape" | "lake")
+        );
+        (scan && of_the_lake).then(|| name.get(1..)).flatten()
+    }
+}
+
 /// A table, or a function over nothing or over the rows below.
 fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, String> {
-    let name = op
-        .function_data
-        .as_ref()
-        .and_then(|t| t.qualified_name.as_ref());
-    let table = match (name, op.qname.path.last().map(String::as_str)) {
-        (Some(name), Some("ducklake_scan" | "seq_scan")) => name.path.get(1..).map(<[_]>::to_vec),
-        _ => None,
-    };
-    let Some(table) = table else {
+    let Some(table) = op.scan() else {
         let mut of = op.parameters.over(under)?;
         of.extend(union(under.columns));
         let count = match op.column_indexes.len() {
@@ -397,7 +429,11 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
         }
         return Ok(Lineage { columns, rows });
     };
-    rows.insert((table.clone(), "*".into()));
+    let source = |name: &str| Source {
+        needs: table.to_vec(),
+        in_column: name.to_string(),
+    };
+    rows.insert(source("*"));
     let column = |i: &Index| {
         let at = usize::try_from(i.index).ok();
         let name = match (at.and_then(|at| op.names.get(at)), i.index) {
@@ -409,7 +445,7 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
             // a scan that needs no column
             _ => return Sources::new(),
         };
-        Sources::from([(table.clone(), name.to_string())])
+        Sources::from([source(name)])
     };
     Ok(Lineage {
         columns: kept(
@@ -487,4 +523,17 @@ fn set_operation(of: &[Lineage], all: bool) -> Result<Lineage, String> {
         rows.extend(union(&columns));
     }
     Ok(Lineage { columns, rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_that_is_not_followed_still_gives_the_tables_it_scans() {
+        let plan = r#"{"error":false,"plans":[{"type":"NEW","children":[{"type":"LOGICAL_GET","qname":{"path":["seq_scan"]},"function_data":{"qualified_name":{"path":["lake","s","t"]}},"column_indexes":[{"index":0}]}]}]}"#;
+        let mut scans = BTreeSet::new();
+        assert!(read(plan, 1, &mut scans).is_err());
+        assert_eq!(scans, BTreeSet::from([vec!["s".into(), "t".into()]]));
+    }
 }

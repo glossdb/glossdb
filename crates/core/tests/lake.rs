@@ -132,28 +132,41 @@ async fn a_caller_that_commits_itself_writes_once_and_under_its_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn calls_at_the_same_moment_all_commit() {
-    let l = std::sync::Arc::new(lake());
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const WRITERS: usize = 8;
+    // The last writer queues behind seven commits and their follow-up work. Give this
+    // burst the server's admission wait even on a busy CI runner.
+    let mut config = limits(120);
+    config.wait = Duration::from_secs(30);
+    let l = Arc::new(lake_with(config));
     l.write("agent:a", "a schema", "CREATE SCHEMA w")
         .await
         .unwrap();
+    let start = Arc::new(tokio::sync::Barrier::new(WRITERS));
     let mut calls = Vec::new();
-    for i in 0..8 {
-        let l = std::sync::Arc::clone(&l);
+    for i in 0..WRITERS {
+        let l = Arc::clone(&l);
+        let start = Arc::clone(&start);
         calls.push(tokio::spawn(async move {
             let sql = format!("CREATE TABLE w.t{i} AS SELECT {i} AS a");
-            l.write("agent:a", "at once", &sql)
-                .await
-                .map(|a| a.failed_after_call)
+            start.wait().await;
+            l.write("agent:a", "at once", &sql).await
         }));
     }
+    let mut snapshots = std::collections::HashSet::new();
     for call in calls {
-        assert_eq!(call.await.unwrap().unwrap().len(), 0);
+        let answer = call.await.unwrap().unwrap();
+        assert!(answer.failed_after_call.is_empty(), "{answer:?}");
+        let id = answer.snapshot_id.expect("each CREATE TABLE commits");
+        assert!(snapshots.insert(id), "two writes claimed snapshot {id}");
     }
     assert_eq!(
         l.rows("FROM duckdb_tables() WHERE schema_name = 'w'")
             .await
             .len(),
-        8
+        WRITERS
     );
 }
 
