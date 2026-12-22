@@ -45,7 +45,8 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
 | A check is created or replaced, or metadata is recorded on it | Runs that check and returns its result. |
 | A view is replaced | The same as for changed rows: the rows that violate its rules, and the checks that read it. |
 | Another view is created, or a table or view is dropped | Reads no data. Returns each dependent view that DuckDB no longer accepts. |
-| Any other metadata is recorded | Reads nothing for the result. |
+| A table or view is created, replaced or commented on, or the comment of a schema is written | Returns the terms its contract does not state yet, by name (`not_stated`): for the table or view itself and for its columns. A later load and changed rows return none (22 December, #355). |
+| Any other metadata is recorded | Reads no data for the result. |
 | A source or an output is created or dropped (`CREATE SCHEMA <name>`, `DROP SCHEMA <name> CASCADE`) | Inside the call, right after DuckDB created the schema: adds `<name>._gloss` with its tables. A dropped schema takes its `_gloss` with it. |
 | A view is created or replaced | Inside the call, right after DuckDB ran the statement: if the view's query can reference an object of the lake, the server binds the query once more on its own. This finds a name without a schema and a view that reads itself. After the commit the server reads the view into its model (its columns and the lineage of each). |
 | A question or a decision is recorded | Nothing. |

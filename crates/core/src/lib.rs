@@ -170,6 +170,9 @@ pub struct State {
     pub rules_violated: Vec<Row>,
     /// A fact on what the call touched, the schema itself among it, whose property or value the vocabulary does not know.
     pub metadata_invalid: Vec<Row>,
+    /// What the contract does not state yet about each table and view the call defined, and about a schema whose
+    /// comment it wrote: the terms, and the columns they are missing on.
+    pub not_stated: Vec<Row>,
     /// Every view above what the call touched that the engine no longer accepts.
     pub views_broken: Vec<Row>,
 }
@@ -387,6 +390,14 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                     ("object", got(r, "object")),
                     ("problem", got(r, "measure")),
                 ])
+            })),
+            ("not_stated", Ok(rows)) => state.not_stated.extend(rows.iter().map(|r| {
+                let mut entry = vec![("object", got(r, "object"))];
+                if !got(r, "columns").is_null() {
+                    entry.push(("columns", got(r, "columns")));
+                }
+                entry.push(("terms", got(r, "terms")));
+                row(entry)
             })),
             ("views_broken", Err(e)) => state
                 .views_broken

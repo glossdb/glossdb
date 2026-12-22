@@ -149,6 +149,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `.checks` | each check that reads a changed object, with the number of rows it returns or the DuckDB error |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
 | `.metadata_invalid` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
+| `.not_stated` | for each table and view the call created, replaced or commented on: the terms its contract does not state yet, with the `columns` that lack them. `gloss.contract` lists the same terms with the value `null` |
 | `.views_broken` | each view that DuckDB can no longer bind |
 | `failed_after_call` | a load that failed or found no file: the table is unchanged. The call itself is committed |
 

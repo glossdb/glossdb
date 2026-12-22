@@ -1094,6 +1094,50 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_result_of_a_write_names_what_the_contract_of_a_defined_view_does_not_state() {
+    let l = lake();
+    l.source().await;
+    let made = l
+        .write(
+            "agent:a",
+            "an output",
+            "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n FROM s.t",
+        )
+        .await
+        .unwrap();
+    // the view itself, then its columns, those with the same terms together: a number has no role yet
+    let open: Vec<_> = (made.state_after_call.not_stated.iter())
+        .map(|r| serde_json::to_value(r).unwrap())
+        .collect();
+    assert_eq!(
+        open,
+        [
+            serde_json::json!({"object": "c.o", "terms": ["grain", "key", "role"]}),
+            serde_json::json!({"object": "c.o", "columns": ["k"], "terms": ["derivation", "description", "role"]}),
+            serde_json::json!({"object": "c.o", "columns": ["n"], "terms": ["derivation", "description"]}),
+        ]
+    );
+    let stated = l
+        .write(
+            "agent:a",
+            "the terms of the view and of one column",
+            r#"COMMENT ON VIEW c.o IS '{"grain": "one k", "key": ["k"], "role": "dimension"}';
+               COMMENT ON COLUMN c.o.k IS '{"description": "d", "derivation": "as delivered", "role": "key"}'"#,
+        )
+        .await
+        .unwrap();
+    let open = &stated.state_after_call.not_stated;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0]["columns"], serde_json::json!(["n"]));
+    // rows that change define nothing
+    let rows = l
+        .write("agent:a", "a row", "INSERT INTO s.t VALUES (9, 'z', 0.9)")
+        .await
+        .unwrap();
+    assert!(rows.state_after_call.not_stated.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     let l = lake();
     l.source().await;
