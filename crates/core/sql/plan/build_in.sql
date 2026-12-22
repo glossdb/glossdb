@@ -3,9 +3,6 @@
 -- temporary tables of the connection, which grow with every read: they are emptied before the read, so that after
 -- it they hold this delivery's lines and no other.
 SELECT run FROM (
-  SELECT -1 AS position, 'SELECT error(' || gloss._lib.lit(problem) || ')' AS run
-  FROM _gloss_build WHERE delivered = getvariable('delivered') AND problem IS NOT NULL
-  UNION ALL
   SELECT 0 AS position, 'TRUNCATE temp.' || table_name AS run FROM duckdb_tables()
   WHERE database_name = 'temp' AND table_name IN ('reject_errors', 'reject_scans')
   UNION ALL

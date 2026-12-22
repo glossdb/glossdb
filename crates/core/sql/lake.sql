@@ -60,30 +60,22 @@ ORDER BY schema_name, part, object_name, column_order;
 -- (`<schema>._build.<view>`). A table without a schema is a name inside the query or a file, and a function without one is
 -- the engine's: the door takes no view or macro that names something of the lake so.
 CREATE MACRO gloss._lib.names(query) AS TABLE
--- A file scan can prevent plan serialization. Let DuckDB parse a literal query_table
--- name as a table reference (including quoted dots). Never execute the string.
-WITH refs AS (
-  SELECT key, CASE WHEN key = 'function' AND lower(value->>'function_name') = 'query_table'
-              AND value->>'$.arguments[0].expression.literal.kind' = 'STRING'
-         THEN json_serialize_sql('FROM ' || (value->>'$.arguments[0].expression.literal.text'))->'$.statements[0].node.from_table'
-         ELSE value END AS value
-  FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT'
-    AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
 SELECT DISTINCT gloss._lib.thing(CASE WHEN c IN ('', 'lake') THEN s ELSE c END, CASE WHEN c IN ('', 'lake') THEN '' ELSE s END, n, k) AS thing
 FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coalesce(value->>'schema_name', value->>'schema', '') AS s,
              coalesce(value->>'table_name', value->>'function_name') AS n,
              CASE WHEN value->>'type' = 'BASE_TABLE' THEN 'table' WHEN key = 'function' THEN 'table macro' ELSE 'scalar macro' END AS k
-      FROM refs)
+      FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
 WHERE s <> '';
 
--- A macro or a string lookup may hide more inputs than the named tables. Bare names
--- (including files and CTEs) still need the qualification check when admitting a view.
+-- What a query, as the engine's parser has it, can read. 'lake': it names a table with its schema, or calls a function that
+-- is not the engine's or one that takes a table's name as a string. 'local': the tables it names have no schema (a
+-- file, a CTE). NULL: it names no table.
 CREATE MACRO gloss._lib.inputs(tree) AS (
   SELECT CASE
-    WHEN bool_or(value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function)
-              OR lower(value->>'function_name') IN ('query', 'query_table'))) THEN 'indirect'
-    WHEN bool_or(value->>'type' = 'BASE_TABLE' AND coalesce(value->>'schema_name', '') <> '') THEN 'named'
-    WHEN bool_or(value->>'type' = 'BASE_TABLE') THEN 'bare' END
+    WHEN bool_or((value->>'type' = 'BASE_TABLE' AND coalesce(value->>'schema_name', '') <> '')
+              OR (value->>'class' = 'FUNCTION' AND (lower(value->>'function_name') NOT IN (FROM gloss_model.function)
+                  OR lower(value->>'function_name') IN ('query', 'query_table')))) THEN 'lake'
+    WHEN bool_or(value->>'type' = 'BASE_TABLE') THEN 'local' END
   FROM json_tree(tree) WHERE type = 'OBJECT');
 
 -- Both the contract facts and the producer mapping use this history. A comment follows a
@@ -125,10 +117,10 @@ WHERE of_column IS NOT NULL AND NOT EXISTS (FROM gloss.columns WHERE (schema_nam
 
 -- Shared shortest paths. Keep the root when scheduling several producers together. Only the
 -- public reads join back to the catalog for the spelling and the kind of each live object.
-CREATE MACRO gloss._lib.walk(roots, downstream, fills := true) AS TABLE
+CREATE MACRO gloss._lib.walk(roots, downstream) AS TABLE
 WITH RECURSIVE arcs AS MATERIALIZED (
   SELECT IF(downstream, needs, thing) AS src, IF(downstream, thing, needs) AS dst
-  FROM gloss_model.edge WHERE fills OR relationship = 'reads'),
+  FROM gloss_model.edge),
 paths(root, thing, distance) USING KEY (root, thing) AS (
   SELECT DISTINCT src, dst, 1 FROM arcs WHERE src IN (SELECT unnest(roots))
   UNION

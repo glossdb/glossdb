@@ -7,30 +7,30 @@ ATTACH ':memory:' AS gloss_model;
 CREATE TABLE gloss_model.at (snapshot_id BIGINT, schema_version BIGINT);
 -- the names of the engine's own functions: what is called by another name is a macro of the lake
 CREATE TABLE gloss_model.function AS SELECT DISTINCT lower(function_name) AS name FROM duckdb_functions() WHERE database_name = 'system';
--- One object graph. A target also carries the original spelling for the first load and the
--- catalog spelling thereafter. Scheduling, key inheritance and results read the same mapping.
+-- Who depends on whom. `thing` reads `needs`: its text names it (`evidence` 'text'), or the engine's plan of its text
+-- scans it and no path of texts leads there, as with a table looked up by a string (`evidence` 'plan').
 CREATE TABLE gloss_model.reads (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                 needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), evidence VARCHAR);
+-- The table each build view fills: the view by its name in the catalog and as a thing (`producer`), the table as a
+-- thing (`destination`) and by its name (`target`), as the catalog spells it once it is there. The plan of a load,
+-- the key a table has from its build view and the result of a load in the contract read this one mapping.
 CREATE TABLE gloss_model.target (schema_name VARCHAR, part VARCHAR, object_name VARCHAR,
                                  producer STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                  destination STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
-                                 target VARCHAR[], target_since BIGINT);
+                                 target VARCHAR[]);
+-- The graph: `<view or macro> reads <thing>`, `<table> filled by <view>`.
 CREATE VIEW gloss_model.edge AS
-SELECT thing, 'reads' AS relationship, evidence, needs FROM gloss_model.reads
-UNION ALL SELECT destination, 'filled by', 'target', producer FROM gloss_model.target;
+SELECT thing, 'reads' AS relationship, needs FROM gloss_model.reads
+UNION ALL SELECT destination, 'filled by', producer FROM gloss_model.target;
 -- per view, its columns as the engine binds it. A view the engine does not accept has none.
 CREATE TABLE gloss_model.column (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                  column_order BIGINT, column_name VARCHAR, column_type VARCHAR);
 -- per view, each of its columns with the columns its value is made from (`basis` 'value') and, with no column name, the
--- columns that decide which rows it has, including the rows of each table or view whose rows it reads (`basis` 'rows'), from the
+-- columns that decide which rows it has, with `*` for each table or view whose rows it reads (`basis` 'rows'), from the
 -- engine's plan of its text (crates/core/src/plan.rs). One step: the columns are of the tables and views named there. What is made from
--- no column of the lake (constants, a file) names the view itself and no column. For another input, NULL means
--- its rows. Only the public read renders this as '*', so a real column named "*" remains distinct.
+-- no column of the lake (constants, a file) names the view itself and no column.
 CREATE TABLE gloss_model.column_edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR, basis VARCHAR,
                                       needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), in_column VARCHAR);
--- A failed analysis belongs to a definition, never to an invented column.
-CREATE TABLE gloss_model.issue (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
-                                reason VARCHAR, missing VARCHAR);
 -- per view the engine no longer accepts: the columns its text names that a table no longer has
 CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR);

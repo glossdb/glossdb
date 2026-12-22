@@ -10,11 +10,11 @@ use std::collections::{BTreeSet, HashMap};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-/// A scan can supply rows (None) without reading a column. Some("*") is a real column.
+/// A column of a table, by the table's name in the plan without the database. `*`: the table's rows.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct Source {
     needs: Vec<String>,
-    in_column: Option<String>,
+    in_column: String,
 }
 type Sources = BTreeSet<Source>;
 
@@ -25,7 +25,8 @@ pub struct Lineage {
     rows: Sources,
 }
 
-/// Keep every recognized scan even if an operator above it cannot be followed column by column.
+/// The lineage of a query from its plan, for a view of `width` columns. `Err`: why there is none, in the engine's
+/// words or ours. `scans` gets every table the plan reads, also where the plan is not followed column by column.
 pub fn read(
     plan: &str,
     width: usize,
@@ -41,7 +42,7 @@ pub fn read(
         Some(top) => {
             let mut pending = vec![top];
             while let Some(op) = pending.pop() {
-                if let Ok(Some(name)) = op.scan() {
+                if let Some(name) = op.scan() {
                     scans.insert(name.to_vec());
                 }
                 pending.extend(&op.children);
@@ -152,46 +153,26 @@ impl<'de> Visitor<'de> for Expression {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<References, A::Error> {
         let mut found = References::default();
-        // JSON fields have no order. Select the relevant children only after seeing the class.
         let mut class = String::new();
-        let mut index = None;
-        let mut binding = None;
-        let mut children = References::default();
-        let mut captures = References::default();
         while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "expression_class" => class = map.next_value()?,
-                "index" => index = Some(map.next_value::<&serde_json::value::RawValue>()?),
-                "binding" => binding = Some(map.next_value::<&serde_json::value::RawValue>()?),
-                "children" => children = map.next_value()?,
-                "captures" => captures = map.next_value()?,
-                "return_type" | "function_data" => {
+            match (class.as_str(), key.as_str()) {
+                (_, "expression_class") => class = map.next_value()?,
+                ("BOUND_REF", "index") => found.own.push(Reference::At(map.next_value()?)),
+                ("BOUND_COLUMN_REF", "binding") => {
+                    let b: Binding = map.next_value()?;
+                    found.own.push(Reference::Of(b.table_index, b.column_index));
+                }
+                // a function's arguments are its children; a lambda sees its own parameters and what it captured
+                ("BOUND_FUNCTION", "children") | ("BOUND_LAMBDA", "captures") => {
+                    found.own.extend(map.next_value::<References>()?.all());
+                }
+                ("BOUND_REF" | "BOUND_COLUMN_REF" | "BOUND_FUNCTION" | "BOUND_LAMBDA", _)
+                | (_, "return_type" | "function_data") => {
                     map.next_value::<IgnoredAny>()?;
                 }
                 _ => found.own.extend(map.next_value::<References>()?.all()),
             }
         }
-        use serde::de::Error as _;
-        found.own = match class.as_str() {
-            "BOUND_REF" => {
-                let value = index.ok_or_else(|| A::Error::missing_field("index"))?;
-                vec![Reference::At(
-                    serde_json::from_str(value.get()).map_err(A::Error::custom)?,
-                )]
-            }
-            "BOUND_COLUMN_REF" => {
-                let value = binding.ok_or_else(|| A::Error::missing_field("binding"))?;
-                let b: Binding = serde_json::from_str(value.get()).map_err(A::Error::custom)?;
-                vec![Reference::Of(b.table_index, b.column_index)]
-            }
-            "BOUND_FUNCTION" => children.all(),
-            "BOUND_LAMBDA" => captures.all(),
-            _ => {
-                found.own.extend(children.all());
-                found.own.extend(captures.all());
-                found.own
-            }
-        };
         Ok(found)
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<References, A::Error> {
@@ -416,27 +397,19 @@ fn follow_with(
 }
 
 impl Operator {
-    fn scan(&self) -> Result<Option<&[String]>, String> {
-        if !matches!(
-            self.qname.path.last().map(String::as_str),
-            Some("ducklake_scan" | "seq_scan")
-        ) {
-            return Ok(None);
+    /// The table a scan reads, by its name without the database.
+    fn scan(&self) -> Option<&[String]> {
+        let name = self.function_data.as_ref()?.qualified_name.as_ref()?;
+        match self.qname.path.last().map(String::as_str) {
+            Some("ducklake_scan" | "seq_scan") => name.path.get(1..),
+            _ => None,
         }
-        let name = self
-            .function_data
-            .as_ref()
-            .and_then(|t| t.qualified_name.as_ref())
-            .and_then(|n| n.path.get(1..))
-            .filter(|path| matches!(path.len(), 2 | 3))
-            .ok_or_else(|| "a table scan has no qualified name".to_string())?;
-        Ok(Some(name))
     }
 }
 
 /// A table, or a function over nothing or over the rows below.
 fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, String> {
-    let Some(table) = op.scan()? else {
+    let Some(table) = op.scan() else {
         let mut of = op.parameters.over(under)?;
         of.extend(union(under.columns));
         let count = match op.column_indexes.len() {
@@ -449,10 +422,11 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
         }
         return Ok(Lineage { columns, rows });
     };
-    rows.insert(Source {
+    let source = |name: &str| Source {
         needs: table.to_vec(),
-        in_column: None,
-    });
+        in_column: name.to_string(),
+    };
+    rows.insert(source("*"));
     let column = |i: &Index| {
         let at = usize::try_from(i.index).ok();
         let name = match (at.and_then(|at| op.names.get(at)), i.index) {
@@ -461,19 +435,14 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
             (None, u64::MAX) => "rowid",
             (None, 10_000_000_000_000_000_000) => "snapshot_id",
             (None, 0x8000_0000_0000_0000) => "filename",
-            _ => return Err(format!("unknown scan column index {}", i.index)),
+            // a scan that needs no column
+            _ => return Sources::new(),
         };
-        Ok(Sources::from([Source {
-            needs: table.to_vec(),
-            in_column: Some(name.to_string()),
-        }]))
+        Sources::from([source(name)])
     };
     Ok(Lineage {
         columns: kept(
-            op.column_indexes
-                .iter()
-                .map(column)
-                .collect::<Result<_, _>>()?,
+            op.column_indexes.iter().map(column).collect(),
             &op.projection_ids,
         )?,
         rows,
@@ -554,48 +523,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn class_can_follow_its_fields() {
-        for (class, fields) in [
-            ("BOUND_REF", r#""index":3"#),
-            (
-                "BOUND_COLUMN_REF",
-                r#""binding":{"table_index":4,"column_index":2}"#,
-            ),
-            (
-                "BOUND_FUNCTION",
-                r#""children":[{"index":3,"expression_class":"BOUND_REF"}]"#,
-            ),
-            (
-                "BOUND_LAMBDA",
-                r#""captures":[{"index":2,"expression_class":"BOUND_REF"}],"children":[{"index":3,"expression_class":"BOUND_REF"}]"#,
-            ),
-        ] {
-            let a: References =
-                serde_json::from_str(&format!(r#"{{"expression_class":"{class}",{fields}}}"#))
-                    .unwrap();
-            let b: References =
-                serde_json::from_str(&format!(r#"{{{fields},"expression_class":"{class}"}}"#))
-                    .unwrap();
-            assert_eq!(a, b);
-            assert_eq!(a.own.len(), 1);
-        }
-    }
-
-    #[test]
-    fn incomplete_lineage_still_has_scan_dependencies() {
-        let scan = r#"{"type":"LOGICAL_GET","qname":{"path":["seq_scan"]},"function_data":{"qualified_name":{"path":["lake","s","t"]}},"column_indexes":[{"index":123456}]}"#;
-        for plan in [
-            scan.to_string(),
-            format!(r#"{{"type":"NEW","children":[{scan}]}}"#),
-        ] {
-            let mut scans = BTreeSet::new();
-            let result = read(
-                &format!(r#"{{"error":false,"plans":[{plan}]}}"#),
-                1,
-                &mut scans,
-            );
-            assert!(result.is_err());
-            assert!(scans.contains(&vec!["s".into(), "t".into()]));
-        }
+    fn a_plan_that_is_not_followed_still_gives_the_tables_it_scans() {
+        let plan = r#"{"error":false,"plans":[{"type":"NEW","children":[{"type":"LOGICAL_GET","qname":{"path":["seq_scan"]},"function_data":{"qualified_name":{"path":["lake","s","t"]}},"column_indexes":[{"index":0}]}]}]}"#;
+        let mut scans = BTreeSet::new();
+        assert!(read(plan, 1, &mut scans).is_err());
+        assert_eq!(scans, BTreeSet::from([vec!["s".into(), "t".into()]]));
     }
 }

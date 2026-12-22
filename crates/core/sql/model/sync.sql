@@ -5,15 +5,6 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   UNION ALL
   SELECT o.thing FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss._lib.here o ON o.object_id = c.table_id
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
--- Follow the old reads before removing them. Every new read is owned by a changed or rebound
--- definition, already in this set. A new outgoing edge cannot add a consumer of its owner.
--- At cold start a string lookup can fail before a scan exists. Retry that binding
--- only when a name matching DuckDB's missing catalog entry changes.
-SET VARIABLE model_again = (
-  WITH changed AS (SELECT unnest(getvariable('model_defined')) AS thing),
-  seeds AS (FROM changed UNION SELECT thing FROM gloss_model.issue WHERE missing IN (SELECT thing.object_name FROM changed))
-  SELECT coalesce(list(thing), []) FROM gloss._lib.reached(
-    (SELECT list({'thing': thing, 'by_rows': false, 'by_definition': true}) FROM seeds), false));
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
 -- read, and its macros are no part of the graph, like the engine's functions.
 DELETE FROM gloss_model.reads WHERE thing IN (SELECT unnest(getvariable('model_defined')));
@@ -30,23 +21,16 @@ WHERE n.thing.kind = 'table or view' OR (n.thing.schema_name <> 'gloss' AND n.th
 -- Who is filled by whom: the newest comment on each view, also where it was stated on the view that had the name before.
 DELETE FROM gloss_model.target;
 INSERT INTO gloss_model.target
-WITH requested AS (
-  SELECT thing AS producer, snapshot_id, gloss._lib.asked(CASE WHEN json_valid(comment) THEN comment::JSON->'table' END) AS t
-  FROM gloss._lib.object_comments WHERE thing IN (SELECT thing FROM gloss._lib.here WHERE kind = 'view')),
-history AS (
-  SELECT *, CASE WHEN t IS NOT NULL THEN gloss._lib.thing(t.schema_name, t.part, t.object_name, 'table') END AS destination
-  FROM requested),
--- A metadata edit that keeps the same target must neither reload it nor hide its last outcome.
-changes AS (
-  SELECT *, destination IS DISTINCT FROM lag(destination) OVER (PARTITION BY producer ORDER BY snapshot_id) AS changed
-  FROM history),
-latest AS (
-  SELECT *, max(snapshot_id) FILTER (changed) OVER (PARTITION BY producer) AS target_since FROM changes
-  QUALIFY row_number() OVER (PARTITION BY producer ORDER BY snapshot_id DESC) = 1)
-SELECT v.schema_name, v.part, v.object_name, producer, destination,
-       [coalesce(s.schema_name, t.schema_name), coalesce(s.part, t.part), coalesce(o.object_name, t.object_name)],
-       target_since
-FROM latest JOIN gloss._lib.here v ON v.thing = producer AND v.kind = 'view'
-LEFT JOIN gloss._lib.here o ON o.thing = destination
-LEFT JOIN gloss.schemas s ON lower(s.schema_name) = destination.schema_name AND lower(s.part) = destination.part
-WHERE destination IS NOT NULL;
+SELECT v.schema_name, v.part, v.object_name, v.thing, gloss._lib.thing(c.t.schema_name, c.t.part, c.t.object_name, 'table'),
+       -- the table as the lake spells it, where it is there
+       [coalesce(s.schema_name, c.t.schema_name), coalesce(s.part, c.t.part), coalesce(o.object_name, c.t.object_name)]
+FROM (SELECT thing, gloss._lib.asked(CASE WHEN json_valid(comment) THEN comment::JSON->'table' END) AS t
+      FROM (SELECT thing, arg_max_null(comment, snapshot_id) AS comment FROM gloss._lib.object_comments GROUP BY 1)) c
+JOIN gloss._lib.here v ON v.thing = c.thing AND v.kind = 'view'
+LEFT JOIN gloss._lib.here o ON o.thing = gloss._lib.thing(c.t.schema_name, c.t.part, c.t.object_name, 'table')
+LEFT JOIN gloss.schemas s ON (lower(s.schema_name), lower(s.part)) = (lower(c.t.schema_name), lower(c.t.part))
+WHERE c.t IS NOT NULL;
+-- The columns of a view, and what each is made from, can change with its own text and with the definition of anything it
+-- reads, through everything between. All of those are read again (model/again.sql).
+SET VARIABLE model_again = (SELECT coalesce(list(thing), [])
+  FROM gloss._lib.reached(list_transform(getvariable('model_defined'), lambda t: {'thing': t, 'by_rows': false, 'by_definition': true}), false));

@@ -15,8 +15,8 @@ INSERT INTO <source>._gloss.load VALUES ('<a note on this delivery>');
 ```
 
 A build view (`<source>._build.<table>`) reads a file. A load fills the table from its build view. To load the next
-delivery, run the last line only. Replacing a build view starts a load for full and patch deliveries.
-Append sources wait for the next load request. A column that is new in the file is added to
+delivery, run the last line only. Replacing a build view also starts a load, except in a source with `append`
+deliveries: there the next requested load reads through the new view. A column that is new in the file is added to
 the table. A `full` delivery without a column that the table has fails, and the table is unchanged. The server creates `<source>._gloss` with the schema.
 
 | `delivery` | A file contains | Effect on the rows already in the table |
@@ -24,9 +24,6 @@ the table. A `full` delivery without a column that the table has fails, and the 
 | `full` | the whole table | The table is replaced by the file, row by row. No key is used: a row that differs is reported as one row removed and one row added |
 | `patch` | only new and changed rows | A row whose key is in the file is updated; the other rows are kept. A patch cannot delete a row |
 | `append` | new rows, as in a log | Existing rows are never changed |
-
-A load fills input tables before their consumers. If two builds in the same call target one table
-or form a cycle, the affected delivery fails and `failed_after_call` explains why.
 
 A patch requires the table's `key` and a file that contains each key once. A delivery is loaded as a unit: if the load of
 one table fails (a value that cannot be converted, a patch that cannot be applied), no table of the source changes, and

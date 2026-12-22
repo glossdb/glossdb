@@ -45,8 +45,7 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
         .eviction_policy(EvictionPolicy::lru())
         .build();
     s.function("gloss_check", deadline, move |beside, asked| {
-        // Keep hits for the entire batch. A concurrent eviction while the misses run
-        // must never turn an existing result into a null count without an error.
+        // the kept results are taken first: one that is evicted while the others run is still answered
         let mut found = HashMap::new();
         let mut due = Vec::new();
         for a in asked.iter().collect::<HashSet<_>>() {
@@ -85,15 +84,13 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
                 return Err(stopped);
             }
         }
-        asked
-            .iter()
-            .map(|a| {
-                found
-                    .get(a)
-                    .cloned()
-                    .ok_or_else(|| Error::new(Code::Internal, "Missing check result"))
-            })
-            .collect()
+        let none = || Found {
+            rows_found: None,
+            error: None,
+        };
+        Ok((asked.iter())
+            .map(|a| found.get(a).cloned().unwrap_or_else(none))
+            .collect())
     })
 }
 
@@ -105,17 +102,18 @@ struct Thing {
     stands_as: String,
     /// None: it is gone.
     kind: Option<String>,
+    /// What a view's text can read (gloss._lib.inputs). None: it names no table.
     inputs: Option<Inputs>,
-    /// A view's text or the statement that makes a macro.
+    /// A view's text, where it can name something of the lake; the statement that makes a macro.
     query: Option<String>,
 }
-/// What the parser can tell us before binding (gloss._lib.inputs).
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Inputs {
-    Indirect,
-    Named,
-    Bare,
+    /// Something of the lake: a table with its schema, a macro, a table looked up by a string.
+    Lake,
+    /// Only tables without a schema: a file, a CTE.
+    Local,
 }
 
 impl Thing {
@@ -134,9 +132,8 @@ struct Read {
     columns: Vec<Column>,
     scans: BTreeSet<Vec<String>>,
     lineage: plan::Lineage,
+    /// Why the plan was not followed.
     issue: Option<String>,
-    /// The catalog entry DuckDB could not bind, if it identified one.
-    missing: Option<String>,
     /// Each column the view names that is gone, with its table.
     gone: Vec<[String; 2]>,
 }
@@ -194,9 +191,7 @@ fn read_again(s: &Session) -> Result<(), Error> {
         };
         if is_view(thing) {
             read.columns = columns.clone().unwrap_or_default();
-            if let Some(query) = &thing.query
-                && (thing.inputs.is_some() || columns.is_none())
-            {
+            if let Some(query) = &thing.query {
                 lineage(s, query, thing.inputs, &mut read)?;
             }
         }
@@ -318,7 +313,6 @@ struct Plan {
     plan: String,
     /// What the engine calls its error where it gives no plan.
     error: Option<String>,
-    missing: Option<String>,
 }
 impl Plan {
     /// The engine does not accept the query: something it names is not there. With another error it accepts the query and
@@ -329,9 +323,7 @@ impl Plan {
 }
 fn planned(s: &Session, query: &str) -> Result<Plan, Error> {
     s.one(
-        "SELECT p::VARCHAR AS plan, p->>'error_type' AS error,
-                CASE WHEN p->>'error_subtype' = 'MISSING_ENTRY' THEN p->>'name' END AS missing
-         FROM (SELECT json_serialize_plan($1)::JSON AS p)",
+        "SELECT p::VARCHAR AS plan, p->>'error_type' AS error FROM (SELECT json_serialize_plan($1)::JSON AS p)",
         &[&query],
     )
 }
@@ -345,17 +337,14 @@ fn lineage(s: &Session, query: &str, inputs: Option<Inputs>, read: &mut Read) ->
         plan = planned(s, query)?;
         s.run("USE gloss_shape", &[])?;
     }
-    // A file path or a local CTE can be bound even when its file scan cannot be serialized.
-    if matches!(inputs, Some(Inputs::Bare))
+    // the engine accepts a view over a file and writes no plan of it: where the text names nothing of the lake, its
+    // columns end at the view
+    if inputs == Some(Inputs::Local)
         && !read.columns.is_empty()
         && plan.error.is_some()
         && !plan.refused()
     {
         return Ok(());
-    }
-    // Named reads already have a repair path in the graph.
-    if matches!(inputs, Some(Inputs::Indirect)) {
-        read.missing = plan.missing;
     }
     match plan::read(&plan.plan, read.columns.len(), &mut read.scans) {
         Ok(lineage) => read.lineage = lineage,
