@@ -36,8 +36,8 @@ that are not stated yet, the latest result of each load and each check, and whet
 - **Wrong data or metadata is reported, not rejected.** A call fails only on a DuckDB error, on a view or
   macro that does not schema-qualify the lake objects it reads, on a macro with the name of a DuckDB function,
   or on a result that is too large.
-- **Table checks** run on read at the current snapshot. **Delivery checks** (`"scope":"delivery"` inside
-  `check`) run after a successful load. The server saves their results because the files can change later.
+- **No measurement is stored.** State is computed at query time, for the current snapshot or an earlier one.
+  The only stored result is the outcome of a load, which includes the result of each check that reads a file.
 - **Stock DuckDB and DuckLake**: no loadable extension of our own and no SQL dialect.
 
 ## Status
@@ -146,7 +146,7 @@ questions of a source or output, as a web page.
 | What does a view depend on, and what depends on a table, through every view, macro and loaded table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Which views reference a column that no longer exists? | `gloss.broken_views('<schema>')` |
 | Which questions were asked, what did the owner answer, and which are open? | `gloss.questions('<schema>')` |
-| What was a table, an output or a table check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
+| What was a table, an output or a check at an earlier snapshot? | `FROM <name> AT (VERSION => <snapshot>)` |
 
 ## Layout
 

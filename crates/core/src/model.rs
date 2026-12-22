@@ -29,9 +29,12 @@ fn ident(name: &str) -> String {
 /// How many results of checks are kept: beyond it the least recently read ones go.
 const KEPT: u64 = 10_000;
 
-/// `gloss_check(schema, check, snapshot_id)` runs table checks on read and delivery checks after a load.
-/// A new snapshot is a new cache key. The load also records delivery results because a later read of
-/// the same file can return different rows. Checks without a cached result run side by side.
+/// Serves the result of a check to SQL: `gloss_check(schema, check, snapshot_id)`, which `gloss.checks` and
+/// `gloss.contract` call. A check read at a snapshot reads its definition and its rows as of that snapshot, so its
+/// result does not change and is kept under the check and the snapshot, in memory and not in the lake. Nothing
+/// is invalidated: a new snapshot is a new key. The checks of a batch that have no result yet run side by side.
+/// A check that reads a file is the exception: a file has no snapshot, so a load runs the check through this
+/// function once and records the result in the lake (plan/delivery.sql).
 /// `deadline`: that of a call. A check that is stopped then has no result; what ran until then is kept for the
 /// next read.
 pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {

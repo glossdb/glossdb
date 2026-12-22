@@ -164,7 +164,7 @@ pub struct State {
     /// Each table and output the call touched, a load's tables among them: its rows now and how many filters
     /// are stated on it, or the engine's error when it cannot be read to the end.
     pub tables: Vec<Row>,
-    /// Table checks affected by the call and delivery checks of successfully loaded schemas.
+    /// Each check the call created, replaced or whose tables it touched: the rows it finds, or the engine's error.
     pub checks: Vec<Row>,
     /// Per table the call touched and stated filter: the rows that break it.
     pub rules_violated: Vec<Row>,
@@ -478,8 +478,8 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// The server's work after a call, made as one plan from what the call touched and run once: the tables to fill,
-/// in their order, their delivery checks, then the row views to write. False: the call concerns no source and no contract, and there is
-/// nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
+/// in their order, the checks of a loaded schema that read a file, then the row views to write. False: the call
+/// concerns no source and no contract, and there is nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
 fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     s.set("planned", &true)?;
     s.script(sql!("plan/touched"))?;
@@ -510,7 +510,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     if !builds.is_empty() {
         let deliveries = s.read::<Run>(sql!("plan/delivery"), &[])?;
         if !deliveries.is_empty() {
-            begin(s, "server", "Record delivery checks", "")?;
+            begin(s, "server", "Record the checks on the loaded files", "")?;
             for step in deliveries {
                 wrote += s.run(&step.run, &[])?;
             }

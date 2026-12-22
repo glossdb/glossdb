@@ -1,8 +1,8 @@
 -- Generates the reads that give a call its answer. What runs follows from what the call changed (_gloss_touched,
 -- read again after the server's work, so the tables a load filled and the row views written are among it):
--- rows of a table changed: its rows, the rows that break each stated filter, the table checks that read it, and each
--- output above it read to the end; a table was loaded: every check of its schema; a view was replaced: its filters and the table checks that read it;
--- a table check was created or replaced: that check; another view was defined: no data, only whether the engine still
+-- rows of a table changed: its rows, the rows that break each stated filter, the checks that read it, and each
+-- output above it read to the end; a table was loaded: every check of its schema; a view was replaced: its filters and the checks that read it;
+-- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
 -- a table or view was defined (a comment is a definition) or a schema's comment written: what its contract does
 -- not state yet; anything else stated, a question asked or decided: nothing.
@@ -14,25 +14,18 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.measured))
--- the table checks in one read through the server's function, as `gloss.checks` reads them: they run side by side, and their
--- results are kept for the reads that follow
+-- the checks, read as `gloss.checks` reads them (gloss._lib.checks_in). One read: the checks without a result run
+-- side by side, and their results are kept for the reads that follow
 SELECT 'checks' AS list, '' AS name,
-       'SELECT name, found.rows_found AS value, found.error FROM (SELECT name, gloss_check(schema_name, object_name, (SELECT id::BIGINT FROM lake.current_snapshot())) AS found FROM (VALUES '
-       || string_agg('(' || gloss._lib.lit(concat_ws('.', r.schema_name, r.part, r.object_name)) || ', ' || gloss._lib.lit(r.schema_name) || ', ' || gloss._lib.lit(r.object_name) || ')', ', ')
-       || ') c(name, schema_name, object_name)) ORDER BY name' AS run
-FROM (SELECT schema_name, part, object_name FROM _gloss_reached r
-      WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
-      -- a load reports all table checks of its schema, even when no rows changed
-      UNION SELECT schema_name, part, object_name FROM gloss._lib.check_views
-            WHERE schema_name IN (SELECT schema_name FROM _gloss_due)) r
-ANTI JOIN _gloss_delivery USING (schema_name, part, object_name)
+       string_agg('SELECT concat_ws(''.'', schema_name, part, object_name) AS name, found.rows_found AS value, found.error FROM gloss._lib.checks_in('
+                  || gloss._lib.lit(schema_name) || ') WHERE list_contains([' || names || '], object_name)', ' UNION ALL ') || ' ORDER BY name' AS run
+FROM (SELECT schema_name, string_agg(gloss._lib.lit(object_name), ', ') AS names
+      FROM (SELECT schema_name, object_name FROM _gloss_reached r
+            WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
+            -- a load runs every check of its source: one that reads the delivered file beside the table has no row that changed
+            UNION SELECT schema_name, object_name FROM gloss._lib.check_views WHERE schema_name IN (SELECT schema_name FROM _gloss_due))
+      GROUP BY schema_name)
 HAVING count(*) > 0
-UNION ALL
--- A delivery check has already run. Return only the results recorded by this call.
-SELECT 'checks', schema_name,
-       'SELECT concat_ws(''.'', schema_name, part, object_name) AS name, value::BIGINT AS value, error FROM gloss._lib.rows('
-       || gloss._lib.lit(schema_name) || ', ''result'') WHERE kind = ''check'' AND snapshot_id > getvariable(''since'') ORDER BY name'
-FROM _gloss_delivery WHERE schema_name IN (SELECT schema_name FROM _gloss_due) GROUP BY schema_name
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
 -- with every column, so that a value the engine cannot compute from the new rows shows as that output's error.

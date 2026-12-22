@@ -930,161 +930,75 @@ async fn a_write_beside_a_load_does_not_load_the_file_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_runs_a_check_that_reads_the_file_and_no_table() {
-    let l = lake();
-    l.source().await;
-    let file = l.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
-    l.write(
-        "agent:a",
-        "a check on the delivered file",
-        &format!("CREATE VIEW s._checks.high AS SELECT k FROM read_csv('{file}') WHERE k > 100"),
-    )
-    .await
-    .unwrap();
-    let found =
-        "SELECT scope, pending, rows_found FROM gloss.checks('s') WHERE object_name = 'high'";
-    let initial = l.rows(found).await;
-    assert_eq!(initial[0]["scope"], "table");
-    assert_eq!(initial[0]["rows_found"], 0);
-    let delivery = r#"COMMENT ON VIEW s._checks.high IS '{"check":{"scope":"delivery"}}'"#;
-    l.write("agent:a", "check the delivery", delivery)
-        .await
-        .unwrap();
-    assert_eq!(l.rows(found).await[0]["pending"], true);
-    let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n101,d,0.4\n").await;
-    assert_eq!(l.rows(found).await[0]["rows_found"], 1, "{answer:?}");
-
-    // Switching back to delivery scope cannot reuse the result from the previous definition.
-    let table = r#"COMMENT ON VIEW s._checks.high IS '{"check":{"scope":"table"}}'"#;
-    l.write("agent:a", "current snapshot", table).await.unwrap();
-    assert_eq!(l.rows(found).await[0]["scope"], "table");
-    l.write("agent:a", "delivery again", delivery)
-        .await
-        .unwrap();
-    assert_eq!(l.rows(found).await[0]["pending"], true);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_delivery_result_survives_a_file_change_a_table_update_and_a_restart() {
+async fn a_check_that_reads_a_file_has_the_result_of_the_latest_load() {
     let mut l = lake();
     l.source().await;
-    let file = l.file("expected.csv", "k\n4\n5\n");
+    let file = l.file("expected.csv", "k\n1\n2\n4\n");
     let sql = format!(
-        r#"
-        CREATE VIEW s._checks.missing AS SELECT k FROM read_csv('{file}') ANTI JOIN s.t USING (k);
-        COMMENT ON VIEW s._checks.missing IS '{{"check":{{"scope":"delivery","rule":"every expected key arrived"}}}}';
-        CREATE VIEW s._checks.empty_v AS SELECT k FROM s.t WHERE v IS NULL"#
+        "CREATE VIEW s._checks.missing AS SELECT k FROM read_csv('{file}') ANTI JOIN s.t USING (k)"
     );
-    let made = l
-        .write("agent:a", "compare the file with the loaded table", &sql)
+    l.write("agent:a", "compare a file with the table", &sql)
         .await
         .unwrap();
-    assert_eq!(made.state_after_call.checks.len(), 1, "{made:?}");
-    let check = "SELECT scope, pending, rows_found, snapshot_id FROM gloss.checks('s') WHERE object_name = 'missing'";
-    let contract =
-        "SELECT result FROM gloss.contract('s') WHERE part = '_checks' AND object_name = 'missing'";
-    assert_eq!(l.rows(check).await[0]["pending"], true);
-    assert_eq!(l.rows(contract).await[0]["result"]["pending"], true);
+    // written after the load: computed when it is read
+    let check = "SELECT rows_found, error, snapshot_id FROM gloss.checks('s')";
+    assert_eq!(l.rows(check).await[0]["rows_found"], 1);
 
-    let rows = "k,n,v\n4,d,0.4\n";
-    let loaded = l.load(rows).await;
-    assert!(loaded.failed_after_call.is_empty(), "{loaded:?}");
-    assert!(
-        loaded
-            .state_after_call
-            .checks
-            .iter()
-            .any(|r| r["check"] == "s._checks.missing" && r["rows_found"] == 1)
-    );
+    let loaded = l.load("k,n,v\n4,d,0.4\n").await;
+    assert_eq!(loaded.state_after_call.checks.len(), 1, "{loaded:?}");
+    assert_eq!(loaded.state_after_call.checks[0]["rows_found"], 2);
     let first = l.rows(check).await;
-    assert_eq!(first[0]["scope"], "delivery");
-    assert_eq!(first[0]["rows_found"], 1);
+    assert_eq!(first[0]["rows_found"], 2);
+    let load = "SELECT snapshot_id FROM gloss.results('s') WHERE kind = 'build'";
     assert_eq!(
         first[0]["snapshot_id"],
-        l.rows("SELECT snapshot_id FROM gloss.results('s') WHERE kind = 'build'")
-            .await[0]["snapshot_id"]
+        l.rows(load).await[0]["snapshot_id"]
     );
 
-    l.file("expected.csv", "k\n4\n");
-    assert!(l.rows("FROM s._checks.missing").await.is_empty());
-    l.write(
-        "agent:a",
-        "unrelated view",
-        "CREATE VIEW s.other AS SELECT 1 AS i",
-    )
-    .await
-    .unwrap();
-    assert_eq!(l.rows(check).await, first);
-    let changed = l
-        .write("agent:a", "correct a value", "UPDATE s.t SET v = NULL")
-        .await
-        .unwrap();
-    assert_eq!(changed.state_after_call.checks.len(), 1, "{changed:?}");
-    assert_eq!(
-        changed.state_after_call.checks[0]["check"],
-        "s._checks.empty_v"
-    );
-    assert_eq!(changed.state_after_call.checks[0]["rows_found"], 1);
+    // the file is removed, the lake and the table change, and the server starts again
+    std::fs::remove_file(&file).unwrap();
+    let other = "CREATE VIEW s.other AS SELECT 1 AS i; UPDATE s.t SET v = NULL";
+    l.write("agent:a", "other changes", other).await.unwrap();
     assert_eq!(l.rows(check).await, first);
     let start = glossdb_engine::start::workspace(l.dir.path());
     drop(l.lake);
     l.lake = glossdb_core::Lake::open(&start, common::limits(120)).unwrap();
     assert_eq!(l.rows(check).await, first);
-    let saved = &l.rows(contract).await[0]["result"];
-    assert_eq!(saved["rows_found"], 1);
-    assert_eq!(saved["snapshot_id"], first[0]["snapshot_id"]);
+    let contract = "SELECT result FROM gloss.contract('s') WHERE part = '_checks'";
+    let result = &l.rows(contract).await[0]["result"];
+    assert_eq!(result["rows_found"], 2);
+    assert_eq!(result["snapshot_id"], first[0]["snapshot_id"]);
 
-    // A new delivery can change the check even when the table stays identical.
+    // the next load records the result again, also when the table gets the same rows
+    l.file("expected.csv", "k\n4\n");
     let same = l.load("k,n,v\n4,d,\n").await;
-    assert!(
-        same.state_after_call
-            .checks
-            .iter()
-            .any(|r| r["check"] == "s._checks.missing" && r["rows_found"] == 0),
-        "{same:?}"
-    );
+    assert_eq!(same.state_after_call.checks[0]["rows_found"], 0, "{same:?}");
     assert_eq!(l.rows(check).await[0]["rows_found"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_delivery_check_distinguishes_a_failed_load_a_new_definition_and_a_check_error() {
+async fn a_failed_load_keeps_the_result_and_a_replaced_check_is_computed_when_read() {
     let l = lake();
     l.source().await;
-    let file = l.file("bad.csv", "k\n1\n");
-    let sql = format!(
-        r#"
-        CREATE VIEW s._checks.bad AS FROM read_csv('{file}');
-        COMMENT ON VIEW s._checks.bad IS '{{"check":{{"scope":"delivery"}}}}'"#
-    );
-    l.write("agent:a", "a file-only check", &sql).await.unwrap();
-    let check = "SELECT pending, rows_found, error, snapshot_id FROM gloss.checks('s')";
-    let rows = "k,n,v\n1,a,0.2\n";
-    l.load(rows).await;
+    let file = l.file("lines.csv", "k\n1\n");
+    let sql = format!("CREATE VIEW s._checks.lines AS FROM read_csv('{file}')");
+    l.write("agent:a", "a check on a file", &sql).await.unwrap();
+    l.load("k,n,v\n1,a,0.2\n").await;
+    let check = "SELECT rows_found, error, snapshot_id FROM gloss.checks('s')";
     let first = l.rows(check).await;
     assert_eq!(first[0]["rows_found"], 1);
-    l.file("bad.csv", "k\n2\n3\n");
+
+    l.file("lines.csv", "k\n2\n3\n");
     let failed = l.load("k,n\n1,a\n").await;
     assert_eq!(failed.failed_after_call[0]["kind"], "build", "{failed:?}");
-    assert!(failed.state_after_call.checks.is_empty());
+    assert_eq!(failed.state_after_call.checks[0]["rows_found"], 1);
     assert_eq!(l.rows(check).await, first);
 
-    l.write(
-        "agent:a",
-        "a different rule",
-        "CREATE OR REPLACE VIEW s._checks.bad AS SELECT * FROM s.t WHERE error('broken check')",
-    )
-    .await
-    .unwrap();
-    let pending = l.rows(check).await;
-    assert_eq!(pending[0]["pending"], true);
-    assert!(pending[0]["rows_found"].is_null());
-    let loaded = l.load(rows).await;
-    assert!(loaded.failed_after_call.is_empty(), "{loaded:?}");
-    let broken = l.rows(check).await;
-    assert_eq!(broken[0]["pending"], false);
-    assert!(broken[0]["error"].is_string());
-    assert_eq!(
-        broken[0]["error"],
-        loaded.state_after_call.checks[0]["error"]
-    );
+    let sql =
+        format!("CREATE OR REPLACE VIEW s._checks.lines AS FROM read_csv('{file}') WHERE k > 2");
+    let replaced = l.write("agent:a", "another rule", &sql).await.unwrap();
+    assert_eq!(replaced.state_after_call.checks[0]["rows_found"], 1);
+    let now = l.rows(check).await;
+    assert_eq!(now[0]["rows_found"], 1);
+    assert!(now[0]["snapshot_id"].as_i64() > first[0]["snapshot_id"].as_i64());
 }

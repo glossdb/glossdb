@@ -37,10 +37,10 @@ DuckDB's error kind (`QueryBinder`, `InputInvalid`) is a field next to the code.
 |---|---|
 | `snapshot_id` | the snapshot that the call committed. Use it to read the lake as of this call, and to check after a timeout whether the call was committed |
 | `rows_changed` | each statement that changed rows: `statement` (counted from 1), `rows` |
-| `state_after_call` | the state of the objects the call changed, in seven lists |
+| `state_after_call` | the current state of the objects the call changed. It is computed at query time and not stored. Seven lists: |
 | `.load_changed` | each table the server loaded, because a load was requested or because its build view was created or replaced. The values come from DuckLake's change feed: `table`, `rows_added`, `rows_removed`, `rows_changed`, `columns_changed` (per column, the number of changed rows that differ in it; where the table has a stated key, a removed and an added row with the same key are one changed row, so a `full` delivery reports a row that differs as changed; without a stated key it is one row removed and one row added), `rows_rejected` (the lines the reader skipped, if the build view reads with `store_rejects = true`), and, if rows were added, `query`: a statement that compares the added rows with the rows that were already in the table. A table whose load failed reports no rows added or removed, and `failed_after_call` lists it |
 | `.tables` | each table whose rows the call changed, including the tables of a load, and each view that depends on such a table, with all its rows read: `table`, `rows`, `rules_defined` (the number of rules defined on it), or `error` if DuckDB cannot compute one of its values |
-| `.checks` | each table check the call defined or affected and the checks of a loaded schema. Delivery checks appear only after successful loads. Each entry gives `check` and either `rows_found` or `error` |
+| `.checks` | each check the call created or replaced, and each check that reads, directly or through other views, a table whose rows the call changed or a view the call replaced: `check`, `rows_found` or `error` |
 | `.rules_violated` | per table and rule that rows violate, for a table whose rows changed or on which a rule or a key was defined: `table`, `rule`, `rows`, and `leaves_out` (true if the rule is listed in `leave_out`, so the row view marks these rows as left out of outputs) |
 | `.metadata_invalid` | a metadata property, including one on the schema itself, that `gloss.vocabulary` does not define or whose value has the wrong JSON type; and a question the call asked whose subject matches no object: `object`, `problem` |
 | `.not_stated` | the terms the contract does not state yet about each table and view the call created, replaced or commented on, and about a schema whose comment it wrote: `object`, `terms`, and `columns` where the terms are missing on columns. Columns with the same terms are one entry |
@@ -97,7 +97,7 @@ message. No default value and no special case hides any of the following.
 
 1. No agent has used this design: the spike run is scripted. The figures of the December runs show what agents did
    with the earlier results.
-2. `state_after_call` runs every table check that reads a table whose rows the call changed. This has not been measured
+2. `state_after_call` runs every check that reads a table whose rows the call changed. This has not been measured
    on large tables.
 3. Postponed, each as an issue: who may change metadata that a person set (access control); validating the format
    of a metadata value inside an object or a list.

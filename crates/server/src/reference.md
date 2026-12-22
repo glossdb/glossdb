@@ -55,9 +55,9 @@ followed by its columns. A column has a row when a term is stated on it or a que
 | `part`, `object_name`, `column_name` | the table or view and the column. `part` is empty, `_build` or `_checks`. `column_name` is empty on the row of a table or view; both names are empty on the row of the schema |
 | `type` | the type of a column |
 | `columns_not_stated` | on the row of a table or view: its other columns, on which nothing is stated yet, as `{"<column>": "<type>"}` |
-| `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check validates it against table or delivery data), else `assumed` (by an agent). The value `null`: the term is not stated yet. On the row of the schema, `upstream` lists the schemas that its tables and views read; each has its own contract. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
+| `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. On the row of the schema, `upstream` lists the schemas that its tables and views read; each has its own contract. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
 | `questions` | a reference to each question about the row, open and answered: its `question_id`, the `property` where the question names a term, the view it shows to the owner (`proposal`), `asked_by` and, once it is answered, `answered_by`. `gloss.questions('<schema>')` has the text of each question, its evidence and the answer |
-| `result` | on a table of a source its latest load, on a check its `rows_found` or DuckDB `error` and the `snapshot_id` read, or `{"pending":true}` until a delivery check runs |
+| `result` | on a table of a source its latest load, on a check its result: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
 | `changed_since` | whether the row changed after the owner accepted the contract |
 
@@ -99,16 +99,16 @@ Every view in `_checks` is a check: it returns the rows that violate its rule. W
 each check fails on its own and identifies the table whose owner must act. `dimension`: `uniqueness`, `completeness`,
 `conformity`, `consistency`, `accuracy`, `timeliness` or `coverage`.
 
-The default scope is `table`. `gloss.checks('<schema>')` and `gloss.contract('<schema>')` report the result at
-the current snapshot. The first read runs the check and the server caches the result for that snapshot.
+`gloss.checks('<schema>')` and the contract return the result of each check at the current snapshot, with its
+`snapshot_id`. The first read after a change of the lake runs the checks; a further read at the same snapshot runs
+none. The result of a write lists the checks that read what the write changed, and the result of a load every check of its source.
 
-For a check that reads a file, set `"scope":"delivery"` inside `check` on the source's check view. For example,
-`{"check":{"scope":"delivery","rule":"Every line in the file has an order number"}}`. The server runs it after
-a successful load of that schema, even when no table rows changed. Keep the files in place until the call returns.
-Both reads report the saved count or error and the load's snapshot. A failed load leaves the previous result in
-place. A new or replaced view or a new comment on it makes the result pending until the next successful load.
+A check that reads a file, directly or through a view, is run after each load of its schema, and its result is
+recorded with the load. `gloss.checks` and the contract return that result with the `snapshot_id` of the load, also
+after the file was removed, until the next load or until the check view is replaced.
 
-`FROM <schema>._checks.<check>` runs the view directly. Even with `AT (VERSION => n)`, a file is read as it is now.
+`FROM <schema>._checks.<check>` computes the result now, and with `AT (VERSION => n)` for an earlier snapshot. A
+file is read as it is now.
 
 ## A question, its answer, a remark
 
@@ -153,7 +153,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `state_after_call` | the current state of the objects the call affected: |
 | `.load_changed` | per loaded table: the rows added, removed and changed, and in `columns_changed` the columns in which the changed rows differ. A row is changed when its key is the same before and after; without a stated `key`, a `full` delivery reports it as one row removed and one row added, the skipped lines, and in `query` a statement that compares the delivery with the previous snapshot |
 | `.tables` | each table whose rows changed and each view that depends on it, with its row count |
-| `.checks` | table checks affected by the write and checks of a loaded source, with the number of rows or the DuckDB error. Delivery checks appear only on a successful load |
+| `.checks` | each check that reads a changed object, with the number of rows it returns or the DuckDB error |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
 | `.metadata_invalid` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
 | `.not_stated` | for each table and view the call created, replaced or commented on: the terms its contract does not state yet, with the `columns` that lack them. `gloss.contract` lists the same terms with the value `null` |
