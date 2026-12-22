@@ -323,11 +323,10 @@ FROM (SELECT said, said IS NOT NULL AND (other IS NULL OR other < said) AS stand
 -- does not define (`problem`). On the row of the schema, `status` says whether the owner accepted the contract
 -- (gloss._lib.accepted), and `upstream` lists the schemas that its tables and views read, through views and loads:
 -- each has its own contract.
--- `type`: the type of a column. `questions`: the questions about the row (gloss._lib.subjects), open and answered,
--- in the order they were asked. The row of a table or view holds each question about it or about one of its columns
--- once, with its text and answer; the row of the schema holds the questions about the schema. The row of a column
--- the question names, and each term it names, holds its `question_id` and the `property`. gloss.questions has every
--- column of a question.
+-- `type`: the type of a column. `questions`: a reference to each question about the row (gloss._lib.subjects), open
+-- and answered, in the order they were asked: its `question_id`, the `property` where it names a term, the view it
+-- shows to the owner (`proposal`), who asked and, once it is answered, who answered. gloss.questions has the
+-- question itself: its text, the evidence, what was shown and the answer.
 -- `result`: on a table of a source the outcome of its latest load (gloss.results), with the statement that compares
 -- the load with the table before it (`query`); on a check the outcome of its latest run: the rows or the DuckDB
 -- error, and the snapshot that was read.
@@ -342,23 +341,12 @@ a AS MATERIALIZED (FROM gloss._lib.accepted(of)),
 c AS MATERIALIZED (SELECT part, object_name, column_name, column_order, column_type FROM gloss.columns WHERE schema_name = of AND part IN ('', '_build', '_checks')),
 o AS MATERIALIZED (SELECT part, object_name, snapshot_id FROM gloss._lib.tables WHERE schema_name = of AND part IN ('', '_build', '_checks')),
 r AS MATERIALIZED (FROM gloss.results(of)),
--- each question with the newest answer to it, once for each thing or term it names
+-- a reference to each question, once for each thing or term it names, on the row of that thing
 asked AS MATERIALIZED (
   SELECT q.question_id, q.proposal, q.snapshot_id AS asked_in, coalesce(q.answered_snapshot, q.snapshot_id) AS newest,
          coalesce(s.part, '') AS part, coalesce(s.object_name, '') AS object_name, coalesce(s.column_name, '') AS column_name, s.property,
-         json_merge_patch('{}', json_object('question_id', q.question_id, 'question', q.question, 'proposal', q.proposal,
-           'asked_by', q.asked_by, 'answer', q.answer, 'note', q.note, 'value', q.value, 'answered_by', q.answered_by)) AS entry
+         json_merge_patch('{}', json_object('question_id', q.question_id, 'property', s.property, 'proposal', q.proposal, 'asked_by', q.asked_by, 'answered_by', q.answered_by)) AS entry
   FROM gloss.questions(of) q LEFT JOIN gloss._lib.subjects(of) s USING (question_id)),
--- the entries of each row: the question in full once on the row of its schema, table or view, and its id on the
--- row of each column and with each term that it names. `newest` is of the row's own subjects.
-listed AS (
-  SELECT part, object_name, '' AS column_name, question_id, 0 AS reference, min(asked_in) AS asked_in, any_value(entry) AS entry,
-         max(newest) FILTER (WHERE column_name = '') AS newest
-  FROM asked GROUP BY part, object_name, question_id
-  UNION ALL
-  SELECT part, object_name, column_name, question_id, 1, asked_in, json_merge_patch('{}', json_object('question_id', question_id, 'property', property)),
-         CASE WHEN column_name <> '' THEN newest END
-  FROM asked WHERE column_name <> '' OR property IS NOT NULL),
 -- everything the tables and views of the schema read, through views and through the views that fill tables
 reads(thing) AS (
   SELECT thing FROM gloss._lib.here WHERE schema_name = of
@@ -414,8 +402,8 @@ SELECT * EXCLUDE (column_order) FROM (
              FROM term GROUP BY ALL) t USING (part, object_name, column_name)
   LEFT JOIN rest n USING (part, object_name, column_name)
   LEFT JOIN (SELECT part, object_name, column_name, max(snapshot_id) AS snapshot_id FROM f GROUP BY ALL) s USING (part, object_name, column_name)
-  LEFT JOIN (SELECT part, object_name, column_name, to_json(list(entry ORDER BY reference, asked_in, question_id)) AS questions, max(newest) AS newest
-             FROM listed GROUP BY ALL) q USING (part, object_name, column_name)
+  LEFT JOIN (SELECT part, object_name, column_name, to_json(list(entry ORDER BY asked_in, question_id, property)) AS questions, max(newest) AS newest
+             FROM asked GROUP BY ALL) q USING (part, object_name, column_name)
   LEFT JOIN (SELECT part, object_name, '' AS column_name,
                     json_merge_patch('{}', json_merge_patch(arg_max(result, built_snapshot_id), json_object('snapshot_id', max(built_snapshot_id)))) AS result
              FROM outcome GROUP BY ALL) m USING (part, object_name, column_name)
