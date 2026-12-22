@@ -37,17 +37,20 @@ DuckDB's error kind (`QueryBinder`, `InputInvalid`) is a field next to the code.
 |---|---|
 | `snapshot_id` | the snapshot that the call committed. Use it to read the lake as of this call, and to check after a timeout whether the call was committed |
 | `rows_changed` | each statement that changed rows: `statement` (counted from 1), `rows` |
-| `state_after_call` | the current state of the objects the call changed. It is computed at query time and not stored. Six lists: |
+| `state_after_call` | the current state of the objects the call changed. It is computed at query time and not stored. Seven lists: |
 | `.load_changed` | each table the server loaded, because a load was requested or because its build view was created or replaced. The values come from DuckLake's change feed: `table`, `rows_added`, `rows_removed`, `rows_changed`, `columns_changed` (per column, the number of changed rows that differ in it; where the table has a stated key, a removed and an added row with the same key are one changed row, so a `full` delivery reports a row that differs as changed; without a stated key it is one row removed and one row added), `rows_rejected` (the lines the reader skipped, if the build view reads with `store_rejects = true`), and, if rows were added, `query`: a statement that compares the added rows with the rows that were already in the table. A table whose load failed reports no rows added or removed, and `failed_after_call` lists it |
 | `.tables` | each table whose rows the call changed, including the tables of a load, and each view that depends on such a table, with all its rows read: `table`, `rows`, `rules_defined` (the number of rules defined on it), or `error` if DuckDB cannot compute one of its values |
 | `.checks` | each check the call created or replaced, and each check that reads, directly or through other views, a table whose rows the call changed or a view the call replaced: `check`, `rows_found` or `error` |
 | `.rules_violated` | per table and rule that rows violate, for a table whose rows changed or on which a rule or a key was defined: `table`, `rule`, `rows`, and `leaves_out` (true if the rule is listed in `leave_out`, so the row view marks these rows as left out of outputs) |
 | `.metadata_invalid` | a metadata property, including one on the schema itself, that `gloss.vocabulary` does not define or whose value has the wrong JSON type; and a question the call asked whose subject matches no object: `object`, `problem` |
+| `.not_stated` | the terms the contract does not state yet about each table and view the call created, replaced or commented on, and about a schema whose comment it wrote: `object`, `terms`, and `columns` where the terms are missing on columns. Columns with the same terms are one entry |
 | `.views_broken` | each view that the call created or changed, or that depends on an object the call changed, and that DuckDB can no longer bind: `view`, `error` |
 | `failed_after_call` | the work that the server could not complete after the call, for the sources and outputs the call affected: a load that failed, a load that found no file, a row view that DuckDB rejected, each with `error`. A failure of an earlier call that is still current is returned by `gloss.results('<schema>')`. A check that DuckDB rejects is in `.checks` and `.views_broken`, not here |
 
 A reading call returns `results`: per statement, all its rows. A result that is too large is an error with the code
-`statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result.
+`statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result. The room is that of the call. When
+the statements before it took a part of it, the message says that the results are too large together: the statement
+goes in a call of its own.
 
 ## 3. What replaced the earlier rejections (December runs: the server itself caused 136 of the 291 failures)
 

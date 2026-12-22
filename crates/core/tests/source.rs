@@ -253,6 +253,26 @@ async fn a_delivered_value_that_does_not_fit_the_columns_type_stops_the_load_and
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_load_is_no_longer_reported_once_its_build_view_is_dropped() {
+    let l = lake();
+    l.source_of("s", "n", "full", &["k"], "k,v\n1,1\n2,2\n")
+        .await;
+    let failed = l.deliver("s", "n", "k,v\n1,1.5\n2,2.4\n").await;
+    assert_eq!(failed.failed_after_call.len(), 1);
+    // a later write to the source still reports the load that failed
+    let later = l
+        .write("agent:a", "a view", "CREATE VIEW s.w AS SELECT 1 AS one")
+        .await
+        .unwrap();
+    assert_eq!(later.failed_after_call.len(), 1);
+    let dropped = l
+        .write("agent:a", "the build view goes", "DROP VIEW s._build.n")
+        .await
+        .unwrap();
+    assert!(dropped.failed_after_call.is_empty(), "{dropped:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_the_table_no_longer_has_stops_a_patch_and_leaves_the_table() {
     let l = lake();
     l.source_of("s", "t", "patch", &["k"], "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n")

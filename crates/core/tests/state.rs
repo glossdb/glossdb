@@ -1094,6 +1094,50 @@ async fn a_contract_lists_what_is_stated_the_type_of_each_column_and_what_nobody
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_result_of_a_write_names_what_the_contract_of_a_defined_view_does_not_state() {
+    let l = lake();
+    l.source().await;
+    let made = l
+        .write(
+            "agent:a",
+            "an output",
+            "CREATE SCHEMA c; CREATE VIEW c.o AS SELECT k, n FROM s.t",
+        )
+        .await
+        .unwrap();
+    // the view itself, then its columns, those with the same terms together: a number has no role yet
+    let open: Vec<_> = (made.state_after_call.not_stated.iter())
+        .map(|r| serde_json::to_value(r).unwrap())
+        .collect();
+    assert_eq!(
+        open,
+        [
+            serde_json::json!({"object": "c.o", "terms": ["grain", "key", "role"]}),
+            serde_json::json!({"object": "c.o", "columns": ["k"], "terms": ["derivation", "description", "role"]}),
+            serde_json::json!({"object": "c.o", "columns": ["n"], "terms": ["derivation", "description"]}),
+        ]
+    );
+    let stated = l
+        .write(
+            "agent:a",
+            "the terms of the view and of one column",
+            r#"COMMENT ON VIEW c.o IS '{"grain": "one k", "key": ["k"], "role": "dimension"}';
+               COMMENT ON COLUMN c.o.k IS '{"description": "d", "derivation": "as delivered", "role": "key"}'"#,
+        )
+        .await
+        .unwrap();
+    let open = &stated.state_after_call.not_stated;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0]["columns"], serde_json::json!(["n"]));
+    // rows that change define nothing
+    let rows = l
+        .write("agent:a", "a row", "INSERT INTO s.t VALUES (9, 'z', 0.9)")
+        .await
+        .unwrap();
+    assert!(rows.state_after_call.not_stated.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     let l = lake();
     l.source().await;
@@ -1147,25 +1191,23 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     // a term nobody stated shows the question that asks it
     assert!(named(&all, "o.v.additivity")["says"].is_null());
     assert_eq!(named(&all, "o.v.additivity")["question_id"], "sums");
-    // each question is once on the row of the view it is about, with its text and the answer in the person's
-    // words; the row of a column it names and each term it names hold its id. One that names nothing that exists
-    // is on the row of the schema.
+    // the row of each thing a question names refers to the question: its id, the term it names, who asked and
+    // who answered. One that names nothing that exists is on the row of the schema. The text and the answer are
+    // in gloss.questions.
     let asked = l
         .rows(
             "SELECT q.value->>'question_id' AS question_id, concat_ws('.', c.object_name, c.column_name) AS place, \
-                    q.value->>'question' AS question, coalesce(q.value->>'property', '') AS property, \
-                    q.value->>'answer' AS answer, q.value->>'note' AS note, \
+                    coalesce(q.value->>'property', '') AS property, json_keys(q.value) AS keys, \
                     q.value->>'asked_by' AS asked_by, q.value->>'answered_by' AS answered_by \
-             FROM gloss.contract('c') c, json_each(c.questions) q ORDER BY question_id, place, question IS NULL, property",
+             FROM gloss.contract('c') c, json_each(c.questions) q ORDER BY question_id, place, property",
         )
         .await;
-    let at: Vec<(&str, &str, bool, &str)> = asked
+    let at: Vec<(&str, &str, &str)> = asked
         .iter()
         .map(|r| {
             (
                 r["question_id"].as_str().unwrap(),
                 r["place"].as_str().unwrap(),
-                !r["question"].is_null(),
                 r["property"].as_str().unwrap(),
             )
         })
@@ -1173,30 +1215,27 @@ async fn an_answer_decides_the_term_its_question_names_and_no_other() {
     assert_eq!(
         at,
         [
-            ("column", "o.", true, ""),
-            ("column", "o.k", false, ""),
-            ("grain", "o.", true, ""),
-            ("grain", "o.", false, "grain"),
-            ("look", "o.", true, ""),
-            ("look", "o.n", false, ""),
-            ("look", "o.n", false, "description"),
-            ("no word", ".", true, ""),
-            ("nowhere", ".", true, ""),
-            ("sums", "o.", true, ""),
-            ("sums", "o.v", false, "additivity"),
-            ("unit", "o.", true, ""),
-            ("unit", "o.n", false, "unit"),
-            ("unknown", "o.", true, ""),
-            ("unknown", "o.", false, "role")
+            ("column", "o.k", ""),
+            ("grain", "o.", "grain"),
+            ("look", "o.", ""),
+            ("look", "o.n", ""),
+            ("look", "o.n", "description"),
+            ("no word", ".", ""),
+            ("nowhere", ".", ""),
+            ("sums", "o.v", "additivity"),
+            ("unit", "o.n", "unit"),
+            ("unknown", "o.", "role")
         ]
     );
     let unit = asked.iter().find(|r| r["question_id"] == "unit").unwrap();
-    assert_eq!(unit["answer"], "u");
-    assert_eq!(unit["note"], "always");
     assert_eq!(unit["answered_by"], "person:p");
     let open = asked.iter().find(|r| r["question_id"] == "sums").unwrap();
-    assert!(open["answer"].is_null());
+    assert!(open["answered_by"].is_null());
     assert_eq!(open["asked_by"], "agent:a");
+    assert_eq!(
+        open["keys"],
+        serde_json::json!(["question_id", "property", "asked_by"])
+    );
     // a term that is asked again is open again, and shows the question that asks it
     l.write(
         "agent:a",
@@ -1422,6 +1461,33 @@ async fn a_check_that_names_its_table_in_a_text_or_reads_metadata_is_current() {
     let after = l.rows(found).await;
     assert_eq!(after[0]["rows_found"], 4, "{after:?}");
     assert_eq!(after[1]["rows_found"], 1, "{after:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_on_the_contract_or_the_catalog_has_a_result_and_one_on_the_results_of_checks_an_error()
+ {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "checks on the contract, on the catalog and on the checks",
+        "CREATE VIEW s._checks.a_stated AS FROM gloss.contract('s') WHERE part = '' AND column_name <> '';
+         CREATE VIEW s._checks.b_columns AS FROM information_schema.columns WHERE table_catalog = 'lake' AND table_schema = 's' AND table_name = 't';
+         CREATE VIEW s._checks.c_failing AS FROM gloss.checks('s') WHERE rows_found > 0",
+    )
+    .await
+    .unwrap();
+    let found = l
+        .rows("SELECT object_name, rows_found, error FROM gloss.checks('s') ORDER BY object_name")
+        .await;
+    assert!(found[0]["rows_found"].is_number(), "{found:?}");
+    assert_eq!(found[1]["rows_found"], 3, "{found:?}");
+    // it would ask for its own result
+    assert!(found[2]["rows_found"].is_null(), "{found:?}");
+    assert!(found[2]["error"].is_string(), "{found:?}");
+    // what the checks read is no schema of the lake above this one
+    let upstream = terms(&l, "s", "t.key = 'upstream'").await;
+    assert!(upstream.is_empty(), "{upstream:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

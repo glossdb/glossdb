@@ -17,6 +17,7 @@ pub fn answer(a: &Answer) -> Value {
             "checks": a.state_after_call.checks,
             "rules_violated": a.state_after_call.rules_violated,
             "metadata_invalid": a.state_after_call.metadata_invalid,
+            "not_stated": a.state_after_call.not_stated,
             "views_broken": a.state_after_call.views_broken,
         },
         "failed_after_call": a.failed_after_call,
