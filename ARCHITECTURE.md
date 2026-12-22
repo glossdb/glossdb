@@ -236,9 +236,25 @@ change to a table, view, schema or comment, and not with rows) and what changed 
 call (the caller's transaction, the tables, the row views) before it continues. It parses the texts of the new
 objects. It asks DuckDB again about each view that is new or depends on a changed definition, by name: first for
 its columns, which become its placeholder table, then for its plan. The model is written in a transaction of its
-own, because DuckDB allows one transaction to write to one database. A read does not wait for it: between the
-commit of a definition and the update of the model, a read of the metadata can combine the new definition with the
-model before it.
+own, because DuckDB allows one transaction to write to one database.
+
+**The model is a cache that stands at one snapshot, and a reading call is of that snapshot** (22 December). A write
+commits to the lake first and updates the model after, about 25 ms later on a lake with 400 views. A read does not
+wait for the update. A reading call takes the snapshot the model stands at once, when its transaction starts, into
+the variable `read_at` of its connection. This is how a database with snapshots serves a read: the snapshot is
+fixed at the start and every part of the read uses it. The server's views read DuckLake's record of the schemas,
+tables, views, macros, columns and comments as of that snapshot (`gloss._lib.as_of`, `gloss._lib.began`), and
+`gloss.checks` and `gloss.contract` ask for each check at the newest snapshot that has those definitions
+(`gloss._lib.snapshot`). So a read returns the state before the write or the state after it, never a new view
+without its columns, a dropped check with an error, or a metadata entry the model does not have yet. A snapshot
+that changes only rows changes no definition, so the model stays where it is and the read is of the current
+snapshot. `getvariable` is a constant when DuckDB binds a statement, so the views cost what they cost with
+`end_snapshot IS NULL`. A view of the server that reads a catalog table of DuckLake follows this rule.
+
+Without the variable the records are the current ones: in a writing call, whose answer is computed after its own
+update of the model, and in the server's work. Updating the model before the commit was considered: inside the open
+transaction DuckLake's catalog tables do not show the change and the snapshot has no id yet, so the model could not
+be computed there.
 
 **A view that references a dropped column is found by trial.** The server puts the columns that tables no longer
 have back into the placeholder tables, all except one. A view that DuckDB then rejects references that one

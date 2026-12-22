@@ -13,9 +13,25 @@ CREATE MACRO gloss._lib.lit(x) AS '''' || replace(x, '''', '''''') || '''';
 -- _checks, _gloss, or ''). The engine's catalogs name a part without its schema; DuckLake's record has the parent, also
 -- of a schema that is gone (`gloss._lib.schemas`).
 CREATE VIEW gloss._lib.schemas AS
-SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part, s.end_snapshot
+SELECT s.schema_id, coalesce(p.schema_name, s.schema_name) AS schema_name, CASE WHEN p.schema_id IS NULL THEN '' ELSE s.schema_name END AS part, s.begin_snapshot, s.end_snapshot
 FROM __ducklake_metadata_lake.ducklake_schema s LEFT JOIN __ducklake_metadata_lake.ducklake_schema p ON p.schema_id = s.parent_schema_id;
-CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.schemas WHERE end_snapshot IS NULL;
+
+-- The server's model (gloss_model) is a cache of what the server derives from the definitions of the lake, and it
+-- stands at one snapshot (gloss_model.at). A write commits to the lake first and updates the model after. A read
+-- between the two does not wait. A reading call takes the snapshot the model stands at once, when it starts, into
+-- the variable `read_at` of its connection (crates/core/src/lib.rs, `reading`). The server's views read the schemas,
+-- the objects, their columns and the comments as they were at that snapshot, so that the catalog and the model are
+-- of one snapshot. A snapshot that changes only rows changes none of these records, so the model does not move
+-- with it. Without the variable, in a write and in the server's own work, the records are the current ones.
+-- Whether a record of DuckLake that began at snapshot `began` is there for the read, and whether one from `began`
+-- until `ended` is the one the read takes.
+CREATE MACRO gloss._lib.began(began) AS getvariable('read_at') IS NULL OR began <= getvariable('read_at');
+CREATE MACRO gloss._lib.as_of(began, ended) AS gloss._lib.began(began) AND (ended IS NULL OR ended > getvariable('read_at'));
+-- The snapshot such a read is of: the newest one that has the definitions the model stands at. A check is asked for at
+-- this snapshot, so that its result is of the definitions the read lists.
+CREATE VIEW gloss._lib.snapshot AS
+SELECT max(s.snapshot_id) AS id FROM __ducklake_metadata_lake.ducklake_snapshot s JOIN gloss_model.at m USING (schema_version);
+CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (begin_snapshot, end_snapshot) FROM gloss._lib.schemas WHERE gloss._lib.as_of(begin_snapshot, end_snapshot);
 
 -- Every record DuckLake has of a table, a view or a macro: its name from `begin_snapshot` until `end_snapshot`, also
 -- where its schema is gone (`schema_id` not in gloss.schemas). A replaced one has a new id; a renamed one has a new
@@ -36,7 +52,7 @@ JOIN gloss._lib.schemas p USING (schema_id);
 
 -- Every table, view and macro of the lake. `snapshot_id`: the snapshot that created it, replaced it or renamed it; not
 -- a change of its rows.
-CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE end_snapshot IS NULL;
+CREATE VIEW gloss._lib.here AS SELECT * EXCLUDE (begin_snapshot, end_snapshot), begin_snapshot AS snapshot_id FROM gloss._lib.named WHERE gloss._lib.as_of(begin_snapshot, end_snapshot);
 CREATE VIEW gloss.objects AS SELECT object_id, kind, schema_name, part, object_name, snapshot_id FROM gloss._lib.here ORDER BY schema_name, part, object_name, kind;
 -- The tables and views among them: what has rows and columns. A macro may have the full name of one.
 CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'view');
@@ -47,7 +63,7 @@ CREATE VIEW gloss._lib.tables AS FROM gloss._lib.here WHERE kind IN ('table', 'v
 CREATE VIEW gloss.columns AS
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
 FROM __ducklake_metadata_lake.ducklake_column c JOIN gloss.objects o ON o.object_id = c.table_id AND o.kind = 'table'
-WHERE c.end_snapshot IS NULL AND c.parent_column IS NULL
+WHERE gloss._lib.as_of(c.begin_snapshot, c.end_snapshot) AND c.parent_column IS NULL
 UNION ALL
 SELECT o.schema_name, o.part, o.object_name, c.column_name, c.column_order, c.column_type, o.kind
 FROM gloss_model.column c JOIN gloss._lib.here o USING (thing)
@@ -85,7 +101,7 @@ SELECT n.thing, t.begin_snapshot AS snapshot_id, t.value AS comment
 FROM __ducklake_metadata_lake.ducklake_tag t
 JOIN (SELECT object_id, arg_max(thing, begin_snapshot) AS thing FROM gloss._lib.named
       WHERE schema_id IN (SELECT schema_id FROM gloss.schemas) GROUP BY 1) n USING (object_id)
-WHERE t.key = 'comment';
+WHERE t.key = 'comment' AND gloss._lib.began(t.begin_snapshot);
 
 -- The table a comment asks for: `["<schema>", "<table>"]`, or with a part between them.
 CREATE MACRO gloss._lib.asked(stated) AS

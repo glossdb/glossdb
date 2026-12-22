@@ -64,10 +64,12 @@ c AS (
   SELECT n.part, n.object_name, k.column_name, t.begin_snapshot, t.value
   FROM __ducklake_metadata_lake.ducklake_column_tag t JOIN n ON n.object_id = t.table_id
   JOIN (SELECT table_id, column_id, arg_max(column_name, begin_snapshot) AS column_name
-        FROM __ducklake_metadata_lake.ducklake_column GROUP BY 1, 2) k USING (table_id, column_id) WHERE t.key = 'comment'
+        FROM __ducklake_metadata_lake.ducklake_column GROUP BY 1, 2) k USING (table_id, column_id)
+  WHERE t.key = 'comment' AND gloss._lib.began(t.begin_snapshot)
   UNION ALL
   SELECT n.part, n.object_name, t.column_name, t.begin_snapshot, t.value
-  FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN n ON n.object_id = t.view_id WHERE t.key = 'comment'),
+  FROM __ducklake_metadata_lake.ducklake_view_column_tag t JOIN n ON n.object_id = t.view_id
+  WHERE t.key = 'comment' AND gloss._lib.began(t.begin_snapshot)),
 has AS (SELECT part, object_name, column_name FROM gloss.columns WHERE schema_name = of),
 said AS (
   SELECT c.part, c.object_name, c.column_name, c.snapshot_id, c.comment
@@ -140,7 +142,7 @@ UNION ALL
 SELECT f.thing, t.column_name, 'value', f.needs, v.column_name
 FROM f JOIN gloss_model.column v ON v.thing = f.needs
 JOIN gloss._lib.here o ON o.thing = f.thing
-JOIN __ducklake_metadata_lake.ducklake_column t ON t.table_id = o.object_id AND t.end_snapshot IS NULL AND t.parent_column IS NULL AND lower(t.column_name) = lower(v.column_name)
+JOIN __ducklake_metadata_lake.ducklake_column t ON t.table_id = o.object_id AND gloss._lib.as_of(t.begin_snapshot, t.end_snapshot) AND t.parent_column IS NULL AND lower(t.column_name) = lower(v.column_name)
 UNION ALL
 SELECT thing, '', 'rows', needs, '*' FROM f;
 
@@ -232,7 +234,7 @@ FROM (SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.v
              gloss_check(o.schema_name, o.object_name, s.id::BIGINT) AS found, s.id::BIGINT AS snapshot_id,
              'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
       FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
-      CROSS JOIN lake.current_snapshot() s
+      CROSS JOIN gloss._lib.snapshot s
       WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks');
 
 -- What of a source or an output nobody stated yet: the rows of the contract without a value. Of the contract itself
@@ -389,7 +391,7 @@ outcome AS (
   WHERE t.schema_name = of
   UNION ALL
   SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss_check(of, o.object_name, s.id::BIGINT))
-  FROM o CROSS JOIN lake.current_snapshot() s WHERE o.part = '_checks'),
+  FROM o CROSS JOIN gloss._lib.snapshot s WHERE o.part = '_checks'),
 -- a column has a row where something is stated about it or a question names it
 place AS (
   SELECT '' AS part, '' AS object_name, '' AS column_name

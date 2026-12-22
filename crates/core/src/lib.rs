@@ -256,7 +256,16 @@ fn reading<T>(
     statements: &[Statement],
     mut run: impl FnMut(&str) -> Result<T, Error>,
 ) -> Result<Vec<T>, Error> {
-    s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+    // The snapshot the call reads the definitions of the lake at: the one the model stands at now. The model is read
+    // first in the transaction, so the statements that follow read the same model.
+    let begin = || {
+        s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+        s.run(
+            "SET VARIABLE read_at = (SELECT max(snapshot_id) FROM gloss_model.at)",
+            &[],
+        )
+    };
+    begin()?;
     let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
         match run(&statement.text) {
@@ -269,7 +278,7 @@ fn reading<T>(
         }
         // a caller that ended the transaction reads on in a new read-only one
         if statement.transaction {
-            s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+            begin()?;
         }
     }
     s.run("ROLLBACK", &[])?;
