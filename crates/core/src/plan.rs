@@ -397,13 +397,20 @@ fn follow_with(
 }
 
 impl Operator {
-    /// The table a scan reads, by its name without the database.
+    /// The table of the lake a scan reads, by its name without the database: its stand-in, or the table itself where
+    /// the text names the database. A table of another database is none: the server's model and DuckLake's catalog,
+    /// which a macro of the server reads.
     fn scan(&self) -> Option<&[String]> {
-        let name = self.function_data.as_ref()?.qualified_name.as_ref()?;
-        match self.qname.path.last().map(String::as_str) {
-            Some("ducklake_scan" | "seq_scan") => name.path.get(1..),
-            _ => None,
-        }
+        let name = &self.function_data.as_ref()?.qualified_name.as_ref()?.path;
+        let scan = matches!(
+            self.qname.path.last().map(String::as_str),
+            Some("ducklake_scan" | "seq_scan")
+        );
+        let of_the_lake = matches!(
+            name.first().map(String::as_str),
+            Some("gloss_shape" | "lake")
+        );
+        (scan && of_the_lake).then(|| name.get(1..)).flatten()
     }
 }
 
