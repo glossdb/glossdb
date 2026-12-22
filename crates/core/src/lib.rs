@@ -732,10 +732,11 @@ impl Lake {
         statements: &str,
     ) -> Result<Vec<Vec<Box<RawValue>>>, Error> {
         let statements = statements_of(&self.db, statements)?;
-        let mut room = self.db.limits.answer_chars;
+        let whole = self.db.limits.answer_chars;
+        let mut room = whole;
         self.db
             .read(caller, move |s| {
-                read(s, &statements, |sql| s.texts(sql, &mut room))
+                read(s, &statements, |sql| s.texts(sql, &mut room, whole))
             })
             .await
     }

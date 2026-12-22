@@ -47,7 +47,9 @@ DuckDB's error kind (`QueryBinder`, `InputInvalid`) is a field next to the code.
 | `failed_after_call` | the work that the server could not complete after the call, for the sources and outputs the call affected: a load that failed, a load that found no file, a row view that DuckDB rejected, each with `error`. A failure of an earlier call that is still current is returned by `gloss.results('<schema>')`. A check that DuckDB rejects is in `.checks` and `.views_broken`, not here |
 
 A reading call returns `results`: per statement, all its rows. A result that is too large is an error with the code
-`statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result.
+`statement`: paginate with `ORDER BY`, `LIMIT` and `OFFSET`, or reduce the result. The room is that of the call. When
+the statements before it took a part of it, the message says that the results are too large together: the statement
+goes in a call of its own.
 
 ## 3. What replaced the earlier rejections (December runs: the server itself caused 136 of the 291 failures)
 
