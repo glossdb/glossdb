@@ -941,8 +941,150 @@ async fn a_load_runs_a_check_that_reads_the_file_and_no_table() {
     )
     .await
     .unwrap();
-    let found = "SELECT rows_found FROM gloss.checks('s') WHERE object_name = 'high'";
-    assert_eq!(l.rows(found).await[0]["rows_found"], 0);
+    let found =
+        "SELECT scope, pending, rows_found FROM gloss.checks('s') WHERE object_name = 'high'";
+    let initial = l.rows(found).await;
+    assert_eq!(initial[0]["scope"], "table");
+    assert_eq!(initial[0]["rows_found"], 0);
+    let delivery = r#"COMMENT ON VIEW s._checks.high IS '{"check":{"scope":"delivery"}}'"#;
+    l.write("agent:a", "check the delivery", delivery)
+        .await
+        .unwrap();
+    assert_eq!(l.rows(found).await[0]["pending"], true);
     let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n101,d,0.4\n").await;
     assert_eq!(l.rows(found).await[0]["rows_found"], 1, "{answer:?}");
+
+    // Switching back to delivery scope cannot reuse the result from the previous definition.
+    let table = r#"COMMENT ON VIEW s._checks.high IS '{"check":{"scope":"table"}}'"#;
+    l.write("agent:a", "current snapshot", table).await.unwrap();
+    assert_eq!(l.rows(found).await[0]["scope"], "table");
+    l.write("agent:a", "delivery again", delivery)
+        .await
+        .unwrap();
+    assert_eq!(l.rows(found).await[0]["pending"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_result_survives_a_file_change_a_table_update_and_a_restart() {
+    let mut l = lake();
+    l.source().await;
+    let file = l.file("expected.csv", "k\n4\n5\n");
+    let sql = format!(
+        r#"
+        CREATE VIEW s._checks.missing AS SELECT k FROM read_csv('{file}') ANTI JOIN s.t USING (k);
+        COMMENT ON VIEW s._checks.missing IS '{{"check":{{"scope":"delivery","rule":"every expected key arrived"}}}}';
+        CREATE VIEW s._checks.empty_v AS SELECT k FROM s.t WHERE v IS NULL"#
+    );
+    let made = l
+        .write("agent:a", "compare the file with the loaded table", &sql)
+        .await
+        .unwrap();
+    assert_eq!(made.state_after_call.checks.len(), 1, "{made:?}");
+    let check = "SELECT scope, pending, rows_found, snapshot_id FROM gloss.checks('s') WHERE object_name = 'missing'";
+    let contract =
+        "SELECT result FROM gloss.contract('s') WHERE part = '_checks' AND object_name = 'missing'";
+    assert_eq!(l.rows(check).await[0]["pending"], true);
+    assert_eq!(l.rows(contract).await[0]["result"]["pending"], true);
+
+    let rows = "k,n,v\n4,d,0.4\n";
+    let loaded = l.load(rows).await;
+    assert!(loaded.failed_after_call.is_empty(), "{loaded:?}");
+    assert!(
+        loaded
+            .state_after_call
+            .checks
+            .iter()
+            .any(|r| r["check"] == "s._checks.missing" && r["rows_found"] == 1)
+    );
+    let first = l.rows(check).await;
+    assert_eq!(first[0]["scope"], "delivery");
+    assert_eq!(first[0]["rows_found"], 1);
+    assert_eq!(
+        first[0]["snapshot_id"],
+        l.rows("SELECT snapshot_id FROM gloss.results('s') WHERE kind = 'build'")
+            .await[0]["snapshot_id"]
+    );
+
+    l.file("expected.csv", "k\n4\n");
+    assert!(l.rows("FROM s._checks.missing").await.is_empty());
+    l.write(
+        "agent:a",
+        "unrelated view",
+        "CREATE VIEW s.other AS SELECT 1 AS i",
+    )
+    .await
+    .unwrap();
+    assert_eq!(l.rows(check).await, first);
+    let changed = l
+        .write("agent:a", "correct a value", "UPDATE s.t SET v = NULL")
+        .await
+        .unwrap();
+    assert_eq!(changed.state_after_call.checks.len(), 1, "{changed:?}");
+    assert_eq!(
+        changed.state_after_call.checks[0]["check"],
+        "s._checks.empty_v"
+    );
+    assert_eq!(changed.state_after_call.checks[0]["rows_found"], 1);
+    assert_eq!(l.rows(check).await, first);
+    let start = glossdb_engine::start::workspace(l.dir.path());
+    drop(l.lake);
+    l.lake = glossdb_core::Lake::open(&start, common::limits(120)).unwrap();
+    assert_eq!(l.rows(check).await, first);
+    let saved = &l.rows(contract).await[0]["result"];
+    assert_eq!(saved["rows_found"], 1);
+    assert_eq!(saved["snapshot_id"], first[0]["snapshot_id"]);
+
+    // A new delivery can change the check even when the table stays identical.
+    let same = l.load("k,n,v\n4,d,\n").await;
+    assert!(
+        same.state_after_call
+            .checks
+            .iter()
+            .any(|r| r["check"] == "s._checks.missing" && r["rows_found"] == 0),
+        "{same:?}"
+    );
+    assert_eq!(l.rows(check).await[0]["rows_found"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_check_distinguishes_a_failed_load_a_new_definition_and_a_check_error() {
+    let l = lake();
+    l.source().await;
+    let file = l.file("bad.csv", "k\n1\n");
+    let sql = format!(
+        r#"
+        CREATE VIEW s._checks.bad AS FROM read_csv('{file}');
+        COMMENT ON VIEW s._checks.bad IS '{{"check":{{"scope":"delivery"}}}}'"#
+    );
+    l.write("agent:a", "a file-only check", &sql).await.unwrap();
+    let check = "SELECT pending, rows_found, error, snapshot_id FROM gloss.checks('s')";
+    let rows = "k,n,v\n1,a,0.2\n";
+    l.load(rows).await;
+    let first = l.rows(check).await;
+    assert_eq!(first[0]["rows_found"], 1);
+    l.file("bad.csv", "k\n2\n3\n");
+    let failed = l.load("k,n\n1,a\n").await;
+    assert_eq!(failed.failed_after_call[0]["kind"], "build", "{failed:?}");
+    assert!(failed.state_after_call.checks.is_empty());
+    assert_eq!(l.rows(check).await, first);
+
+    l.write(
+        "agent:a",
+        "a different rule",
+        "CREATE OR REPLACE VIEW s._checks.bad AS SELECT * FROM s.t WHERE error('broken check')",
+    )
+    .await
+    .unwrap();
+    let pending = l.rows(check).await;
+    assert_eq!(pending[0]["pending"], true);
+    assert!(pending[0]["rows_found"].is_null());
+    let loaded = l.load(rows).await;
+    assert!(loaded.failed_after_call.is_empty(), "{loaded:?}");
+    let broken = l.rows(check).await;
+    assert_eq!(broken[0]["pending"], false);
+    assert!(broken[0]["error"].is_string());
+    assert_eq!(
+        broken[0]["error"],
+        loaded.state_after_call.checks[0]["error"]
+    );
 }

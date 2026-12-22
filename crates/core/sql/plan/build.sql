@@ -18,3 +18,9 @@ WITH above AS (SELECT u.root, count(*) AS tables FROM gloss._lib.walk((SELECT li
                WHERE u.thing IN (SELECT destination FROM _gloss_due) GROUP BY 1)
 SELECT d.*, '_gloss_in_' || row_number() OVER (ORDER BY d.schema_name, d.part, d.object_name) AS delivered, coalesce(a.tables, 0) AS after
 FROM _gloss_due d LEFT JOIN above a ON a.root = d.producer;
+
+-- A delivery check belongs to its source, even when it reads no table of the lake.
+CREATE OR REPLACE TEMP TABLE _gloss_delivery AS
+SELECT schema_name, part, object_name, schema_name IN (SELECT schema_name FROM _gloss_due) AS due
+FROM _gloss_fact JOIN gloss._lib.check_views USING (schema_name, part, object_name)
+WHERE column_name = '' AND property = 'check' AND gloss._lib.check_scope(value) = 'delivery';
