@@ -1425,6 +1425,33 @@ async fn a_check_that_names_its_table_in_a_text_or_reads_metadata_is_current() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_on_the_contract_or_the_catalog_has_a_result_and_one_on_the_results_of_checks_an_error()
+ {
+    let l = lake();
+    l.source().await;
+    l.write(
+        "agent:a",
+        "checks on the contract, on the catalog and on the checks",
+        "CREATE VIEW s._checks.a_stated AS FROM gloss.contract('s') WHERE part = '' AND column_name <> '';
+         CREATE VIEW s._checks.b_columns AS FROM information_schema.columns WHERE table_catalog = 'lake' AND table_schema = 's' AND table_name = 't';
+         CREATE VIEW s._checks.c_failing AS FROM gloss.checks('s') WHERE rows_found > 0",
+    )
+    .await
+    .unwrap();
+    let found = l
+        .rows("SELECT object_name, rows_found, error FROM gloss.checks('s') ORDER BY object_name")
+        .await;
+    assert!(found[0]["rows_found"].is_number(), "{found:?}");
+    assert_eq!(found[1]["rows_found"], 3, "{found:?}");
+    // it would ask for its own result
+    assert!(found[2]["rows_found"].is_null(), "{found:?}");
+    assert!(found[2]["error"].is_string(), "{found:?}");
+    // what the checks read is no schema of the lake above this one
+    let upstream = terms(&l, "s", "t.key = 'upstream'").await;
+    assert!(upstream.is_empty(), "{upstream:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_stated_as_text_keeps_the_contract_readable() {
     let l = lake();
     let answer = l

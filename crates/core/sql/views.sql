@@ -217,6 +217,11 @@ SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max(snapshot_id, built_snapshot_id) AS snapshot_id
 FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
+-- The result of a check at a snapshot. The server runs a check with the variable set: a check that asks for the result
+-- of a check would ask for its own without end, so it gets the error as its result.
+CREATE MACRO gloss._lib.check_result(of, of_check, snapshot) AS
+CASE WHEN getvariable('gloss_in_check') THEN error('A check cannot read the result of a check.') ELSE gloss_check(of, of_check, snapshot) END;
+
 -- Each check of a source or output, a view in _checks, with its rule where one is recorded, its result at the current
 -- snapshot (the rows it finds or the DuckDB error), and the statement that counts its rows. The server runs a check
 -- when its result is read (`gloss_check`, a function compiled into the server) and keeps the result in memory under
@@ -225,7 +230,7 @@ FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR erro
 CREATE MACRO gloss.checks(of) AS TABLE
 SELECT schema_name, part, object_name, rule, severity, dimension, found.rows_found, found.error, snapshot_id, sql
 FROM (SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
-             gloss_check(o.schema_name, o.object_name, s.id::BIGINT) AS found, s.id::BIGINT AS snapshot_id,
+             gloss._lib.check_result(o.schema_name, o.object_name, s.id::BIGINT) AS found, s.id::BIGINT AS snapshot_id,
              'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
       FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
       CROSS JOIN lake.current_snapshot() s
@@ -369,7 +374,7 @@ term AS (
            'accepted_by', a.accepted_by, 'accepted_snapshot', a.accepted_snapshot)) FROM a
   UNION ALL
   SELECT '', '', '', 'upstream', json_object('value', list(DISTINCT thing.schema_name ORDER BY thing.schema_name))
-  FROM reads WHERE thing.schema_name NOT IN (of, 'gloss') HAVING count(*) > 0
+  FROM reads WHERE thing.schema_name NOT IN (of, 'gloss') AND thing.schema_name IN (SELECT lower(schema_name) FROM gloss.schemas) HAVING count(*) > 0
   UNION ALL
   SELECT '', u.object_name, u.column_name, u.property, json_merge_patch(json_object('value', NULL), json_object('question_id',
            (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
@@ -384,7 +389,7 @@ outcome AS (
   FROM f t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.property = 'table' AND t.column_name = ''
   UNION ALL
-  SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss_check(of, o.object_name, s.id::BIGINT))
+  SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss._lib.check_result(of, o.object_name, s.id::BIGINT))
   FROM o CROSS JOIN lake.current_snapshot() s WHERE o.part = '_checks'),
 -- a column has a row where something is stated about it or a question names it
 place AS (

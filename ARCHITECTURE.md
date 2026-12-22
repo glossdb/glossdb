@@ -21,14 +21,16 @@ DuckLake 08089b16dc) and a DuckDB file as the catalog. The catalog for several p
    what the lake does not show: the outcome of a load (the rows delivered, the lines of a file that its reader
    left out, or the DuckDB error), and the fact that DuckDB rejected a row view, until DuckDB accepts it.
    The result of a check (the rows found or the DuckDB error) is computed when `gloss.checks` or `gloss.contract`
-   is read, by a function compiled into the server (`gloss_check`). It reads the check at the snapshot of the read
-   (`AT (VERSION => n)`), and that result does not change, so the server keeps it in memory under the check and
-   the snapshot (an LRU cache of 10,000 results, not in the lake; 22 December). Nothing invalidates a result: a new
+   is read, by a function compiled into the server (`gloss_check`). It reads the check in a transaction, at the
+   snapshot of the read: as the view is while that snapshot is the current one, so that a check can read the
+   contract or DuckDB's catalog, and with `AT (VERSION => n)` once a write has committed since. That result does
+   not change, so the server keeps it in memory under the check and the snapshot (an LRU cache of 10,000 results, not in the lake; 22 December). Nothing invalidates a result: a new
    snapshot is a new key, and the first read at it runs the checks again, side by side. The result of a write reads
    its checks through the same function, so a read after a load runs none. A read that selects no result runs no
    check. The function works on connections of its own, which the engine does not stop with the statement that
    called it: they are interrupted when the deadline of a call has passed since the function was called, and a
-   check that was interrupted has no result. A check whose result depends on the current time or on a file is
+   check that was interrupted has no result. A check that reads the result of a check would ask for its own
+   without end: it has an error as its result. A check whose result depends on the current time or on a file is
    current as of the first read at its snapshot; a query of the check view computes it now.
 
 ## What the server does for each event

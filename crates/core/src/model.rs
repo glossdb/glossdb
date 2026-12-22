@@ -51,13 +51,27 @@ pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
         let mut found: HashMap<&Asked, Found> = HashMap::new();
         if !due.is_empty() {
             let ran = side_by_side(&beside()?, "lake", &due, |s, a| {
-                let run = format!(
-                    "SELECT count(*) AS value FROM {}.\"_checks\".{} AT (VERSION => {})",
-                    ident(&a.schema_name),
-                    ident(&a.check_name),
-                    a.snapshot_id
-                );
-                Ok(s.one::<Counted>(&run, &[]))
+                // the transaction keeps its snapshot, whatever is committed beside it
+                s.run("BEGIN TRANSACTION READ ONLY", &[])?;
+                let counted = (|| {
+                    s.run("SET VARIABLE gloss_in_check = true", &[])?;
+                    let now = "SELECT id::BIGINT AS value FROM lake.current_snapshot()";
+                    // At the current snapshot the check is read as it is: it may read the server's model and the
+                    // engine's catalog, which have no earlier state. At an earlier snapshot the engine reads it with
+                    // AT, and rejects a check that reads either of them.
+                    let at = match s.one::<Counted>(now, &[])?.value == a.snapshot_id {
+                        true => String::new(),
+                        false => format!(" AT (VERSION => {})", a.snapshot_id),
+                    };
+                    let run = format!(
+                        "SELECT count(*) AS value FROM {}.\"_checks\".{}{at}",
+                        ident(&a.schema_name),
+                        ident(&a.check_name),
+                    );
+                    s.one::<Counted>(&run, &[])
+                })();
+                s.run("ROLLBACK", &[])?;
+                Ok(counted)
             })?;
             let mut stopped = None;
             for (a, counted) in due.into_iter().zip(ran) {
