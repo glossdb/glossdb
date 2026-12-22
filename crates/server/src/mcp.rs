@@ -324,9 +324,10 @@ impl ServerHandler for LakeMcp {
                     Err(e) => failed(&e),
                 }
             }
+            // rmcp runs this handler in a task of its own and cancels the request's token when the client goes
             None => match self
                 .lake
-                .read_for_caller(glossdb_engine::Caller::new(), statements)
+                .read_for_caller(context.ct.clone(), statements)
                 .await
             {
                 Ok(results) => {

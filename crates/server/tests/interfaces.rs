@@ -90,6 +90,25 @@ async fn an_agent_writes_with_a_reason_and_reads_what_it_wrote() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_read_over_mcp_ends_when_its_caller_is_gone() {
+    let served = served();
+    let long =
+        json!({"statements": "SELECT count(*) FROM range(60000000000) t(i) WHERE hash(i) % 7 = 3"});
+    // as many reads as there are connections, each given up by its caller
+    for _ in 0..4 {
+        let gone =
+            tokio::time::timeout(Duration::from_millis(300), served.tool("sql", long.clone()));
+        assert!(gone.await.is_err());
+    }
+    // a read that still ran would hold its connection, and this one would be answered `busy`
+    let (failed, answer) = served
+        .tool("sql", json!({"statements": "SELECT 1 AS one"}))
+        .await;
+    assert!(!failed, "{answer}");
+    assert_eq!(answer["results"][0][0]["one"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_call_answers_its_code_and_the_statement_it_stopped_at() {
     let s = served();
     let (failed, answer) = s

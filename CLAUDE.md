@@ -140,5 +140,10 @@ Write SQL as several simple set-based statements, not as one statement that does
   DuckDB invalidate the database for every connection: return an ordinary error.
 - A table function, `AT (VERSION => n)` and `query()` do not accept a subquery as an argument; a scalar function
   does.
+- `AT (VERSION => n)` on a view applies to everything the view reads. A view that reads another catalog (the
+  server's in-memory model behind `gloss.contract`, `information_schema`) fails with "Catalog type does not
+  support time travel". A transaction keeps the snapshot of the lake it started with, whatever commits beside it.
+- rmcp runs a tool handler in a task of its own. When the client disconnects it cancels `context.ct`; it does not
+  drop the handler.
 - Not supported: user-defined types, primary and foreign keys, `CHECK` constraints, roles, triggers,
   materialized views.

@@ -318,8 +318,19 @@ impl Session {
     }
 
     /// As `rows`, each as the text that is sent. `room`: the characters there are for it, and what is left after.
-    /// It stops at the first row that does not fit.
-    pub fn texts(&self, sql: &str, room: &mut usize) -> Result<Vec<Box<RawValue>>, Error> {
+    /// It stops at the first row that does not fit. `whole`: the room of a call, of which earlier statements may have
+    /// taken a part: the error then says so, because the result may fit in a call of its own.
+    pub fn texts(
+        &self,
+        sql: &str,
+        room: &mut usize,
+        whole: usize,
+    ) -> Result<Vec<Box<RawValue>>, Error> {
+        let why = if *room < whole {
+            TOO_BIG_TOGETHER
+        } else {
+            TOO_BIG
+        };
         let mut rows = Vec::new();
         self.each_row(sql, &[], |row| {
             let text = to_raw_value(&row).map_err(unwritten)?;
@@ -327,7 +338,7 @@ impl Session {
             let size = text.get().chars().count() + 1;
             *room = room
                 .checked_sub(size)
-                .ok_or_else(|| Error::new(Code::Statement, TOO_BIG))?;
+                .ok_or_else(|| Error::new(Code::Statement, why))?;
             rows.push(text);
             Ok(())
         })?;
@@ -388,6 +399,7 @@ impl Session {
     }
 }
 
+const TOO_BIG_TOGETHER: &str = "The results of the statements of this call are too large to return together. No result of the call is returned. Send this statement in a call of its own.";
 const TOO_BIG: &str = "The result is too large to return. Paginate with ORDER BY, LIMIT and OFFSET, or reduce the result: filter, aggregate, select fewer columns, or shorten a long text with substr().";
 
 /// How much the process takes on.

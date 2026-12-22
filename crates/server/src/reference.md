@@ -55,7 +55,7 @@ followed by its columns. A column has a row when a term is stated on it or a que
 | `type` | the type of a column |
 | `columns_not_stated` | on the row of a table or view: its other columns, on which nothing is stated yet, as `{"<column>": "<type>"}` |
 | `terms` | a JSON object with one entry per metadata property: `{"<property>": {"value": <value>, "basis": "<basis>"}}`. `basis` is `decided` (by a person), else `measured` (a rule, a key or a check: the lake validates it after every change), else `assumed` (by an agent). The value `null`: the term is not stated yet. On the row of the schema, `upstream` lists the schemas that its tables and views read; each has its own contract. `question_id`: the latest question about the term. `problem`: `gloss.vocabulary` does not define the property or the value |
-| `questions` | the questions about the row. The row of a table or view lists each question about it or about one of its columns once, with its text and the owner's answer where one exists. The row of a column lists the `question_id` of each question that names it, with the `property` where the question names a term |
+| `questions` | a reference to each question about the row, open and answered: its `question_id`, the `property` where the question names a term, the view it shows to the owner (`proposal`), `asked_by` and, once it is answered, `answered_by`. `gloss.questions('<schema>')` has the text of each question, its evidence and the answer |
 | `result` | on a table of a source its latest load, on a check its result at the current snapshot: `rows_delivered` or `rows_found`, or the DuckDB `error`, and the `snapshot_id` that was read |
 | `snapshot_id` | the snapshot that recorded the terms of the row. `lake.snapshots()` has its author and reason |
 | `changed_since` | whether the row changed after the owner accepted the contract |
@@ -149,6 +149,7 @@ A call without `reason` runs in a read-only transaction and returns `{results}`:
 | `.checks` | each check that reads a changed object, with the number of rows it returns or the DuckDB error |
 | `.rules_violated` | per rule, the number of rows that violate it, and in `leaves_out` whether the rule is listed in `leave_out`. A table with rules and no entry has no violation |
 | `.metadata_invalid` | a property or a value that `gloss.vocabulary` does not define: it is not validated. A question subject that matches no object: the answer to that question decides nothing |
+| `.not_stated` | for each table and view the call created, replaced or commented on: the terms its contract does not state yet, with the `columns` that lack them. `gloss.contract` lists the same terms with the value `null` |
 | `.views_broken` | each view that DuckDB can no longer bind |
 | `failed_after_call` | a load that failed or found no file: the table is unchanged. The call itself is committed |
 

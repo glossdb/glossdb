@@ -4,7 +4,8 @@
 -- output above it read to the end; a table was loaded: every check of its schema; a view was replaced: its filters and the checks that read it;
 -- a check was created or replaced: that check; another view was defined: no data, only whether the engine still
 -- accepts it and the views above it; a filter or a key was stated: the row view the server wrote for it;
--- anything else stated, a question asked or decided: nothing.
+-- a table or view was defined (a comment is a definition) or a schema's comment written: what its contract does
+-- not state yet; anything else stated, a question asked or decided: nothing.
 WITH o AS (FROM _gloss_touched WHERE part <> '_gloss'),
 -- the row views of what has a filter or a key stated: without one a row view marks no row
 row_view AS (SELECT v.schema_name, v.object_name, v.object_id
@@ -80,6 +81,18 @@ SELECT 'metadata_invalid', o.schema_name,
        || ' WHERE problem IS NOT NULL AND schema_name = ' || gloss._lib.lit(o.schema_name) || ' AND list_contains([' || string_agg(DISTINCT '[' || gloss._lib.lit(o.part) || ', ' || gloss._lib.lit(o.object_name) || ']', ', ') || '], [part, object_name]) ORDER BY 1, 2'
 FROM (SELECT schema_name, part, object_name FROM o WHERE defined
       UNION ALL SELECT schema_name, '', '' FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'schema_comment') AND rows_changed) o
+GROUP BY o.schema_name
+UNION ALL
+-- what the contract does not state yet (gloss._lib.not_stated) about a table or view the call defined, and about a
+-- schema whose comment it wrote: the terms of the table or view itself, and those of its columns, the columns with
+-- the same terms as one entry
+SELECT 'not_stated', o.schema_name,
+       'SELECT concat_ws(''.'', schema_name, nullif(object_name, '''')) AS "object", list(column_name ORDER BY column_name) FILTER (column_name <> '''') AS "columns", terms'
+       || ' FROM (SELECT schema_name, object_name, column_name, list(property ORDER BY property) AS terms FROM gloss._lib.not_stated(' || gloss._lib.lit(o.schema_name)
+       || ', (SELECT list(f) FROM _gloss_fact f WHERE f.schema_name = ' || gloss._lib.lit(o.schema_name) || ')) WHERE list_contains([' || string_agg(DISTINCT gloss._lib.lit(o.object_name), ', ') || '], object_name) GROUP BY ALL)'
+       || ' GROUP BY schema_name, object_name, column_name = '''', terms ORDER BY 1, "columns" IS NOT NULL, "columns"'
+FROM (SELECT schema_name, object_name FROM o WHERE defined AND part = ''
+      UNION ALL SELECT schema_name, '' FROM _gloss_touched WHERE (part, object_name) = ('_gloss', 'schema_comment') AND rows_changed) o
 GROUP BY o.schema_name
 UNION ALL
 -- a view the call defined, or one above something it defined, that the engine no longer accepts: such a view has no
