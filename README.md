@@ -13,7 +13,7 @@ checks and questions. A `source` is a schema of tables loaded from files: its co
 delivered. An `output` is a schema of views on sources: its contract exposes the cleaned or aggregated data
 that a consumer requested. The `owner` of a schema is the person who decides about it.
 
-`gloss.contract('<schema>')` returns the contract, one row per table, view and column. Each term has a basis:
+`gloss.contract('<schema>')` returns the contract, one row per table, view and described column. Each term has a basis:
 decided by a person, measured by a rule or a check, or assumed by an agent. The contract also lists the terms
 that are not stated yet, the latest result of each load and each check, and whether the owner accepted it.
 
@@ -140,7 +140,7 @@ questions of a source or output, as a web page.
 |---|---|
 | What does a data contract state, and which of its checks fail? | `gloss.contract('<schema>')` |
 | What changed, who changed it, why and when? | `lake.snapshots()` |
-| How many rows did each check return at its latest run, and which data quality dimension does it measure? | `gloss.checks('<schema>')`; the query in `sql` counts the rows now |
+| How many rows does each check return, and which data quality dimension does it measure? | `gloss.checks('<schema>')`; the query in `sql` counts the rows now |
 | Which rows violate a rule? | `<schema>._rows.<table>` |
 | What does a view depend on, and what depends on a table, through every view, macro and loaded table between? | `gloss.upstream('<schema>', '<view>')`, `gloss.downstream('<schema>', '<table>')` |
 | Which views reference a column that no longer exists? | `gloss.broken_views('<schema>')` |

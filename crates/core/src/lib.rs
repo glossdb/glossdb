@@ -22,24 +22,25 @@ pub const OWN: &str = "gloss";
 
 /// Open the lake. A new lake gets the server's own vocabulary, views and macros. `init`: the statements the
 /// engine starts with; they attach the lake.
-pub fn open(init: &str, limits: Limits, mark: &Mark) -> Result<Db, Error> {
+fn open(init: &str, limits: Limits) -> Result<Db, Error> {
     let fill = |s: &Session| {
         s.script(sql!("lake"))?;
         s.script(sql!("ledger"))?;
         s.script(sql!("views"))?;
         s.script(sql!("reads"))
     };
+    let deadline = limits.deadline;
     Db::open(
         init,
         limits,
         &Own {
             schema: OWN,
             fill: &fill,
-            memory: sql!("model/open"),
-            ready: &|s| {
-                model::sync(s, &mark.model)?;
-                model::check_all(s)
+            memory: &|s| {
+                s.script(sql!("model/open"))?;
+                model::serve_checks(s, deadline)
             },
+            ready: &model::sync,
         },
     )
 }
@@ -59,7 +60,7 @@ fn generated(s: &Session, file: &str) -> Result<usize, Error> {
 
 /// One statement of a caller, and what the engine's parser calls it: a transaction statement, a statement that
 /// creates something.
-pub struct Statement {
+struct Statement {
     pub text: String,
     pub transaction: bool,
     pub creates: bool,
@@ -108,7 +109,6 @@ fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
     match (made.kind.as_str(), &made.query) {
         ("schema", _) => {
             s.set("schema_name", &made.name.as_str())?;
-            s.run(sql!("metadata/named"), &[])?;
             generated(s, sql!("metadata/parts")).map(|_| ())
         }
         ("view", Some(query)) => {
@@ -135,7 +135,7 @@ fn at_the_door(s: &Session, made: &Made) -> Result<(), Error> {
     }
 }
 
-pub struct Call {
+struct Call {
     pub actor: String,
     pub reason: String,
     pub id: String,
@@ -154,8 +154,6 @@ pub struct Answer {
     /// What the server could not do after the call: a load the engine stopped or that had nothing to read, a row view
     /// it refused.
     pub failed_after_call: Vec<Row>,
-    /// Milliseconds: the caller's transaction, and the server's work after it with the answer.
-    pub ms: (f64, f64),
 }
 #[derive(Debug, Default)]
 pub struct State {
@@ -183,19 +181,15 @@ struct Snapshot {
 
 /// What the process counts between calls: the rows the server wrote since the inlined rows of our tables last
 /// went to files.
-pub struct Mark {
+struct Mark {
     written: std::sync::atomic::AtomicUsize,
     flush_at: usize,
-    /// Held while the server's model is brought up to the lake: the model is the process's own, and two calls
-    /// that find it behind at the same moment would both write it.
-    model: std::sync::Mutex<()>,
 }
 impl Mark {
     pub fn new(flush_at: usize) -> Self {
         Mark {
             written: 0.into(),
             flush_at,
-            model: std::sync::Mutex::new(()),
         }
     }
 }
@@ -204,9 +198,6 @@ struct Fresh {
     list: String,
     name: String,
     run: String,
-    /// The check the read is about: the server keeps its result.
-    check_schema: Option<String>,
-    check_name: Option<String>,
 }
 /// One thing the server does after a call: a table it fills (`run`: the name its delivery is read into) or a row
 /// view it writes (`run`: the statement).
@@ -296,7 +287,7 @@ fn or_rolled_back<R>(s: &Session, done: Result<R, Error>) -> Result<R, Error> {
 /// The server's work after a committed call, and the state of what the call changed.
 fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Error> {
     let t = std::time::Instant::now();
-    model::sync(s, &mark.model)?;
+    model::sync(s)?;
     s.set("since", &since)?;
     let mut state = State::default();
     let worked = work(s, mark)?;
@@ -314,7 +305,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
     let t = std::time::Instant::now();
     let reads = s.read::<Fresh>(sql!("answer/state"), &[])?;
     note(t, "answer: which reads give the state");
-    let mut checked: Vec<model::Checked> = Vec::new();
     for f in reads {
         let t = std::time::Instant::now();
         let name = serde_json::Value::from(f.name.clone());
@@ -323,28 +313,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
             .rows(&f.run, &[])
             .map_err(|e| serde_json::Value::from(e.message));
         let got = |r: &Row, k: &str| r.get(k).cloned().unwrap_or_default();
-        // the result of a check: the rows it found when it ran, or the engine's words. The first read of a check counts.
-        if let (Some(schema_name), Some(object_name)) = (&f.check_schema, &f.check_name)
-            && !checked
-                .iter()
-                .any(|c| (&c.schema_name, &c.object_name) == (schema_name, object_name))
-        {
-            let outcome = match &read {
-                Ok(rows) if f.list == "checks" => {
-                    Some((rows.first().and_then(|r| got(r, "value").as_i64()), None))
-                }
-                Ok(_) => None,
-                Err(e) => Some((None, e.as_str().map(str::to_string))),
-            };
-            if let Some((rows_found, error)) = outcome {
-                checked.push(model::Checked {
-                    schema_name: schema_name.clone(),
-                    object_name: object_name.clone(),
-                    rows_found,
-                    error,
-                });
-            }
-        }
         match (f.list.as_str(), read) {
             ("tables", Ok(rows)) => state.tables.push(row(std::iter::once(("table", name))
                 .chain(rows.iter().filter_map(|r| {
@@ -396,10 +364,11 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
                 .load_changed
                 .push(row(vec![("table", name), ("error", e)])),
             ("checks", Ok(rows)) => state.checks.extend(rows.iter().map(|r| {
-                row(vec![
-                    ("check", name.clone()),
-                    ("rows_found", got(r, "value")),
-                ])
+                let result = match got(r, "error") {
+                    serde_json::Value::Null => ("rows_found", got(r, "value")),
+                    error => ("error", error),
+                };
+                row(vec![("check", got(r, "name")), result])
             })),
             ("checks", Err(e)) => state.checks.push(row(vec![("check", name), ("error", e)])),
             ("rules_violated", Ok(rows)) => state.rules_violated.extend(rows.iter().map(|r| {
@@ -426,7 +395,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
         }
         note(t, &f.run);
     }
-    model::checked(s, &checked)?;
     // what the server could not do, for the sources and contracts it worked on after this call
     let mut failed = Vec::new();
     for read in s.read::<Run>(sql!("answer/failed"), &[])? {
@@ -436,7 +404,6 @@ fn after(s: &Session, since: i64, mark: &Mark) -> Result<(State, Vec<Row>), Erro
 }
 
 fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
-    let start = std::time::Instant::now();
     let before = s.one::<Snapshot>(sql!("tx/snapshot"), &[])?.snapshot;
     let done = or_rolled_back(s, transact(s, c));
     // a call that changed nothing commits no snapshot
@@ -455,7 +422,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             return Err(stopped);
         }
     };
-    let ms_call = start.elapsed().as_secs_f64() * 1000.0;
     // from here the call is committed, whatever becomes of the server's work after it: that is answered as
     // what could not be done
     let (state, failed) = if now == before {
@@ -473,7 +439,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             (State::default(), vec![failed.collect()])
         })
     };
-    let ms_after = start.elapsed().as_secs_f64() * 1000.0 - ms_call;
     Ok(Answer {
         snapshot_id: (now != before).then_some(now),
         rows_changed: rows
@@ -489,7 +454,6 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
             .collect(),
         state_after_call: state,
         failed_after_call: failed,
-        ms: (ms_call, ms_after),
     })
 }
 
@@ -511,7 +475,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     let mut refused = Vec::new();
     // a delivery is taken whole: where one table of a source or an output is refused, none of its tables moves
     let one_delivery = |a: &Step, b: &Step| a.schema_name == b.schema_name;
-    let mut wrote = each_or_its_refusal(s, &builds, &mut refused, &one_delivery, &|build| {
+    let mut wrote = run_batch(s, &builds, &mut refused, &one_delivery, &|build| {
         // what the view delivers is read first: the statements after it depend on its columns
         s.set("delivered", &build.run.as_str())?;
         generated(s, sql!("plan/build_in"))?;
@@ -522,9 +486,9 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         Ok(rows)
     })?;
     // a table that came is in the model before its row view is written
-    model::sync(s, &mark.model)?;
+    model::sync(s)?;
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
-    wrote += each_or_its_refusal(s, &views, &mut refused, &|_, _| false, &|view| {
+    wrote += run_batch(s, &views, &mut refused, &|_, _| false, &|view| {
         s.run(&view.run, &[])
     })?;
     // a row view is tried whenever its text is not the one its rules give: refused before and not now, it is over
@@ -551,7 +515,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
         .collect();
     store_outcomes(s, "Record failed loads and row views", &refused)?;
     if !builds.is_empty() || !views.is_empty() {
-        model::sync(s, &mark.model)?;
+        model::sync(s)?;
         s.set("planned", &false)?;
         s.script(sql!("plan/touched"))?;
     }
@@ -565,47 +529,58 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// Steps of the server, in their order: the rows they wrote. They are one transaction. The engine's error ends it,
-/// so where it refuses a step, those before it run once more and are committed without it, and the work goes on
-/// after it: a step runs twice at most. `together` says which steps stand or fall with one another: with the
-/// refused step go those, before it and after it, and none of them is committed. What was refused is added to
-/// `refused`, with the engine's words or with the step that took it along.
-fn each_or_its_refusal<'a>(
+/// Steps of the server, in their order: the rows they wrote. They are one transaction. Where the engine refuses a
+/// step, the transaction is rolled back, and the steps that are left run again from the first one without the
+/// refused step and without those that stand or fall with it (`together`): nothing of a refused delivery is
+/// committed. What was refused is added to `refused`, with the engine's words or with the step that took it along.
+fn run_batch<'a>(
     s: &Session,
     steps: &'a [Step],
     refused: &mut Vec<(&'a Step, String)>,
     together: &dyn Fn(&Step, &Step) -> bool,
     run: &dyn Fn(&Step) -> Result<usize, Error>,
 ) -> Result<usize, Error> {
-    let mut wrote = 0;
-    let mut rest: Vec<&Step> = steps.iter().collect();
-    while !rest.is_empty() {
-        let (rows, stopped) = up_to_a_refusal(s, &rest, together, run)?;
-        wrote += rows;
-        let Some((at, e)) = stopped else { break };
-        let stopped = rest[at];
+    let mut pending: Vec<_> = steps.iter().collect();
+    while !pending.is_empty() {
+        begin(s, "server", "Load tables and write row views", "")?;
+        let mut wrote = 0;
+        let mut failure = None;
+        for (index, &step) in pending.iter().enumerate() {
+            let t = std::time::Instant::now();
+            let result = run(step);
+            note(
+                t,
+                &format!("{} {}.{}", step.kind, step.schema_name, step.object_name),
+            );
+            match result {
+                Ok(n) => wrote += n,
+                Err(e) if e.code == Code::Statement => {
+                    failure = Some((index, e));
+                    break;
+                }
+                Err(e) => return or_rolled_back(s, Err(e)),
+            }
+        }
+        let Some((index, e)) = failure else {
+            s.run("COMMIT", &[])?;
+            return Ok(wrote);
+        };
+        let _ = s.run("ROLLBACK", &[]);
+        let failed = pending.remove(index);
         refused.push((
-            stopped,
+            failed,
             format!("{}: {}", e.engine.unwrap_or_default(), e.message),
         ));
-        for (_, with) in rest
-            .iter()
-            .enumerate()
-            .filter(|(i, step)| *i != at && together(step, stopped))
-        {
-            refused.push((
-                with,
-                "Not loaded: the load of another table of this delivery failed. A delivery is loaded as a unit."
-                    .to_string(),
-            ));
-        }
-        rest = rest[at + 1..]
-            .iter()
-            .filter(|step| !together(step, stopped))
-            .copied()
-            .collect();
+        pending.retain(|&step| {
+            if !together(step, failed) {
+                return true;
+            }
+            let why = "Not loaded: the load of another table of this delivery failed. A delivery is loaded as a unit.";
+            refused.push((step, why.to_string()));
+            false
+        });
     }
-    Ok(wrote)
+    Ok(0)
 }
 
 /// Outcomes of steps, stored in one commit: the engine's words where it refused one, no error where an earlier
@@ -630,58 +605,6 @@ fn store_outcomes(
     s.run("COMMIT", &[]).map(|_| ())
 }
 
-/// The steps up to the first one the engine refuses, committed without those that go with it: the rows they wrote,
-/// and which was refused, why.
-fn up_to_a_refusal(
-    s: &Session,
-    steps: &[&Step],
-    together: &dyn Fn(&Step, &Step) -> bool,
-    run: &dyn Fn(&Step) -> Result<usize, Error>,
-) -> Result<(usize, Option<(usize, Error)>), Error> {
-    let mut stopped: Option<(usize, Error)> = None;
-    loop {
-        let before = stopped.as_ref().map_or(steps.len(), |(at, _)| *at);
-        let left: Vec<(usize, &Step)> = steps[..before]
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, step)| {
-                stopped
-                    .as_ref()
-                    .is_none_or(|(at, _)| !together(step, steps[*at]))
-            })
-            .collect();
-        if left.is_empty() {
-            return Ok((0, stopped));
-        }
-        begin(s, "server", "Load tables and write row views", "")?;
-        let mut wrote = 0;
-        let mut refusal = None;
-        for (at, step) in left {
-            let t = std::time::Instant::now();
-            let ran = run(step);
-            note(
-                t,
-                &format!("{} {}.{}", step.kind, step.schema_name, step.object_name),
-            );
-            match ran {
-                Ok(rows) => wrote += rows,
-                Err(e) if e.code == Code::Statement => {
-                    refusal = Some((at, e));
-                    break;
-                }
-                Err(e) => return or_rolled_back(s, Err(e)),
-            }
-        }
-        if refusal.is_none() {
-            s.run("COMMIT", &[])?;
-            return Ok((wrote, stopped));
-        }
-        let _ = s.run("ROLLBACK", &[]);
-        stopped = refusal;
-    }
-}
-
 /// A step, logged with its time.
 fn note(start: std::time::Instant, what: &str) {
     let step = what.lines().next().unwrap_or("");
@@ -690,7 +613,7 @@ fn note(start: std::time::Instant, what: &str) {
 
 /// A writing call: the caller's statements in one transaction with who and why, the server's work after
 /// it, and the answer.
-pub fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
+fn call(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
     let start = std::time::Instant::now();
     let done = writing(s, c, mark);
     let snapshot_id = done.as_ref().ok().and_then(|a| a.snapshot_id);
@@ -763,7 +686,7 @@ impl Lake {
     pub fn open(init: &str, limits: Limits) -> Result<Lake, Error> {
         let mark = std::sync::Arc::new(Mark::new(1000));
         Ok(Lake {
-            db: open(init, limits, &mark)?,
+            db: open(init, limits)?,
             mark,
             calls: 0.into(),
         })

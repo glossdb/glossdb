@@ -20,10 +20,6 @@ CREATE TABLE gloss_model.column (thing STRUCT(schema_name VARCHAR, part VARCHAR,
 -- `in_column` says why.
 CREATE TABLE gloss_model.column_edge (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR, basis VARCHAR,
                                       needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), in_column VARCHAR);
--- The result of the latest run of each check by the server: the rows it found or the DuckDB error, and the snapshot it
--- read. The server runs every check when the lake is opened, and afterwards when the rows a check reads change or the
--- check is defined (answer/state.sql). Nothing of it is stored in the lake.
-CREATE TABLE gloss_model.check_result (schema_name VARCHAR, object_name VARCHAR, rows_found BIGINT, error VARCHAR, snapshot_id BIGINT);
 -- per view the engine no longer accepts: the columns its text names that a table no longer has
 CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR);

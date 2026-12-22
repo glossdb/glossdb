@@ -1,6 +1,6 @@
 -- Generates the statements that bring one due table up to date from what its view delivered. A column that is new
 -- is added. Then, by what a delivery is:
--- `full`: the delivery is the table. The rows that stand beyond what the delivery holds of them go, the delivery's rows
+-- `full`: the delivery is the table, so it has every column the table has. The rows that stand beyond what the delivery holds of them go, the delivery's rows
 -- beyond what stands come: whole rows are compared, a row that is there twice counts twice, and no key is read. A key
 -- that repeats is a rule the row view marks, not something that stops a load.
 -- `patch`: the rows are merged by the table's key. Without a key, or where the delivery repeats it, a patch cannot say
@@ -23,13 +23,17 @@ WITH b AS (
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c
           WHERE c.database_name = 'temp' AND c.table_name = d.delivered
             AND EXISTS (FROM gloss.columns n WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target AND n.column_name = c.column_name)) AS shared,
+         -- the table's columns the delivery does not have
+         (SELECT list(n.column_name ORDER BY n.column_order) FROM gloss.columns n
+          WHERE n.kind = 'table' AND [n.schema_name, n.part, n.object_name] = d.target
+            AND NOT EXISTS (FROM duckdb_columns() c WHERE c.database_name = 'temp' AND c.table_name = d.delivered AND lower(c.column_name) = lower(n.column_name))) AS missing,
          -- every column of the delivery, and the delivery with each in the type its column of the table has
          (SELECT list(c.column_name ORDER BY c.column_index) FROM duckdb_columns() c WHERE c.database_name = 'temp' AND c.table_name = d.delivered) AS every,
          (SELECT '(SELECT ' || string_agg('cast_to_type(s.' || gloss._lib.ident(c.column_name) || ', t.' || gloss._lib.ident(c.column_name) || ') AS ' || gloss._lib.ident(c.column_name), ', ' ORDER BY c.column_index)
                  || ' FROM ' || d.delivered || ' s LEFT JOIN (FROM ' || gloss._lib.sql_name(d.target[1], d.target[2], d.target[3]) || ' LIMIT 1) t ON true)'
           FROM duckdb_columns() c WHERE c.database_name = 'temp' AND c.table_name = d.delivered) AS typed
   FROM _gloss_build d WHERE d.delivered = getvariable('delivered'))
-SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_concat(
+SELECT unnest(list_filter(list_concat(
   -- a source's table takes a column its delivery brings for the first time
   CASE WHEN there THEN list_transform(coalesce(added, []), lambda a: 'ALTER TABLE ' || t || ' ' || a) ELSE [] END, [
   -- A value that does not fit its column stops the load and leaves the table: the engine would round it into the
@@ -41,6 +45,12 @@ SELECT 'build' AS kind, schema_name, part, object_name, unnest(list_filter(list_
        || ' FROM (SELECT 1 FROM ' || delivered || ' s LEFT JOIN (FROM ' || t || ' LIMIT 1) t ON true WHERE '
        || list_transform(shared, lambda c: 'TRY(cast_to_type(s.' || gloss._lib.ident(c) || ', t.' || gloss._lib.ident(c) || ')) IS DISTINCT FROM s.' || gloss._lib.ident(c)).list_aggr('string_agg', ' OR ')
        || ' LIMIT 1)' END,
+  -- A `full` delivery is the whole table. Without a column the table has, the rows that stay would keep that
+  -- column's values of the delivery before, and nothing would say so: that stops the load and leaves the table.
+  CASE WHEN there AND delivery = 'full' AND len(missing) > 0 THEN
+       'SELECT error(' || gloss._lib.lit('The delivery has no column ' || list_transform(missing, lambda c: gloss._lib.ident(c)).list_aggr('string_agg', ', ')
+            || ', which ' || t || ' has. A full delivery replaces the table: the table is unchanged. If the column is no longer delivered, select NULL for it in '
+            || v || ' or drop it from the table, and load again.') || ')' END,
   -- DuckDB documents that MERGE refuses to change one row twice; the DuckLake build pinned here (08089b16dc on
   -- 2.0.1) lets one delivered row win instead. Until the pin refuses it again, this statement does: two rows of a
   -- patch cannot both stand for one row.

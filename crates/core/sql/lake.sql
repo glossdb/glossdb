@@ -2,11 +2,9 @@
 -- `gloss` holds what an agent or a person calls. `gloss._lib` holds what our own statements and the row views call.
 CREATE SCHEMA gloss._lib;
 CREATE MACRO gloss._lib.ident(x) AS '"' || replace(x, '"', '""') || '"';
--- A name of two parts as one text, a part quoted where it holds a dot or a quote; and the parts of such a text.
+-- A name of two parts as one text, a part quoted where it holds a dot or a quote.
 CREATE MACRO gloss._lib.name(s, o) AS concat_ws('.', CASE WHEN regexp_full_match(s, '[^."]+') THEN s ELSE gloss._lib.ident(s) END,
                                                       CASE WHEN regexp_full_match(o, '[^."]+') THEN o ELSE gloss._lib.ident(o) END);
-CREATE MACRO gloss._lib.name_parts(t) AS list_transform(regexp_extract_all(t, '"(?:[^"]|"")*"|[^."]+'),
-                                                        lambda p: CASE WHEN p[1] = '"' THEN replace(p[2:-2], '""', '"') ELSE p END);
 CREATE MACRO gloss._lib.sql_name(s, p, o) AS
   concat_ws('.', gloss._lib.ident(s), CASE WHEN p <> '' THEN gloss._lib.ident(p) END, gloss._lib.ident(o));
 CREATE MACRO gloss._lib.lit(x) AS '''' || replace(x, '''', '''''') || '''';

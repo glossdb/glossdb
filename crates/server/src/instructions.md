@@ -16,7 +16,7 @@ load a later delivery, `skill://review/SKILL.md` to review a schema.
 - An **output contract** exposes the cleaned or aggregated data that a consumer requested. An output is a top-level
   schema of views on sources. Its owner is that consumer.
 
-`FROM gloss.contract('<schema>')` returns the whole contract, one row per table, view and column:
+`FROM gloss.contract('<schema>')` returns the whole contract, one row per table, view and described column:
 
 - **Metadata**: the meaning of each table, view and column, such as description, grain, primary key, role, unit,
   codes and derivation. It is JSON in the comment of the object. `gloss.vocabulary` lists the properties.
@@ -47,9 +47,9 @@ consumer must be able to use the schema correctly from its contract alone.
 ## Loading a later delivery
 
 `INSERT INTO <source>._gloss.load` loads the new files. The result reports per table the rows added, removed and
-changed, and the rules and checks that fail now. `gloss.load_change` compares the delivery with the previous snapshot
-column by column. A change that contradicts a term of the contract is a question to the owner. A change that no rule
-or check would detect in the next delivery needs a new check.
+changed, and the rules and checks that fail now. The `query` of a table, in the result and in the contract, compares
+its delivery with the table before it column by column. A change that contradicts a term of the contract is a
+question to the owner. A change that no rule or check would detect in the next delivery needs a new check.
 
 ## Decisions of the owner
 

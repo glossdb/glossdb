@@ -3,11 +3,13 @@
 //! each view it reaches is read here, on connections beside the call's, side by side: its columns from the engine, and
 //! its lineage from the engine's plan of its text over the stand-ins (`gloss_shape`, `model/open.sql`).
 
-use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use glossdb_engine::{Code, Error, Session};
+use glossdb_engine::{Asked, Code, Error, Found, Session};
+use moka::policy::EvictionPolicy;
+use moka::sync::Cache;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -19,53 +21,76 @@ struct Moved {
     at: i64,
 }
 
-/// The result of one run of a check by the server: the rows it found, or the DuckDB error.
-#[derive(Serialize)]
-pub struct Checked {
-    pub schema_name: String,
-    pub object_name: String,
-    pub rows_found: Option<i64>,
-    pub error: Option<String>,
+/// A name as SQL takes it.
+fn ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// Keeps the results of the checks the server ran, each in place of its earlier result. They are in the model and
-/// not in the lake: a read of the contract or of `gloss.checks` returns them without running a check.
-pub fn checked(s: &Session, results: &[Checked]) -> Result<(), Error> {
-    if results.is_empty() {
-        return Ok(());
-    }
-    s.set("checked", &json!(results).to_string().as_str())?;
-    s.run("BEGIN", &[])?;
-    or_rolled_back(s, s.script(sql!("model/checked")))?;
-    s.run("COMMIT", &[]).map(|_| ())
-}
+/// How many results of checks are kept: beyond it the least recently read ones go.
+const KEPT: u64 = 10_000;
 
-/// Runs every check of the lake and keeps its result: when the lake is opened, because the model starts empty.
-pub fn check_all(s: &Session) -> Result<(), Error> {
+/// Serves the result of a check to SQL: `gloss_check(schema, check, snapshot_id)`, which `gloss.checks` and
+/// `gloss.contract` call. A check read at a snapshot reads its definition and its rows as of that snapshot, so its
+/// result does not change and is kept under the check and the snapshot, in memory and not in the lake. Nothing
+/// is invalidated: a new snapshot is a new key. The checks of a batch that have no result yet run side by side.
+/// `deadline`: that of a call. A check that is stopped then has no result; what ran until then is kept for the
+/// next read.
+pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {
     #[derive(Deserialize)]
-    struct Check {
-        schema_name: String,
-        object_name: String,
-        run: String,
-    }
-    #[derive(Deserialize)]
-    struct Found {
+    struct Counted {
         value: i64,
     }
-    let t = std::time::Instant::now();
-    let checks = s.read::<Check>(sql!("model/checks"), &[])?;
-    let results = side_by_side(s, "lake", &checks, |s, c| {
-        let found = s.one::<Found>(&c.run, &[]);
-        Ok(Checked {
-            schema_name: c.schema_name.clone(),
-            object_name: c.object_name.clone(),
-            rows_found: found.as_ref().ok().map(|f| f.value),
-            error: found.err().map(|e| e.message),
-        })
-    })?;
-    checked(s, &results)?;
-    note(t, "-- every check, run once");
-    Ok(())
+    let kept: Cache<Asked, Found> = Cache::builder()
+        .max_capacity(KEPT)
+        .eviction_policy(EvictionPolicy::lru())
+        .build();
+    s.function("gloss_check", deadline, move |beside, asked| {
+        let due: Vec<&Asked> = (asked.iter().collect::<HashSet<_>>().into_iter())
+            .filter(|a| !kept.contains_key(*a))
+            .collect();
+        let mut found: HashMap<&Asked, Found> = HashMap::new();
+        if !due.is_empty() {
+            let ran = side_by_side(&beside()?, "lake", &due, |s, a| {
+                let run = format!(
+                    "SELECT count(*) AS value FROM {}.\"_checks\".{} AT (VERSION => {})",
+                    ident(&a.schema_name),
+                    ident(&a.check_name),
+                    a.snapshot_id
+                );
+                Ok(s.one::<Counted>(&run, &[]))
+            })?;
+            let mut stopped = None;
+            for (a, counted) in due.into_iter().zip(ran) {
+                match counted {
+                    // stopped is not a result of the check: the read fails, and the next one runs the check again
+                    Err(e) if e.code == Code::Busy => stopped = Some(e),
+                    counted => {
+                        let result = Found {
+                            rows_found: counted.as_ref().ok().map(|c| c.value),
+                            error: counted.err().map(|e| e.message),
+                        };
+                        kept.insert(a.clone(), result.clone());
+                        found.insert(a, result);
+                    }
+                }
+            }
+            if let Some(stopped) = stopped {
+                return Err(stopped);
+            }
+        }
+        Ok(asked
+            .iter()
+            .map(|a| {
+                let none = || Found {
+                    rows_found: None,
+                    error: None,
+                };
+                (found.get(a).cloned())
+                    .or_else(|| kept.get(a))
+                    .unwrap_or_else(none)
+            })
+            .collect())
+    })
 }
 
 /// A table, view or macro whose definition may have changed, by its place in the list `model_again`.
@@ -110,8 +135,7 @@ struct Edge {
 /// which fills it, and after each commit of a writing call, before the server reads on. The engine lets one transaction
 /// write one database: the model is written in one of its own, which a reader sees whole or not at all; the
 /// stand-ins are the server's alone. A lake changed from outside this process is not looked for.
-pub fn sync(s: &Session, one_at_a_time: &Mutex<()>) -> Result<(), Error> {
-    let _held = one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
+pub fn sync(s: &Session) -> Result<(), Error> {
     let Some(moved) = s.read::<Moved>(sql!("model/moved"), &[])?.pop() else {
         return Ok(());
     };
@@ -215,7 +239,7 @@ fn side_by_side<I: Sync, O: Send>(
     let failed = |why: &str| {
         Error::new(
             Code::Internal,
-            format!("A thread that reads view definitions failed: {why}"),
+            format!("A thread that works beside the call failed: {why}"),
         )
     };
     let mut done = std::thread::scope(|scope| {
@@ -258,7 +282,7 @@ fn stand_in(s: &Session, thing: &&Thing) -> Result<Option<Vec<Column>>, Error> {
         .collect();
     let list: Vec<_> = columns
         .iter()
-        .map(|Column(name, kind)| format!("\"{}\" {kind}", name.replace('"', "\"\"")))
+        .map(|Column(name, kind)| format!("{} {kind}", ident(name)))
         .collect();
     s.run(
         &format!("CREATE TABLE gloss_shape.{name} ({})", list.join(", ")),

@@ -1,5 +1,5 @@
 //! The process: one DuckDB instance on the lake, a connection per call on
-//! tokio's blocking pool, one write permit and N read permits with a bounded
+//! tokio's blocking pool, one write at a time beside N reads, each with a bounded
 //! wait, and one place that ends a call (deadline, caller gone, shutdown).
 //! Reads are typed: a row becomes a struct by column name, or an error.
 
@@ -16,14 +16,13 @@ use serde::de::DeserializeOwned;
 use serde::ser::{Error as _, Serialize, Serializer};
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod error;
 pub mod start;
 
-pub use duckdb_neo::QueryParameter as Parameter;
 pub use duckdb_neo::query_result::StatementType;
 pub use error::{Code, Error};
 use start::text;
@@ -32,14 +31,33 @@ pub use tokio_util::sync::CancellationToken as Caller;
 pub type Row = Map<String, Value>;
 pub type Params<'a> = &'a [&'a dyn QueryParameter];
 
+/// A check at a snapshot of the lake: what a compiled function is asked for ([`Session::function`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Asked {
+    pub schema_name: String,
+    pub check_name: String,
+    pub snapshot_id: i64,
+}
+
+/// What a check found at a snapshot: the number of its rows, or the engine's error.
+#[derive(Clone, Debug, duckdb_neo::AsDuckDB)]
+#[duckdb(writer)]
+pub struct Found {
+    pub rows_found: Option<i64>,
+    pub error: Option<String>,
+}
+
 /// One connection, for one call.
 pub struct Session {
     base: Arc<Base>,
     conn: Connection,
     stop: CancellationToken,
-    /// The statements this connection ran.
-    pub statements: std::cell::Cell<u32>,
+    /// Of a connection that works for a compiled function: where it and each connection beside it can be
+    /// interrupted, because the engine does not stop them with the statement that called the function.
+    watched: Option<Watched>,
 }
+
+type Watched = Arc<std::sync::Mutex<Vec<InterruptHandle>>>;
 
 /// A result's column names, each once, as the engine itself names them where a query is read as a table: a name
 /// the result has again gets behind it how many came before (`k`, `k_1`, `K_2`), so that a row keeps every column.
@@ -148,12 +166,107 @@ fn unwritten(e: serde_json::Error) -> Error {
 impl Session {
     /// A connection beside this one, with transactions of its own. It starts nothing more once this call is stopped.
     pub fn beside(&self) -> Result<Session, Error> {
+        let conn = self.base.instance.connect()?;
+        if let Some(watched) = &self.watched {
+            watched
+                .lock()
+                .map_err(|_| Error::new(Code::Internal, "A stopped call left a lock.".to_string()))?
+                .push(conn.interrupt_handle());
+        }
         Ok(Session {
-            conn: self.base.instance.connect()?,
+            conn,
             base: Arc::clone(&self.base),
             stop: self.stop.clone(),
-            statements: std::cell::Cell::new(0),
+            watched: self.watched.clone(),
         })
+    }
+
+    /// Compiles a function into the engine, for what SQL cannot do: SQL calls `name(schema, check, snapshot_id)`
+    /// and gets what `work` found for each row of a batch. `work` gets the rows of the batch and a way to a
+    /// connection of its own: the statement that called the function still runs on its connection. The engine
+    /// cannot stop that work with the statement, so it is stopped `deadline` after the function was called.
+    pub fn function(
+        &self,
+        name: &str,
+        deadline: Duration,
+        work: impl Fn(&dyn Fn() -> Result<Session, Error>, &[Asked]) -> Result<Vec<Found>, Error>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), Error> {
+        use duckdb_neo::DuckDBType;
+        use duckdb_neo::scalar::MicroScalar;
+        use duckdb_neo::signature::{FunctionParameter, SignatureBuilder};
+        use duckdb_neo::vector::RowWriter;
+        // the instance holds the function: a strong reference to the instance from it would keep both for ever
+        let base = Arc::downgrade(&self.base);
+        let signature = SignatureBuilder::new()
+            .param(FunctionParameter::new::<String>("schema_name"))
+            .param(FunctionParameter::new::<String>("check_name"))
+            .param(FunctionParameter::new::<i64>("snapshot_id"))
+            .return_type(Found::logical_type(&self.conn)?);
+        let function =
+            move |_: &duckdb_neo::connection::Context,
+                  input: &mut duckdb_neo::data_chunk::VectorCollection,
+                  mut output: duckdb_neo::vector::Vector<'_, Found>| {
+                let asked: Vec<Asked> = {
+                    let schemas = input.get_vector_at::<String>(0)?;
+                    let checks = input.get_vector_at::<String>(1)?;
+                    let snapshots = input.get_vector_at::<i64>(2)?;
+                    (schemas.row_reader()?.iter())
+                        .zip(checks.row_reader()?.iter())
+                        .zip(snapshots.row_reader()?.iter())
+                        .map(|((schema, check), snapshot)| Asked {
+                            schema_name: schema.unwrap_or_default().to_string(),
+                            check_name: check.unwrap_or_default().to_string(),
+                            snapshot_id: snapshot.copied().unwrap_or_default(),
+                        })
+                        .collect()
+                };
+                let stop = CancellationToken::new();
+                let watched = Watched::default();
+                let beside = || {
+                    let base = base.upgrade().ok_or_else(|| {
+                        Error::new(Code::Internal, "The lake is closed.".to_string())
+                    })?;
+                    let first = Session {
+                        conn: base.instance.connect()?,
+                        base,
+                        stop: stop.clone(),
+                        watched: Some(Arc::clone(&watched)),
+                    };
+                    // registered like the connections beside it
+                    first.beside()
+                };
+                let found = std::thread::scope(|scope| {
+                    let (done, wait) = std::sync::mpsc::channel::<()>();
+                    let (stop, watched) = (&stop, &watched);
+                    scope.spawn(move || {
+                        if wait
+                            .recv_timeout(deadline)
+                            .is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Timeout)
+                        {
+                            stop.cancel();
+                            for running in watched.lock().iter().flat_map(|w| w.iter()) {
+                                let _ = running.interrupt();
+                            }
+                        }
+                    });
+                    let found = work(&beside, &asked);
+                    drop(done);
+                    found
+                })
+                // not as an internal error: the engine takes one as fatal and closes the database
+                .map_err(|e| duckdb_neo::Error::invalid_input(e.message))?;
+                output.set_size(asked.len())?;
+                let mut writer = output.row_writer()?;
+                for (row, found) in found.iter().enumerate() {
+                    writer.set(row, found)?;
+                }
+                Ok(())
+            };
+        MicroScalar::with_signature(name, signature, function).register(&self.conn)?;
+        Ok(())
     }
 
     fn query(
@@ -165,7 +278,6 @@ impl Session {
         if self.stop.is_cancelled() {
             return Err(Error::new(Code::Busy, "The call was cancelled."));
         }
-        self.statements.set(self.statements.get() + 1);
         let params = if params.is_empty() {
             Parameters::None
         } else {
@@ -296,7 +408,7 @@ pub struct Own<'a> {
     pub schema: &'a str,
     pub fill: &'a dyn Fn(&Session) -> Result<(), Error>,
     /// Run each time the lake is opened: what the server keeps in memory beside the lake.
-    pub memory: &'a str,
+    pub memory: &'a dyn Fn(&Session) -> Result<(), Error>,
     /// Run last each time the lake is opened, the own schema being there: fills what is kept in memory.
     pub ready: &'a dyn Fn(&Session) -> Result<(), Error>,
 }
@@ -314,8 +426,7 @@ pub struct Db {
     pub limits: Limits,
     pub shutdown: CancellationToken,
     tasks: TaskTracker,
-    /// Told after every commit of this process: what wakes the loop that brings contracts up to date.
-    pub committed: Arc<Notify>,
+    writer: Arc<Semaphore>,
 }
 
 /// Stops a call from outside its thread: no further statement starts, a running one is interrupted.
@@ -343,11 +454,11 @@ impl Db {
             conn: base.instance.connect()?,
             base: Arc::clone(&base),
             stop: CancellationToken::new(),
-            statements: std::cell::Cell::new(0),
+            watched: None,
         };
         session.script(init)?;
         session.run("USE lake", &[])?;
-        session.script(own.memory)?;
+        (own.memory)(&session)?;
         // the files fill the schema in one transaction: a schema without a table is a start that stopped before it
         let there = session.rows(
             "SELECT 1 FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = $1 LIMIT 1",
@@ -379,7 +490,7 @@ impl Db {
             limits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
-            committed: Arc::new(Notify::new()),
+            writer: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -393,19 +504,25 @@ impl Db {
         pieces.collect()
     }
 
-    /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran.
-    async fn turn(&self) -> Result<OwnedSemaphorePermit, Error> {
-        if self.shutdown.is_cancelled() {
-            return Err(Error::new(Code::Busy, "The server is shutting down."));
-        }
-        match tokio::time::timeout(
-            self.limits.wait,
-            Arc::clone(&self.connections).acquire_owned(),
-        )
-        .await
-        {
-            Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err(Error::new(Code::Busy, "The server is shutting down.")),
+    /// A connection of the pool, or `busy` when none came free within the wait. Nothing ran. A write also takes the
+    /// one write permit first: a write reads the snapshots before and after its own commit, and no other write may
+    /// commit between them.
+    async fn turn(
+        &self,
+        write: bool,
+    ) -> Result<(Option<OwnedSemaphorePermit>, OwnedSemaphorePermit), Error> {
+        let admit = async {
+            let writer = if write {
+                Some(self.writer.clone().acquire_owned().await?)
+            } else {
+                None
+            };
+            let slot = self.connections.clone().acquire_owned().await?;
+            Ok::<_, tokio::sync::AcquireError>((writer, slot))
+        };
+        match tokio::time::timeout(self.limits.wait, admit).await {
+            Ok(Ok(permits)) if !self.shutdown.is_cancelled() => Ok(permits),
+            Ok(_) => Err(Error::new(Code::Busy, "The server is shutting down.")),
             Err(_) => Err(Error::new(
                 Code::Busy,
                 "No connection became available within the wait time. Send the call again.",
@@ -416,7 +533,7 @@ impl Db {
     /// The one place a call meets the engine, and the one place it is ended.
     async fn run<R, F>(
         &self,
-        permit: OwnedSemaphorePermit,
+        permit: (Option<OwnedSemaphorePermit>, OwnedSemaphorePermit),
         caller: CancellationToken,
         work: F,
     ) -> Result<R, Error>
@@ -430,7 +547,7 @@ impl Db {
             base: Arc::clone(&self.base),
             conn,
             stop: stop.0.clone(),
-            statements: std::cell::Cell::new(0),
+            watched: None,
         };
         // the permit is held as long as the connection works, whoever waits for it
         let mut job = tokio::task::spawn_blocking(move || {
@@ -458,7 +575,7 @@ impl Db {
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn().await?;
+        let permit = self.turn(false).await?;
         self.tasks
             .track_future(self.run(permit, caller, work))
             .await
@@ -470,21 +587,20 @@ impl Db {
         R: Send + 'static,
         F: FnOnce(&Session) -> Result<R, Error> + Send + 'static,
     {
-        let permit = self.turn().await?;
+        let permit = self.turn(true).await?;
         let db = self.clone();
         let task = self
             .tasks
             .spawn(async move { db.run(permit, CancellationToken::new(), work).await });
-        let done = task
-            .await
-            .map_err(|e| Error::new(Code::Internal, e.to_string()))?;
-        self.committed.notify_one();
-        done
+        task.await
+            .map_err(|e| Error::new(Code::Internal, e.to_string()))?
     }
 
     /// Take on no further call, stop those that run, and wait for them.
     pub async fn close(&self) {
         self.shutdown.cancel();
+        self.writer.close();
+        self.connections.close();
         self.tasks.close();
         self.tasks.wait().await;
     }

@@ -138,7 +138,8 @@ impl LakeMcp {
                                 unreadable.join("\n")
                             ))])
                         }
-                        _ => {
+                        Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+                        Ok(_) => {
                             // no structured part: a client hands its model that in place of the
                             // text, and the card takes the schema from the call's arguments
                             CallToolResult::success(vec![ContentBlock::text(format!(

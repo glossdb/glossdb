@@ -135,5 +135,10 @@ Write SQL as several simple set-based statements, not as one statement that does
   reference it by name.
 - On macOS, `CREATE VIEW` with a sum of about 900 terms crashes the process: DuckLake recurses on a thread with a
   512 KiB stack.
+- A function compiled into the server (`Session::function`) runs inside the statement that calls it. A query it
+  runs on another connection is not interrupted with that statement. An internal error returned from it makes
+  DuckDB invalidate the database for every connection: return an ordinary error.
+- A table function, `AT (VERSION => n)` and `query()` do not accept a subquery as an argument; a scalar function
+  does.
 - Not supported: user-defined types, primary and foreign keys, `CHECK` constraints, roles, triggers,
   materialized views.

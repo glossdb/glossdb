@@ -13,7 +13,7 @@ This page follows the design in `ARCHITECTURE.md`. It cites two sources of evide
 | Code | HTTP | Who receives it | Next action |
 |---|---|---|---|
 | `statement` | 422 | agent | Correct the statement using the message. The call committed nothing. The message is DuckDB's error message, except in three cases. A view reads a lake object without its schema: one fixed sentence follows DuckDB's message. A macro has the name of a DuckDB function: the message gives the name and the correction. A result is too large: the message says so, and says to paginate or to reduce the result. `engine_error_kind` is empty in the last two cases |
-| `busy` | 503 | client | Send the call again. No connection of the pool became available within the wait time, or the server is shutting down. No part of the call ran |
+| `busy` | 503 | client | Send the call again. No connection of the pool became available within the wait time, another write did not end within it, or the server is shutting down. No part of the call ran |
 | `deadline` | 504 | client, agent | Send less work in one call. The call committed nothing |
 | `internal` | 500 | operator | Read the log |
 | `gone` | log only | operator | None: the caller disconnected |
@@ -56,7 +56,7 @@ A reading call returns `results`: per statement, all its rows. A result that is 
 | a temporary table or view, a file read outside a load, a direct write to a table that the server loads | 35 | the statement runs (a temporary table: scenario 11; the other two were not run) |
 | a comment that is not JSON, or JSON in the wrong format | 36 | a comment in plain text is read as a description (scenario 17); a misspelt property and a value of the wrong type are reported in `state_after_call` of the same call (scenario 17) |
 | metadata that a person set, changed by an agent | 16 | the change is applied; the lake keeps both versions, each with its author and reason. Who may change it is a matter of access control, which is designed later |
-| a view, check or load that cannot run | 14 | reported in `state_after_call` (a dropped column: scenario 8) or in `failed_after_call` (a patch that contains a key more than once, a value that cannot be converted to the type of its column; every table of that delivery is listed, and none of them changed) |
+| a view, check or load that cannot run | 14 | reported in `state_after_call` (a dropped column: scenario 8) or in `failed_after_call` (a patch that contains a key more than once, a value that cannot be converted to the type of its column, a `full` delivery without a column of the table; every table of that delivery is listed, and none of them changed) |
 | a name that does not exist | 8 | DuckDB's error, with the code `statement` (scenarios 7 and 11) |
 | a call without a reason | 8 | open, see the decisions below |
 
@@ -80,11 +80,11 @@ message. No default value and no special case hides any of the following.
 3. A view that reads a dropped or renamed column fails for every reader. It is listed in `views_broken` of the call
    that dropped or renamed the column.
 4. A load that fails leaves the table unchanged and is listed in `failed_after_call`. The same applies when a
-   delivery no longer matches its table: a value cannot be converted to the type of its column, or the key names a
-   column that the table does not have (DuckDB's `Binder Error`). All failures after one call are stored in one
+   delivery no longer matches its table: a value cannot be converted to the type of its column, a `full` delivery has no column that the
+   table has, or the key names a column that the table does not have (DuckDB's `Binder Error`). All failures after one call are stored in one
    snapshot. A call is committed when its own transaction is committed. Work that the server could not complete
    afterwards, because of the deadline or a DuckDB error, is also listed in `failed_after_call`, with the kind
-   `after the call`. The next writing call detects that this work is still pending.
+   `after the call`. A later call does not repeat this work: request the load again, or state the rule again.
 5. DuckDB rejects a write in a reading call.
 6. One deliberate exception: a comment in plain text is read as a description. A comment is by nature a
    description. Without the exception, such a comment made every read of the metadata fail (observed in the spike
