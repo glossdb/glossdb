@@ -37,11 +37,6 @@ SET VARIABLE changed = (SELECT coalesce(list({'thing': thing, 'by_rows': by_rows
   SELECT e.thing, t.rows_changed, t.defined FROM _gloss_touched t JOIN gloss_model.reads e ON e.needs = t.thing
   WHERE t.part = '_gloss' AND t.object_name IN ('question', 'decision', 'remark', 'schema_comment')
   UNION ALL
-  -- A missing plan can hide a dependency. Reconsider that view on data changes without inventing
-  -- an edge to every table. Source loads still require the normal delivery event.
-  SELECT thing, true, false FROM gloss_model.issue WHERE state = 'unknown'
-    AND (EXISTS (FROM _gloss_touched WHERE rows_changed AND part <> '_gloss') OR EXISTS (FROM _gloss_loaded))
-  UNION ALL
   SELECT thing, false, true FROM gloss._lib.named WHERE end_snapshot > getvariable('since') AND schema_name <> 'gloss' AND part <> '_gloss'
   UNION ALL
   SELECT producer, true, false FROM gloss_model.target b LEFT JOIN _gloss_touched t ON t.thing = b.producer

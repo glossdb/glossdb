@@ -7,32 +7,30 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
-/// A scan can supply rows without reading a column. A quoted "*" is an ordinary column.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Port {
-    Rows,
-    Column(String),
+/// A scan can supply rows (None) without reading a column. Some("*") is a real column.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+struct Source {
+    needs: Vec<String>,
+    in_column: Option<String>,
 }
-pub type Source = (Vec<String>, Port);
 type Sources = BTreeSet<Source>;
 
 /// What a query gives: per output column what its value is made from, and what decides its rows.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Lineage {
-    pub columns: Vec<Sources>,
-    pub rows: Sources,
+    columns: Vec<Sources>,
+    rows: Sources,
 }
 
 /// Keep every recognized scan even if an operator above it cannot be followed column by column.
-pub struct Analysis {
-    pub scans: BTreeSet<Vec<String>>,
-    pub lineage: Result<Lineage, String>,
-}
-
-pub fn read(plan: &str) -> Result<Analysis, String> {
+pub fn read(
+    plan: &str,
+    width: usize,
+    scans: &mut BTreeSet<Vec<String>>,
+) -> Result<Lineage, String> {
     let mut text = serde_json::Deserializer::from_str(plan);
     // a sum of a few hundred terms is nested that deep; the stack is the caller's (model.rs)
     text.disable_recursion_limit();
@@ -41,18 +39,18 @@ pub fn read(plan: &str) -> Result<Analysis, String> {
     match answer.plans.first() {
         _ if answer.error => Err(answer.error_message),
         Some(top) => {
-            let mut scans = BTreeSet::new();
             let mut pending = vec![top];
             while let Some(op) = pending.pop() {
-                if let Some(name) = op.scan()? {
+                if let Ok(Some(name)) = op.scan() {
                     scans.insert(name.to_vec());
                 }
                 pending.extend(&op.children);
             }
-            Ok(Analysis {
-                scans,
-                lineage: follow(top, &HashMap::new()),
-            })
+            let lineage = follow(top, &HashMap::new())?;
+            if lineage.columns.len() != width {
+                return Err("the plan has a different number of columns than the view".into());
+            }
+            Ok(lineage)
         }
         None => Err("DuckDB returned no plan".into()),
     }
@@ -451,7 +449,10 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
         }
         return Ok(Lineage { columns, rows });
     };
-    rows.insert((table.to_vec(), Port::Rows));
+    rows.insert(Source {
+        needs: table.to_vec(),
+        in_column: None,
+    });
     let column = |i: &Index| {
         let at = usize::try_from(i.index).ok();
         let name = match (at.and_then(|at| op.names.get(at)), i.index) {
@@ -462,10 +463,10 @@ fn get(op: &Operator, under: &Below, mut rows: Sources) -> Result<Lineage, Strin
             (None, 0x8000_0000_0000_0000) => "filename",
             _ => return Err(format!("unknown scan column index {}", i.index)),
         };
-        Ok(Sources::from([(
-            table.to_vec(),
-            Port::Column(name.to_string()),
-        )]))
+        Ok(Sources::from([Source {
+            needs: table.to_vec(),
+            in_column: Some(name.to_string()),
+        }]))
     };
     Ok(Lineage {
         columns: kept(
@@ -587,9 +588,14 @@ mod tests {
             scan.to_string(),
             format!(r#"{{"type":"NEW","children":[{scan}]}}"#),
         ] {
-            let analysis = read(&format!(r#"{{"error":false,"plans":[{plan}]}}"#)).unwrap();
-            assert!(analysis.lineage.is_err());
-            assert!(analysis.scans.contains(&vec!["s".into(), "t".into()]));
+            let mut scans = BTreeSet::new();
+            let result = read(
+                &format!(r#"{{"error":false,"plans":[{plan}]}}"#),
+                1,
+                &mut scans,
+            );
+            assert!(result.is_err());
+            assert!(scans.contains(&vec!["s".into(), "t".into()]));
         }
     }
 }

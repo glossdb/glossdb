@@ -256,11 +256,7 @@ fn reading<T>(
     statements: &[Statement],
     mut run: impl FnMut(&str) -> Result<T, Error>,
 ) -> Result<Vec<T>, Error> {
-    let begin_read = || {
-        s.run("BEGIN TRANSACTION READ ONLY", &[])?;
-        or_rolled_back(s, model::ensure_current(s))
-    };
-    begin_read()?;
+    s.run("BEGIN TRANSACTION READ ONLY", &[])?;
     let mut results = Vec::new();
     for (i, statement) in statements.iter().enumerate() {
         match run(&statement.text) {
@@ -273,7 +269,7 @@ fn reading<T>(
         }
         // a caller that ended the transaction reads on in a new read-only one
         if statement.transaction {
-            begin_read()?;
+            s.run("BEGIN TRANSACTION READ ONLY", &[])?;
         }
     }
     s.run("ROLLBACK", &[])?;
@@ -473,7 +469,7 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     }
     s.script(sql!("plan/build"))?;
     let builds = s.read::<Step>(
-        "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY depth NULLS FIRST, delivered",
+        "SELECT 'build' AS kind, schema_name, part, object_name, delivered AS run FROM _gloss_build ORDER BY problem IS NULL, predecessors, delivered",
         &[],
     )?;
     let mut refused = Vec::new();
@@ -752,8 +748,8 @@ impl Lake {
 
 #[cfg(test)]
 #[tokio::test]
-async fn reads_wait_for_publication_of_a_changed_definition()
--> Result<(), Box<dyn std::error::Error>> {
+async fn reads_remain_available_before_model_publication() -> Result<(), Box<dyn std::error::Error>>
+{
     use glossdb_engine::{Caller, start};
     use std::time::Duration;
     let dir = tempfile::tempdir()?;
@@ -770,9 +766,10 @@ async fn reads_wait_for_publication_of_a_changed_definition()
     lake.db
         .write(|s| s.run("CREATE SCHEMA changed", &[]))
         .await?;
-    let query = "FROM gloss.columns";
-    assert!(matches!(lake.read(Caller::new(), query).await, Err(e) if e.code == Code::Busy));
+    // Also covers the gap persisting after a failed sync. Only the writer needs the model current.
+    lake.read(Caller::new(), "SELECT 1; COMMIT; FROM gloss.columns")
+        .await?;
     lake.db.write(model::sync).await?;
-    lake.read(Caller::new(), query).await?;
+    lake.read(Caller::new(), "FROM gloss.columns").await?;
     Ok(())
 }

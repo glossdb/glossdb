@@ -23,6 +23,7 @@ CREATE VIEW gloss.schemas AS SELECT * EXCLUDE (end_snapshot) FROM gloss._lib.sch
 -- for table macros and one for scalar macros, and finds a name in any case.
 CREATE MACRO gloss._lib.thing(s, p, o, k) AS
   {'schema_name': lower(s), 'part': lower(p), 'object_name': lower(o), 'kind': CASE WHEN k LIKE '% macro' THEN k ELSE 'table or view' END};
+CREATE MACRO gloss._lib.scan(n) AS gloss._lib.thing(n[1], IF(len(n) = 3, n[2], ''), n[-1], 'table');
 CREATE VIEW gloss._lib.named AS
 SELECT o.object_id, o.kind, o.schema_id, p.schema_name, p.part, o.object_name, gloss._lib.thing(p.schema_name, p.part, o.object_name, o.kind) AS thing, o.begin_snapshot, o.end_snapshot
 FROM (SELECT table_id AS object_id, 'table' AS kind, schema_id, table_name AS object_name, begin_snapshot, end_snapshot FROM __ducklake_metadata_lake.ducklake_table
@@ -59,11 +60,20 @@ ORDER BY schema_name, part, object_name, column_order;
 -- (`<schema>._build.<view>`). A table without a schema is a name inside the query or a file, and a function without one is
 -- the engine's: the door takes no view or macro that names something of the lake so.
 CREATE MACRO gloss._lib.names(query) AS TABLE
+-- A file scan can prevent plan serialization. Let DuckDB parse a literal query_table
+-- name as a table reference (including quoted dots). Never execute the string.
+WITH refs AS (
+  SELECT key, CASE WHEN key = 'function' AND lower(value->>'function_name') = 'query_table'
+              AND value->>'$.arguments[0].expression.literal.kind' = 'STRING'
+         THEN json_serialize_sql('FROM ' || (value->>'$.arguments[0].expression.literal.text'))->'$.statements[0].node.from_table'
+         ELSE value END AS value
+  FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT'
+    AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
 SELECT DISTINCT gloss._lib.thing(CASE WHEN c IN ('', 'lake') THEN s ELSE c END, CASE WHEN c IN ('', 'lake') THEN '' ELSE s END, n, k) AS thing
 FROM (SELECT coalesce(value->>'catalog_name', value->>'catalog', '') AS c, coalesce(value->>'schema_name', value->>'schema', '') AS s,
              coalesce(value->>'table_name', value->>'function_name') AS n,
              CASE WHEN value->>'type' = 'BASE_TABLE' THEN 'table' WHEN key = 'function' THEN 'table macro' ELSE 'scalar macro' END AS k
-      FROM json_tree(json_serialize_sql(query)::JSON) WHERE type = 'OBJECT' AND (value->>'type' = 'BASE_TABLE' OR value->>'class' = 'FUNCTION'))
+      FROM refs)
 WHERE s <> '';
 
 -- A macro or a string lookup may hide more inputs than the named tables. Bare names

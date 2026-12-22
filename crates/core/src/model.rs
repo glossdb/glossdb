@@ -132,66 +132,13 @@ struct Column(String, String);
 struct Read {
     place: usize,
     columns: Vec<Column>,
-    #[serde(flatten)]
-    analysis: Analysis,
+    scans: BTreeSet<Vec<String>>,
+    lineage: plan::Lineage,
+    issue: Option<String>,
+    /// The catalog entry DuckDB could not bind, if it identified one.
+    missing: Option<String>,
     /// Each column the view names that is gone, with its table.
     gone: Vec<[String; 2]>,
-}
-
-#[derive(Serialize, Default)]
-struct Analysis {
-    scans: BTreeSet<Vec<String>>,
-    edges: Vec<Edge>,
-    issue: Option<Issue>,
-}
-
-#[derive(Serialize)]
-struct Issue {
-    state: Resolution,
-    reason: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Resolution {
-    Broken,  // DuckDB could not bind the view.
-    Partial, // The scans are known but column analysis failed.
-    Unknown, // No usable plan. The parser may still know some inputs.
-}
-
-#[derive(Serialize)]
-struct Edge {
-    /// The view's column, from 1. None means the view's rows.
-    position: Option<usize>,
-    needs: Vec<String>,
-    in_column: Option<String>,
-}
-
-impl Edge {
-    fn input(position: Option<usize>, (needs, port): plan::Source) -> Self {
-        let in_column = match port {
-            plan::Port::Rows => None,
-            plan::Port::Column(name) => Some(name),
-        };
-        Self {
-            position,
-            needs,
-            in_column,
-        }
-    }
-}
-
-/// Pin the definition version of both databases in this read transaction. A writer can be between
-/// committing the DDL and publishing its model. Row-only commits need no new model.
-pub fn ensure_current(s: &Session) -> Result<(), Error> {
-    if s.read::<Moved>(sql!("model/moved"), &[])?.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::new(
-            Code::Busy,
-            "The dependency model is being updated. Retry the read.",
-        ))
-    }
 }
 
 /// Brings the model up to the lake, where the lake's definitions moved since it was last done: when the lake is opened,
@@ -241,21 +188,19 @@ fn read_again(s: &Session) -> Result<(), Error> {
     let t = std::time::Instant::now();
     let found: Vec<_> = tables.into_iter().zip(columns).collect();
     let mut read = side_by_side(s, "gloss_shape", &found, |s, (thing, columns)| {
-        Ok(Read {
+        let mut read = Read {
             place: thing.place,
-            columns: columns
-                .clone()
-                .filter(|_| is_view(thing))
-                .unwrap_or_default(),
-            // where the engine does not accept the view, its words are why it is not followed
-            analysis: match (&thing.query, thing.inputs) {
-                (Some(query), inputs) if inputs.is_some() || columns.is_none() => {
-                    lineage(s, query, columns.as_ref().map(Vec::len), inputs)?
-                }
-                _ => Analysis::default(),
-            },
-            gone: Vec::new(),
-        })
+            ..Read::default()
+        };
+        if is_view(thing) {
+            read.columns = columns.clone().unwrap_or_default();
+            if let Some(query) = &thing.query
+                && (thing.inputs.is_some() || columns.is_none())
+            {
+                lineage(s, query, thing.inputs, &mut read)?;
+            }
+        }
+        Ok(read)
     })?;
     note(t, "-- -- the plans");
     let broken: Vec<_> = found
@@ -373,6 +318,7 @@ struct Plan {
     plan: String,
     /// What the engine calls its error where it gives no plan.
     error: Option<String>,
+    missing: Option<String>,
 }
 impl Plan {
     /// The engine does not accept the query: something it names is not there. With another error it accepts the query and
@@ -383,77 +329,39 @@ impl Plan {
 }
 fn planned(s: &Session, query: &str) -> Result<Plan, Error> {
     s.one(
-        "SELECT p::VARCHAR AS plan, p->>'error_type' AS error FROM (SELECT json_serialize_plan($1)::JSON AS p)",
+        "SELECT p::VARCHAR AS plan, p->>'error_type' AS error,
+                CASE WHEN p->>'error_subtype' = 'MISSING_ENTRY' THEN p->>'name' END AS missing
+         FROM (SELECT json_serialize_plan($1)::JSON AS p)",
         &[&query],
     )
 }
 
 /// The lineage of a view's text, over the stand-ins. A stand-in has the columns and not what DuckLake gives each row beside them
 /// (`snapshot_id`): a text that names one is planned on the lake itself.
-fn lineage(
-    s: &Session,
-    query: &str,
-    columns: Option<usize>,
-    inputs: Option<Inputs>,
-) -> Result<Analysis, Error> {
+fn lineage(s: &Session, query: &str, inputs: Option<Inputs>, read: &mut Read) -> Result<(), Error> {
     let mut plan = planned(s, query)?;
     if plan.refused() {
         s.run("USE lake", &[])?;
         plan = planned(s, query)?;
         s.run("USE gloss_shape", &[])?;
     }
-    let mut result = Analysis::default();
-    let analysis = match plan::read(&plan.plan) {
-        Ok(analysis) => analysis,
-        Err(reason) => {
-            let state = match inputs {
-                _ if columns.is_none() => Resolution::Broken,
-                // DuckDB bound the view but could not serialize its file scan. A macro or
-                // query_table can hide more inputs. A plain file or CTE is a local leaf.
-                Some(Inputs::Bare) if plan.error.is_some() && !plan.refused() => return Ok(result),
-                Some(Inputs::Named) => Resolution::Partial,
-                _ => Resolution::Unknown,
-            };
-            result.issue = Some(Issue { state, reason });
-            return Ok(result);
-        }
-    };
-    result.scans = analysis.scans;
-    match analysis.lineage {
-        Ok(of) if Some(of.columns.len()) == columns => {
-            result
-                .edges
-                .extend(of.rows.into_iter().map(|input| Edge::input(None, input)));
-            for (at, sources) in of.columns.into_iter().enumerate() {
-                let position = Some(at + 1);
-                if sources.is_empty() {
-                    result.edges.push(Edge {
-                        position,
-                        needs: Vec::new(),
-                        in_column: None,
-                    });
-                }
-                result.edges.extend(
-                    sources
-                        .into_iter()
-                        .map(|input| Edge::input(position, input)),
-                );
-            }
-        }
-        other => {
-            result.issue = Some(Issue {
-                state: if columns.is_none() {
-                    Resolution::Broken
-                } else {
-                    Resolution::Partial
-                },
-                reason: other.err().unwrap_or_else(|| {
-                    "the plan has a different number of columns than the view".into()
-                }),
-            });
-        }
+    // A file path or a local CTE can be bound even when its file scan cannot be serialized.
+    if matches!(inputs, Some(Inputs::Bare))
+        && !read.columns.is_empty()
+        && plan.error.is_some()
+        && !plan.refused()
+    {
+        return Ok(());
     }
-    Ok(result)
+    // Named reads already have a repair path in the graph.
+    if matches!(inputs, Some(Inputs::Indirect)) {
+        read.missing = plan.missing;
+    }
+    match plan::read(&plan.plan, read.columns.len(), &mut read.scans) {
+        Ok(lineage) => read.lineage = lineage,
+        Err(reason) => read.issue = Some(reason),
+    }
+    Ok(())
 }
 
 /// Which of the columns tables no longer have each of these views names. With all of them back in the stand-ins the

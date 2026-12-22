@@ -10,55 +10,33 @@ async fn put(l: &Scratch, sql: &str) -> glossdb_core::Answer {
 }
 
 #[tokio::test]
-async fn snapshot_read_sees_a_new_row_even_with_an_indirect_reference() {
-    let l = lake();
-    put(
-        &l,
-        "CREATE SCHEMA s; CREATE SCHEMA s._checks; CREATE TABLE s.t(i INT);
-            CREATE VIEW s._checks.bad AS FROM query_table('s.t')",
-    )
-    .await;
-    let check = "SELECT rows_found, snapshot_id FROM gloss.checks('s')";
-    let first = l.rows(check).await;
-    assert_eq!(first[0]["rows_found"], 0);
-    put(&l, "INSERT INTO s.t VALUES (1)").await;
-    let next = l.rows(check).await;
-    assert_eq!(next[0]["rows_found"], 1);
-    assert_ne!(first[0]["snapshot_id"], next[0]["snapshot_id"]);
-    assert_eq!(
-        l.rows("SELECT result FROM gloss.contract('s') WHERE part='_checks'")
-            .await[0]["result"]["rows_found"],
-        1
-    );
-}
-
-#[tokio::test]
-async fn write_response_includes_affected_check_but_no_unrelated_check() {
+async fn a_computed_input_agrees_across_writes_checks_and_both_graph_directions() {
     let l = lake();
     put(
         &l,
         "CREATE SCHEMA s; CREATE SCHEMA c; CREATE SCHEMA c._checks;
-            CREATE TABLE s.t(i INT); CREATE TABLE s.u(i INT);
-            CREATE VIEW c._checks.bad AS FROM query_table('s.t');
-            CREATE VIEW c._checks.other AS FROM s.u",
+        CREATE TABLE s.t(i INT); CREATE TABLE s.u(i INT);
+        CREATE VIEW c.v AS SELECT i FROM query_table('s.' || 't');
+        CREATE VIEW c.w AS SELECT i AS k FROM c.v;
+        CREATE VIEW c._checks.bad AS FROM c.w;
+        CREATE VIEW c._checks.other AS FROM s.u",
     )
     .await;
-    let a = put(&l, "INSERT INTO s.t VALUES(1)").await;
-    assert_eq!(a.state_after_call.checks.len(), 1, "{a:?}");
-    assert_eq!(a.state_after_call.checks[0]["check"], "c._checks.bad");
-    assert_eq!(a.state_after_call.checks[0]["rows_found"], 1);
-}
-
-#[tokio::test]
-async fn both_object_and_column_directions_follow_the_same_two_hops() {
-    let l = lake();
-    put(
-        &l,
-        "CREATE SCHEMA s; CREATE SCHEMA c; CREATE TABLE s.t(i INT);
-        CREATE VIEW c.v AS SELECT i FROM query_table('s.t');
-        CREATE VIEW c.w AS SELECT i AS k FROM c.v",
-    )
-    .await;
+    let check = "SELECT rows_found, snapshot_id FROM gloss.checks('c') WHERE object_name='bad'";
+    let first = l.rows(check).await;
+    assert_eq!(first[0]["rows_found"], 0);
+    let answer = put(&l, "INSERT INTO s.t VALUES(1)").await;
+    let checks = answer.state_after_call.checks;
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(checks[0]["check"], "c._checks.bad");
+    assert_eq!(checks[0]["rows_found"], 1);
+    let next = l.rows(check).await;
+    assert_eq!(next[0]["rows_found"], 1);
+    assert_ne!(first[0]["snapshot_id"], next[0]["snapshot_id"]);
+    let row = l
+        .rows("SELECT result FROM gloss.contract('c') WHERE part='_checks' AND object_name='bad'")
+        .await;
+    assert_eq!(row[0]["result"]["rows_found"], 1);
     for q in [
         "SELECT distance FROM gloss.column_lineage('c','w') WHERE in_object='t' AND in_column='i' AND column_name='k'",
         "SELECT distance FROM gloss.column_impact('s','t','i') WHERE object_name='w' AND column_name='k'",
@@ -106,7 +84,7 @@ async fn indirect_build_precedes_its_alphabetically_earlier_consumer() {
     .await;
     put(
         &l,
-        r#"CREATE VIEW o._build.a AS FROM query_table('o.z');
+        r#"CREATE VIEW o._build.a AS FROM query_table('o.' || 'z');
         COMMENT ON VIEW o._build.a IS '{"table":["o","a"]}'"#,
     )
     .await;
@@ -141,7 +119,7 @@ async fn expanded_scans_do_not_shorten_macro_paths() {
         .rows("SELECT distance FROM gloss.column_lineage('s','v') WHERE in_column='i'")
         .await;
     assert_eq!(c[0]["distance"], 1);
-    put(&l, "CREATE VIEW s.indirect AS FROM query_table('s.t')").await;
+    put(&l, "CREATE VIEW s.indirect AS FROM query('FROM s.t')").await;
     // Check the published model independently of how a scan was discovered.
     let missing = l
         .rows(
@@ -162,43 +140,24 @@ async fn replacing_a_definition_removes_old_paths_even_after_restart() {
     put(
         &l,
         "CREATE SCHEMA s; CREATE TABLE s.t(i INT); CREATE TABLE s.u(i INT);
-            CREATE VIEW s.v AS FROM query_table('s.t')",
+            CREATE VIEW s.v AS FROM query_table('s.' || 't')",
     )
     .await;
-    put(&l, "CREATE OR REPLACE VIEW s.v AS FROM query_table('s.u')").await;
-    let q = "SELECT object_name FROM gloss.upstream('s','v')";
-    let model = "SELECT * FROM gloss_model.edge ORDER BY ALL;
-                 SELECT * FROM gloss_model.column_edge ORDER BY ALL;
-                 SELECT * FROM gloss_model.column ORDER BY ALL";
-    let incremental = l.read(model).await.unwrap();
-    let before = l.rows(q).await;
-    assert_eq!(before.len(), 1);
-    assert_eq!(before[0]["object_name"], "u");
-    let start = glossdb_engine::start::workspace(l.dir.path());
-    drop(l.lake);
-    l.lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
-    assert_eq!(l.rows(q).await, before);
-    assert_eq!(l.read(model).await.unwrap(), incremental);
-}
-
-#[tokio::test]
-async fn rebind_after_drop_reopen_and_recreate() {
-    let mut l = lake();
     put(
         &l,
-        "CREATE SCHEMA s; CREATE TABLE s.t(i INT);
-            CREATE VIEW s.v AS FROM query_table('s.t'); CREATE VIEW s.w AS FROM s.v",
+        "CREATE OR REPLACE VIEW s.v AS FROM query_table('s.' || 'u')",
     )
     .await;
-    put(&l, "DROP TABLE s.t").await;
+    let model = "FROM gloss.upstream('s','v') ORDER BY ALL;
+                 FROM gloss.column_lineage('s','v') ORDER BY ALL;
+                 FROM gloss.column_impact('s','u','i') ORDER BY ALL";
+    let incremental = l.read(model).await.unwrap();
+    assert_eq!(incremental[0].len(), 1);
+    assert_eq!(incremental[0][0]["object_name"], "u");
     let start = glossdb_engine::start::workspace(l.dir.path());
     drop(l.lake);
     l.lake = glossdb_core::Lake::open(&start, limits(120)).unwrap();
-    put(&l, "CREATE TABLE s.t(i INT); INSERT INTO s.t VALUES (2)").await;
-    let impact = l
-        .rows("FROM gloss.column_impact('s','t','i') WHERE object_name='w'")
-        .await;
-    assert_eq!(impact.len(), 1, "{impact:?}");
+    assert_eq!(l.read(model).await.unwrap(), incremental);
 }
 
 #[tokio::test]
@@ -249,7 +208,7 @@ async fn an_indirect_dependency_survives_a_missing_input_and_goes_away_on_replac
     let l = lake();
     put(
         &l,
-        "CREATE SCHEMA s; CREATE TABLE s.t(i INT); CREATE VIEW s.v AS FROM query_table('s.t')",
+        "CREATE SCHEMA s; CREATE TABLE s.t(i INT); CREATE VIEW s.v AS FROM query_table('s.' || 't')",
     )
     .await;
     let a = put(&l, "DROP TABLE s.t").await;
@@ -266,24 +225,29 @@ async fn an_indirect_dependency_survives_a_missing_input_and_goes_away_on_replac
 }
 
 #[tokio::test]
-async fn an_unserializable_indirect_input_is_reported_and_reconsidered() {
+async fn a_literal_table_name_remains_a_dependency_when_a_file_prevents_plan_serialization() {
     let l = lake();
     let file = l.file("f.csv", "x\n1\n");
     put(
         &l,
         &format!(
             r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
-        CREATE TABLE s.t(i INT);
-        CREATE VIEW o._build.v AS SELECT i FROM query_table('s.t'), read_csv('{file}');
+        CREATE TABLE s."t.x"(i INT); CREATE TABLE s.u(i INT);
+        CREATE VIEW o._build.v AS SELECT i FROM query_table('s."t.x"'), read_csv('{file}');
         COMMENT ON VIEW o._build.v IS '{{"table":["o","v"]}}'"#
         ),
     )
     .await;
-    let impact = l.rows(
-            "SELECT basis FROM gloss.column_impact('s','t','i') WHERE object_name='v' AND part='_build'",
-        ).await;
+    let impact = l
+        .rows("FROM gloss.column_impact('s','t.x','i') WHERE part='_build'")
+        .await;
     assert_eq!(impact[0]["basis"], "not read");
-    put(&l, "INSERT INTO s.t VALUES(7)").await;
+    assert!(
+        l.rows("FROM gloss.column_impact('s','u','i')")
+            .await
+            .is_empty()
+    );
+    put(&l, r#"INSERT INTO s."t.x" VALUES(7)"#).await;
     assert_eq!(l.rows("FROM o.v").await.len(), 1);
 }
 
@@ -327,9 +291,7 @@ async fn ambiguous_producers_are_refused_until_retargeted() {
     .await;
     assert_eq!(l.rows("FROM s.t").await[0]["i"], 1);
     assert_eq!(l.rows("FROM s.other").await[0]["i"], 2);
-    let key = l.rows("SELECT object_name FROM gloss._lib.keys('s')").await;
-    assert_eq!(key.len(), 1);
-    assert_eq!(key[0]["object_name"], "Other");
+    assert_eq!(l.rows("FROM s._rows.other").await.len(), 1);
     let producer = l.rows("FROM gloss.upstream('s','other')").await;
     assert_eq!(producer.len(), 1);
     assert_eq!(producer[0]["object_name"], "b");
@@ -385,10 +347,21 @@ async fn retargeting_to_an_existing_table_moves_the_dependency_and_the_key() {
         .await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["object_name"], "New.Name");
-    assert_eq!(
-        l.rows("FROM gloss._lib.keys('s')").await[0]["object_name"],
-        "New.Name"
+    // Once created a row view stays. Only the new target should flag duplicate keys.
+    put(
+        &l,
+        r#"INSERT INTO s.old VALUES (42); INSERT INTO s."New.Name" VALUES (42)"#,
+    )
+    .await;
+    assert!(
+        l.rows("FROM s._rows.old WHERE len(violations) > 0")
+            .await
+            .is_empty()
     );
+    let flagged = l
+        .rows(r#"FROM s._rows."New.Name" WHERE list_contains(violations, 'key: repeats')"#)
+        .await;
+    assert_eq!(flagged.len(), 2);
 }
 
 #[tokio::test]
@@ -399,7 +372,8 @@ async fn repairing_a_missing_input_with_an_empty_table_refreshes_all_observers()
         r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build; CREATE SCHEMA o._checks;
         CREATE TABLE s.t AS SELECT 42 AS i;
         CREATE MACRO s.lookup(n) AS TABLE FROM query_table(n);
-        CREATE VIEW o._build.v AS SELECT i FROM s.lookup('s.t');
+        CREATE VIEW s.input AS FROM s.lookup('s.t');
+        CREATE VIEW o._build.v AS SELECT i FROM s.input;
         COMMENT ON VIEW o._build.v IS '{"table":["o","v"]}'"#,
     )
     .await;
@@ -441,9 +415,10 @@ async fn independent_file_lookups_with_known_tables_do_not_block_each_other() {
         &format!(
             r#"CREATE SCHEMA s; CREATE SCHEMA o; CREATE SCHEMA o._build;
         CREATE TABLE s.t(i INT);
-        CREATE VIEW o._build.a AS SELECT i FROM s.t, read_csv('{file}');
+        CREATE MACRO s.data() AS TABLE FROM s.t;
+        CREATE VIEW o._build.a AS SELECT i FROM s.data(), read_csv('{file}');
         COMMENT ON VIEW o._build.a IS '{{"table":["o","a"]}}';
-        CREATE VIEW o._build.b AS SELECT i FROM s.t, read_csv('{file}');
+        CREATE VIEW o._build.b AS SELECT i FROM s.data(), read_csv('{file}');
         COMMENT ON VIEW o._build.b IS '{{"table":["o","b"]}}'"#
         ),
     )
@@ -484,4 +459,65 @@ async fn repairing_a_column_can_change_values_without_inserting_a_row() {
     put(&l, "ALTER TABLE s.t DROP COLUMN i").await;
     put(&l, "ALTER TABLE s.t ADD COLUMN i INT DEFAULT 7").await;
     assert_eq!(l.rows("FROM o.v").await, l.rows("FROM o._build.v").await);
+}
+
+#[tokio::test]
+async fn unrelated_writes_neither_load_nor_rebind_a_file_behind_a_macro() {
+    let l = lake();
+    let file = l.file("delivery.csv", "i\n1\n");
+    put(
+        &l,
+        &format!(
+            r#"CREATE SCHEMA s; CREATE TABLE s.t(i INT);
+        CREATE SCHEMA o; CREATE SCHEMA o._build;
+        CREATE MACRO o.file_rows() AS TABLE FROM read_csv('{file}');
+        CREATE VIEW o._build.v AS FROM o.file_rows();
+        COMMENT ON VIEW o._build.v IS '{{"table":["o","v"]}}'"#
+        ),
+    )
+    .await;
+    let server = "SELECT count(*) AS n FROM lake.snapshots() WHERE author='server'";
+    let before = l.rows(server).await;
+    l.file("delivery.csv", "i\n2\n");
+    let a = put(&l, "INSERT INTO s.t VALUES (7)").await;
+    assert!(a.state_after_call.load_changed.is_empty(), "{a:?}");
+    assert_eq!(l.rows("FROM o.v").await[0]["i"], 1);
+    assert!(
+        l.rows("FROM gloss.column_impact('s','t','i')")
+            .await
+            .is_empty()
+    );
+    // A fresh bind would see a different column even if no rows were delivered.
+    l.file("delivery.csv", "changed\n3\n");
+    put(&l, "CREATE VIEW s.other AS FROM s.t").await;
+    let cols = l
+        .rows("SELECT column_name FROM gloss.columns WHERE schema_name='o' AND part='_build'")
+        .await;
+    assert_eq!(cols[0]["column_name"], "i");
+    assert_eq!(l.rows(server).await, before);
+    l.file("delivery.csv", "i\n4\n");
+    put(&l, "INSERT INTO o._gloss.load VALUES ('intentional')").await;
+    assert_eq!(l.rows("FROM o.v").await[0]["i"], 4);
+}
+
+#[tokio::test]
+async fn an_idle_producer_in_another_schema_cannot_block_a_delivery() {
+    let l = lake();
+    put(
+        &l,
+        r#"CREATE SCHEMA a; CREATE SCHEMA a._build; CREATE SCHEMA b; CREATE SCHEMA b._build;
+        CREATE VIEW a._build.v AS SELECT 1 AS i;
+        COMMENT ON VIEW a._build.v IS '{"table":["a","t"],"key":["i"]}'"#,
+    )
+    .await;
+    put(
+        &l,
+        r#"CREATE VIEW b._build.w AS SELECT 2 AS i;
+        COMMENT ON VIEW b._build.w IS '{"table":["A","T"]}'"#,
+    )
+    .await;
+    assert_eq!(l.rows("FROM a.t").await[0]["i"], 2);
+    put(&l, "INSERT INTO a._gloss.load VALUES ('only a')").await;
+    assert_eq!(l.rows("FROM a.t").await[0]["i"], 1);
+    assert_eq!(l.rows("FROM a._rows.t").await.len(), 1);
 }

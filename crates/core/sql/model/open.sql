@@ -14,7 +14,7 @@ CREATE TABLE gloss_model.reads (thing STRUCT(schema_name VARCHAR, part VARCHAR, 
 CREATE TABLE gloss_model.target (schema_name VARCHAR, part VARCHAR, object_name VARCHAR,
                                  producer STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                  destination STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
-                                 target VARCHAR[], producers BIGINT, target_since BIGINT);
+                                 target VARCHAR[], target_since BIGINT);
 CREATE VIEW gloss_model.edge AS
 SELECT thing, 'reads' AS relationship, evidence, needs FROM gloss_model.reads
 UNION ALL SELECT destination, 'filled by', 'target', producer FROM gloss_model.target;
@@ -30,7 +30,7 @@ CREATE TABLE gloss_model.column_edge (thing STRUCT(schema_name VARCHAR, part VAR
                                       needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), in_column VARCHAR);
 -- A failed analysis belongs to a definition, never to an invented column.
 CREATE TABLE gloss_model.issue (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
-                                state VARCHAR, reason VARCHAR);
+                                reason VARCHAR, missing VARCHAR);
 -- per view the engine no longer accepts: the columns its text names that a table no longer has
 CREATE TABLE gloss_model.gone (thing STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR),
                                needs STRUCT(schema_name VARCHAR, part VARCHAR, object_name VARCHAR, kind VARCHAR), column_name VARCHAR);

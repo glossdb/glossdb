@@ -35,10 +35,10 @@ SELECT u.question_id, u.snapshot_id, u.path, coalesce(p.part, t.part, '') AS par
        p.path IS NOT NULL OR (t.term IS NOT NULL AND u.path[-1] IN (SELECT name FROM gloss.vocabulary)) AS found
 FROM u LEFT JOIN place p ON p.path = u.path LEFT JOIN place t ON p.path IS NULL AND t.term = list_slice(u.path, 1, len(u.path) - 1);
 
--- A table inherits a key from a single producer in the same schema.
+-- A table can inherit a key from its own schema's build view.
 CREATE VIEW gloss._lib.key_target AS
 SELECT schema_name, part, object_name, target[3] AS table_name FROM gloss_model.target
-WHERE target[1] = schema_name AND target[2] = '' AND producers = 1;
+WHERE target[1] = schema_name AND target[2] = '';
 
 -- What the contract (gloss.contract) and the server's plan are made of: every stated fact of a source or contract as it stands, on the schema itself (`<schema>._gloss.schema_comment`,
 -- the newest row), on its tables and views and on their columns, one row per key, with who and why. A comment that
@@ -184,7 +184,6 @@ ORDER BY column_name, basis, distance, in_schema, in_part, in_object, in_column;
 CREATE MACRO gloss.column_impact(of, of_table, of_column, of_part := '') AS TABLE
 WITH RECURSIVE s AS MATERIALIZED (FROM gloss._lib.asked_for(of, of_part, of_table, of_kind := 'table', of_column := of_column)),
 h AS MATERIALIZED (SELECT * FROM gloss._lib.column_edge WHERE thing IN (
-  SELECT thing FROM gloss_model.issue WHERE state = 'unknown' UNION ALL
   SELECT thing FROM gloss._lib.walk((SELECT list(thing) FROM s), true))),
 w(thing, column_name, basis, distance) USING KEY (thing, column_name, basis) AS (
   SELECT DISTINCT thing, column_name, basis, 1 FROM h WHERE needs IN (FROM s) AND input.name = of_column

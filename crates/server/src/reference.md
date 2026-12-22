@@ -25,9 +25,8 @@ the table. A `full` delivery without a column that the table has fails, and the 
 | `patch` | only new and changed rows | A row whose key is in the file is updated; the other rows are kept. A patch cannot delete a row |
 | `append` | new rows, as in a log | Existing rows are never changed |
 
-Give each table one build view. A load fills input tables before their consumers. If two views
-claim one table or the server cannot find a safe order, the affected delivery fails and
-`failed_after_call` explains why.
+A load fills input tables before their consumers. If two builds in the same call target one table
+or form a cycle, the affected delivery fails and `failed_after_call` explains why.
 
 A patch requires the table's `key` and a file that contains each key once. A delivery is loaded as a unit: if the load of
 one table fails (a value that cannot be converted, a patch that cannot be applied), no table of the source changes, and

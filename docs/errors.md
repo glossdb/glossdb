@@ -13,7 +13,7 @@ This page follows the design in `ARCHITECTURE.md`. It cites two sources of evide
 | Code | HTTP | Who receives it | Next action |
 |---|---|---|---|
 | `statement` | 422 | agent | Correct the statement using the message. The call committed nothing. The message is DuckDB's error message, except in three cases. A view reads a lake object without its schema: one fixed sentence follows DuckDB's message. A macro has the name of a DuckDB function: the message gives the name and the correction. A result is too large: the message says so, and says to paginate or to reduce the result. `engine_error_kind` is empty in the last two cases |
-| `busy` | 503 | client | Send the call again. No connection of the pool became available within the wait time, another write did not end within it, a read saw a definition version ahead of the dependency model, or the server is shutting down |
+| `busy` | 503 | client | Send the call again. No connection of the pool became available within the wait time, another write did not end within it, or the server is shutting down. No part of the call ran |
 | `deadline` | 504 | client, agent | Send less work in one call. The call committed nothing |
 | `internal` | 500 | operator | Read the log |
 | `gone` | log only | operator | None: the caller disconnected |

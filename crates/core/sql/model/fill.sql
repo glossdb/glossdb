@@ -5,22 +5,22 @@ DELETE FROM gloss_model.issue WHERE thing IN (SELECT unnest(getvariable('model_a
 DELETE FROM gloss_model.gone WHERE thing IN (SELECT unnest(getvariable('model_again')));
 CREATE OR REPLACE TEMP TABLE _gloss_read AS
 SELECT getvariable('model_again')[r.place] AS thing, r.* EXCLUDE (place)
-FROM (SELECT unnest(from_json(getvariable('model_read'), '[{"place": "BIGINT", "columns": [["VARCHAR"]], "scans": [["VARCHAR"]], "issue": {"state": "VARCHAR", "reason": "VARCHAR"}, "edges": [{"position": "BIGINT", "needs": ["VARCHAR"], "in_column": "VARCHAR"}], "gone": [["VARCHAR"]]}]')) AS r);
+FROM (SELECT unnest(from_json(getvariable('model_read'), '[{
+  "place": "BIGINT", "columns": [["VARCHAR"]], "scans": [["VARCHAR"]], "issue": "VARCHAR", "missing": "VARCHAR",
+  "lineage": {"columns": [[{"needs": ["VARCHAR"], "in_column": "VARCHAR"}]], "rows": [{"needs": ["VARCHAR"], "in_column": "VARCHAR"}]},
+  "gone": [["VARCHAR"]]
+}]')) AS r);
 INSERT INTO gloss_model.column
 SELECT thing, generate_subscripts(columns, 1), unnest(columns)[1], lower(unnest(columns)[2]) FROM _gloss_read;
-CREATE OR REPLACE TEMP TABLE _gloss_edge AS
-SELECT thing, e.position, e.in_column,
-       CASE WHEN len(e.needs) > 0 THEN gloss._lib.thing(e.needs[1], CASE len(e.needs) WHEN 3 THEN e.needs[2] ELSE '' END, e.needs[-1], 'table') END AS needs
-FROM (SELECT thing, unnest(edges) AS e FROM _gloss_read);
 INSERT INTO gloss_model.issue
-SELECT thing, issue.state, issue.reason FROM _gloss_read WHERE issue IS NOT NULL;
+SELECT thing, issue, lower(missing) FROM _gloss_read WHERE issue IS NOT NULL;
 -- Keep a missing input as a repair hint only while the same view is broken. sync.sql already
 -- removed edges owned by definitions that were replaced or dropped.
 DELETE FROM gloss_model.reads WHERE evidence = 'plan' AND thing IN (
-  SELECT thing FROM _gloss_read WHERE issue.state IS DISTINCT FROM 'broken');
+  SELECT thing FROM _gloss_read WHERE len(columns) > 0);
 INSERT INTO gloss_model.reads
 WITH RECURSIVE candidate AS MATERIALIZED (
-  SELECT * FROM (SELECT thing, gloss._lib.thing(n[1], IF(len(n) = 3, n[2], ''), n[-1], 'table') AS needs
+  SELECT * FROM (SELECT thing, gloss._lib.scan(n) AS needs
                  FROM (SELECT thing, unnest(scans) AS n FROM _gloss_read))
   WHERE thing <> needs
   EXCEPT SELECT thing, needs FROM gloss_model.reads
@@ -33,14 +33,16 @@ covered(thing, needs) AS (
   SELECT c.thing, e.needs FROM covered c JOIN gloss_model.reads e ON c.needs = e.thing WHERE e.evidence = 'text'
 )
 SELECT thing, needs, 'plan' FROM candidate ANTI JOIN covered USING (thing, needs);
+-- Each bound column has a set of sources. An empty set ends at the view itself
+-- (a constant or a file). Failed plans supply only their diagnostic.
 INSERT INTO gloss_model.column_edge
-SELECT e.thing, coalesce(c.column_name, ''), IF(e.position IS NULL, 'rows', 'value'),
-       coalesce(e.needs, e.thing), e.in_column
-FROM _gloss_edge e LEFT JOIN gloss_model.column c ON c.thing = e.thing AND c.column_order = e.position;
--- the columns of a view that names nothing of the lake end there
-INSERT INTO gloss_model.column_edge
-SELECT c.thing, c.column_name, 'value', c.thing, NULL FROM gloss_model.column c
-WHERE c.thing IN (SELECT thing FROM _gloss_read WHERE issue IS NULL AND len(edges) = 0);
+WITH inputs AS (
+  SELECT r.thing, c.column_name, r.lineage.columns[c.column_order] AS sources
+  FROM _gloss_read r JOIN gloss_model.column c USING (thing) WHERE r.issue IS NULL
+  UNION ALL SELECT thing, '', lineage.rows FROM _gloss_read WHERE len(lineage.rows) > 0)
+SELECT thing, column_name, IF(column_name = '', 'rows', 'value'),
+       IF(src IS NULL, thing, gloss._lib.scan(src.needs)), src.in_column
+FROM inputs LEFT JOIN unnest(sources) u(src) ON true;
 INSERT INTO gloss_model.gone
 SELECT r.thing, o.thing, r.g[2] FROM (SELECT thing, unnest(gone) AS g FROM _gloss_read) r
 JOIN gloss._lib.here o ON o.kind = 'table' AND gloss._lib.sql_name(o.thing.schema_name, o.thing.part, o.thing.object_name) = r.g[1];

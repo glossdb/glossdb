@@ -7,11 +7,11 @@ SET VARIABLE model_defined = (SELECT coalesce(list(DISTINCT thing), []) FROM (
   WHERE c.begin_snapshot > getvariable('model_at') OR c.end_snapshot > getvariable('model_at')));
 -- Follow the old reads before removing them. Every new read is owned by a changed or rebound
 -- definition, already in this set. A new outgoing edge cannot add a consumer of its owner.
--- Retry unavailable bindings on DDL, including a missing string input after a cold start.
+-- At cold start a string lookup can fail before a scan exists. Retry that binding
+-- only when a name matching DuckDB's missing catalog entry changes.
 SET VARIABLE model_again = (
-  WITH seeds AS (SELECT unnest(getvariable('model_defined')) AS thing
-                  UNION SELECT thing FROM gloss_model.issue
-                        WHERE state IN ('broken', 'unknown') AND len(getvariable('model_defined')) > 0)
+  WITH changed AS (SELECT unnest(getvariable('model_defined')) AS thing),
+  seeds AS (FROM changed UNION SELECT thing FROM gloss_model.issue WHERE missing IN (SELECT thing.object_name FROM changed))
   SELECT coalesce(list(thing), []) FROM gloss._lib.reached(
     (SELECT list({'thing': thing, 'by_rows': false, 'by_definition': true}) FROM seeds), false));
 -- Who reads whom: the texts of the views and macros among it, a macro's in each of its forms. The server's own are not
@@ -45,7 +45,7 @@ latest AS (
   QUALIFY row_number() OVER (PARTITION BY producer ORDER BY snapshot_id DESC) = 1)
 SELECT v.schema_name, v.part, v.object_name, producer, destination,
        [coalesce(s.schema_name, t.schema_name), coalesce(s.part, t.part), coalesce(o.object_name, t.object_name)],
-       count(*) OVER (PARTITION BY destination), target_since
+       target_since
 FROM latest JOIN gloss._lib.here v ON v.thing = producer AND v.kind = 'view'
 LEFT JOIN gloss._lib.here o ON o.thing = destination
 LEFT JOIN gloss.schemas s ON lower(s.schema_name) = destination.schema_name AND lower(s.part) = destination.part

@@ -61,10 +61,11 @@ the dependent views. Their metadata is read once, each schema by name. From this
 - The server writes missing row views and replaces those whose rules produce different SQL.
 
 For each due build, `plan/build.sql` follows reads through views and macros to the input tables.
-An input with a due producer must be filled first. Each round takes all builds whose predecessors
-have run, in a stable order. A build with unknown inputs waits for every other due producer. Two
-producers claiming one table, a cycle or unresolved ordering blocks the affected delivery and appears
-in `failed_after_call`. No arbitrary order is used to break a tie between dependencies.
+Only producers scheduled by this call can impose an order or conflict. The scheduler counts each
+upstream build once. Every consumer in an acyclic graph has all its predecessor's ancestors plus
+the predecessor itself, so sorting by this count puts inputs first. A cycle or two scheduled writes
+to one target blocks the affected builds and their consumers. The delivery fails as a unit and
+`failed_after_call` reports the failure.
 
 The tables are written in one transaction and the row views in a second. A refusal rolls back the
 attempt. The server excludes that step and, for a load, every other step in its delivery. It retries
@@ -154,8 +155,8 @@ it did not follow, and it needed threads with 256 MiB of stack.
 `gloss.column_lineage('<schema>', '<view>')` follows the columns of a view back to the columns of tables, through
 all views between them and across schemas. It returns value sources and row-determining columns separately.
 `gloss.column_impact('<schema>', '<table>', '<column>')` is the same in the other direction. Both are recursive
-queries over the model's column edges. The object graph narrows the search. Impact also reports every
-view whose inputs remain unknown, since the graph cannot rule it out.
+queries over the model's column edges. Both report incomplete analysis as `not read` along known
+paths. A diagnostic alone creates no dependency and schedules no work.
 
 ### Metadata and the dependency graph
 
@@ -183,9 +184,10 @@ replacement, so the graph does not use it. An edge goes from the dependent objec
 
 Every non-local input in a view's column lineage must be reachable by following its `reads` edges.
 The model records how each edge was found (`evidence`). Parsed names (`text`) survive a missing input.
-A build comment (`target`) connects a table to its producer. When DuckDB resolves a table name in a
-string such as `query_table('s.t')`, the bound plan supplies a `plan` edge if no path of text reads
-already reaches the input. This includes a scan that supplies only rows to `count(*)`. Macros expand
+A build comment (`target`) connects a table to its producer. A literal `query_table('s.t')` is
+parsed as a table reference even if a file scan prevents DuckDB from serializing the plan.
+For computed names and other resolved scans the plan supplies a `plan` edge only when no path
+of text reads already reaches the input. This includes a scan that supplies only rows to `count(*)`. Macros expand
 in the plan, so adding every scan directly would shorten paths through macros. A view that calls two
 nested macros to read a table is three object steps from it and one column step.
 
@@ -200,7 +202,8 @@ A macro must not have the name of a DuckDB function, because it would replace th
 same schema.
 
 What remains: a table in `main` is found without its schema, which nothing in glossdb uses; a macro whose text
-cannot be bound without its arguments is only checked when a view calls it. A reference in a string requires a plan DuckDB can bind.
+cannot be bound without its arguments is only checked when a view calls it. A computed reference
+requires a plan DuckDB can serialize. When a file scan prevents that, put the computed lookup in its own named view so the build can follow it, or request a load explicitly.
 The server's own macros are outside the graph.
 
 Considered and not used (16 December 2026): a graph library in Rust (petgraph: a traversal under 1 ms where SQL
@@ -219,8 +222,8 @@ keyed by node:
 - `column`: the columns of each view with their types, as DuckDB binds the view.
 - `column_edge`: for each column of a view, the columns its value is computed from, and the row-determining
   columns. Row membership and a column literally named `*` are distinct until public display.
-- `issue` records broken bindings, partial lineage where scans are known, and unknown inputs when no
-  usable plan exists. A failed column analysis still leaves the resolved scans available to the scheduler.
+- `issue` records why a view could not be followed, including a missing catalog name when DuckDB
+  supplies one. A failed column analysis still leaves resolved scans available to the scheduler.
 - `gone`: the columns that a view references and a table no longer has.
 
 A column of a table that the server loads corresponds to the column of the same name in its build view. This
@@ -237,15 +240,15 @@ call (the caller's transaction, the tables, the row views) before it continues. 
 objects. It asks DuckDB again about each view that is new or depends on a changed definition, by name: first for
 its columns, which become its placeholder table, then for its plan. It finds consumers before retiring old
 edges. Each changed definition is itself a starting point, so a new outgoing read already has its owner in
-the set. A broken view retains earlier plan inputs for repair until replacement. On definition changes the
-server retries broken and unknown views, including those whose missing name was unavailable at startup.
-A view with unknown inputs is reconsidered on data changes and appears as `not read` in inverse impact.
-A restored table can be empty. Its return still refreshes consumers even after a restart.
-File-only reads end at the view. The schema's delivery policy continues to control source loads.
+the set. A broken view retains earlier plan inputs for repair until replacement. At startup a missing
+table can prevent a scan from binding. The catalog name in the diagnostic allows the server to retry
+when a matching name changes. Even an empty restored table can change the result. An unrelated insert
+or view definition leaves external files alone. Source loads still follow the schema's delivery policy.
 
 The model is written in a transaction of its own because DuckDB allows one transaction to write to one database.
-Each read transaction compares the lake's definition version with the published version. A mismatch returns
-`busy` so the caller can retry. A row-only change needs no new definition version.
+Reads proceed during publication. A concurrent metadata query can see a newly committed definition
+with the previous dependency model. If publication fails, the write reports the failure and the previous
+model remains readable until a later synchronization succeeds. Row-only changes need no new model.
 
 **A view that references a dropped column is found by trial.** The server puts the columns that tables no longer
 have back into the placeholder tables, all except one. A view that DuckDB then rejects references that one
