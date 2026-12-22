@@ -210,12 +210,15 @@ CREATE MACRO gloss._lib.keys(of) AS TABLE FROM gloss._lib.keys_in(of, (SELECT li
 -- The latest outcome of what the server did for a source or output and the lake does not show by itself: a load, a
 -- row view that DuckDB rejected. A row view that DuckDB accepted afterwards is not listed: the lake shows the view.
 -- `built_snapshot_id`: the snapshot the work started from. `snapshot_id`: the snapshot that recorded the outcome;
--- for a load that is the snapshot of its rows.
+-- for a load that is the snapshot of its rows. The outcome of a build view that was dropped, or of a row view whose
+-- table was dropped, is not listed: nothing can be done about it.
 CREATE MACRO gloss.results(of) AS TABLE
 SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id,
        arg_max(snapshot_id, built_snapshot_id) AS snapshot_id
-FROM gloss._lib.rows(of, 'result') GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
+FROM gloss._lib.rows(of, 'result') r
+WHERE EXISTS (FROM gloss._lib.here o WHERE o.thing.schema_name = lower(of) AND o.thing.part = IF(r.kind = 'build', lower(r.part), '') AND o.thing.object_name = lower(r.object_name))
+GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
 -- The result of a check at a snapshot. The server runs a check with the variable set: a check that asks for the result
 -- of a check would ask for its own without end, so it gets the error as its result.
