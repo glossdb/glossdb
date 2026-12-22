@@ -223,27 +223,38 @@ SELECT schema_name, kind, part, object_name, column_name, measure,
        arg_max_null(value, built_snapshot_id) AS value, arg_max_null(error, built_snapshot_id) AS error, max(built_snapshot_id) AS built_snapshot_id,
        arg_max(snapshot_id, built_snapshot_id) AS snapshot_id
 FROM gloss._lib.rows(of, 'result') r
-WHERE EXISTS (FROM gloss._lib.here o WHERE o.thing.schema_name = lower(of) AND o.thing.part = IF(r.kind = 'build', lower(r.part), '') AND o.thing.object_name = lower(r.object_name))
+WHERE r.kind <> 'check' AND EXISTS (FROM gloss._lib.here o WHERE o.thing.schema_name = lower(of) AND o.thing.part = IF(r.kind = 'build', lower(r.part), '') AND o.thing.object_name = lower(r.object_name))
 GROUP BY ALL HAVING kind <> 'filters' OR error IS NOT NULL;
 
--- The result of a check at a snapshot. The server runs a check with the variable set: a check that asks for the result
--- of a check would ask for its own without end, so it gets the error as its result.
-CREATE MACRO gloss._lib.check_result(of, of_check, snapshot) AS
-CASE WHEN getvariable('gloss_in_check') THEN error('A check cannot read the result of a check.') ELSE gloss_check(of, of_check, snapshot) END;
+-- The result of each check of a source or output, a view in _checks: the rows it finds or the DuckDB error, and the
+-- snapshot the result is of. The server runs a check when its result is read (`gloss_check`, a function compiled into
+-- the server) and keeps the result in memory under the check and the snapshot: a second read at the same snapshot
+-- runs nothing. A check that reads a file has no result at a snapshot, because the file can be replaced or removed
+-- without one. The server runs such a check after each load of its schema and records the result with the load
+-- (plan/delivery.sql). That result is returned while the load is the latest successful load of the schema and the
+-- check view is not newer than the load.
+-- The server runs a check with the variable set: a check that asks for the result of a check would ask for its own
+-- without end, so it gets the error as its result.
+CREATE VIEW gloss._lib.check_views AS FROM gloss._lib.tables WHERE kind = 'view' AND part = '_checks';
+CREATE MACRO gloss._lib.last_delivery(of) AS TABLE
+SELECT max(snapshot_id)::BIGINT AS loaded FROM gloss._lib.rows(of, 'result') WHERE kind = 'build' AND error IS NULL;
+CREATE MACRO gloss._lib.checks_in(of) AS TABLE
+SELECT o.schema_name, o.part, o.object_name, coalesce(d.built_snapshot_id, s.id::BIGINT) AS snapshot_id,
+       CASE WHEN getvariable('gloss_in_check') THEN error('A check cannot read the result of a check.')
+            WHEN d.built_snapshot_id IS NOT NULL THEN {'rows_found': d.value::BIGINT, 'error': d.error}
+            ELSE gloss_check(o.schema_name, o.object_name, s.id::BIGINT) END AS found
+FROM gloss._lib.check_views o CROSS JOIN gloss._lib.snapshot s
+LEFT JOIN (FROM gloss._lib.rows(of, 'result') WHERE kind = 'check' AND built_snapshot_id = (FROM gloss._lib.last_delivery(of))) d
+  ON d.object_name = o.object_name AND d.built_snapshot_id >= o.snapshot_id
+WHERE o.schema_name = of;
 
--- Each check of a source or output, a view in _checks, with its rule where one is recorded, its result at the current
--- snapshot (the rows it finds or the DuckDB error), and the statement that counts its rows. The server runs a check
--- when its result is read (`gloss_check`, a function compiled into the server) and keeps the result in memory under
--- the check and the snapshot: a second read at the same snapshot runs nothing. No result is stored in the lake.
--- Add AT (VERSION => n) after the name in `sql` for its state at an earlier snapshot.
+-- Each check with its rule where one is recorded, its result, and the statement that counts its rows now. Add
+-- AT (VERSION => n) after the name in `sql` for its state at an earlier snapshot.
 CREATE MACRO gloss.checks(of) AS TABLE
-SELECT schema_name, part, object_name, rule, severity, dimension, found.rows_found, found.error, snapshot_id, sql
-FROM (SELECT o.schema_name, o.part, o.object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
-             gloss._lib.check_result(o.schema_name, o.object_name, s.id::BIGINT) AS found, s.id::BIGINT AS snapshot_id,
-             'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(o.schema_name, o.part, o.object_name) AS sql
-      FROM gloss.objects o LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (part, object_name)
-      CROSS JOIN gloss._lib.snapshot s
-      WHERE o.schema_name = of AND o.kind = 'view' AND o.part = '_checks');
+SELECT schema_name, part, object_name, f.value->>'rule' AS rule, f.value->>'severity' AS severity, f.value->>'dimension' AS dimension,
+       c.found.rows_found, c.found.error, c.snapshot_id,
+       'SELECT count(*) AS rows_found FROM ' || gloss._lib.sql_name(schema_name, part, object_name) AS sql
+FROM gloss._lib.checks_in(of) c LEFT JOIN (FROM gloss._lib.facts(of) WHERE property = 'check' AND column_name = '') f USING (schema_name, part, object_name);
 
 -- What of a source or an output nobody stated yet: the rows of the contract without a value. Of the contract itself
 -- its owner, and of an output what was asked for (`specification`). For each table and each view: what one row is,
@@ -377,7 +388,7 @@ term AS (
            (SELECT arg_max(q.question_id, (q.asked_in, q.question_id)) FROM asked q
             WHERE q.proposal IS NULL AND (q.part, q.object_name, q.column_name, q.property) = ('', u.object_name, u.column_name, u.property))))
   FROM gloss._lib.not_stated(of, (SELECT stated FROM contract_facts)) u),
--- the latest load of each table, on the row of the table that the build view names, and the result of each check at the current snapshot
+-- the latest load of each table, on the row of the table that the build view names, and the result of each check
 outcome AS (
   SELECT t.target[2] AS part, t.target[3] AS object_name, r.built_snapshot_id,
          json_object('rows_delivered', r.value::BIGINT, 'error', r.error, 'problem', CASE WHEN r.error IS NOT NULL THEN 'the load failed: the table is unchanged' END,
@@ -386,8 +397,7 @@ outcome AS (
   FROM gloss_model.target t JOIN r ON r.kind = 'build' AND (r.part, r.object_name) = (t.part, t.object_name)
   WHERE t.schema_name = of
   UNION ALL
-  SELECT o.part, o.object_name, s.id::BIGINT, to_json(gloss._lib.check_result(of, o.object_name, s.id::BIGINT))
-  FROM o CROSS JOIN gloss._lib.snapshot s WHERE o.part = '_checks'),
+  SELECT part, object_name, snapshot_id, to_json(found) FROM gloss._lib.checks_in(of)),
 -- a column has a row where something is stated about it or a question names it
 place AS (
   SELECT '' AS part, '' AS object_name, '' AS column_name

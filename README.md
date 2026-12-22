@@ -37,6 +37,7 @@ that are not stated yet, the latest result of each load and each check, and whet
   macro that does not schema-qualify the lake objects it reads, on a macro with the name of a DuckDB function,
   or on a result that is too large.
 - **No measurement is stored.** State is computed at query time, for the current snapshot or an earlier one.
+  The only stored result is the outcome of a load, which includes the result of each check that reads a file.
 - **Stock DuckDB and DuckLake**: no loadable extension of our own and no SQL dialect.
 
 ## Status

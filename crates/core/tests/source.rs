@@ -930,19 +930,75 @@ async fn a_write_beside_a_load_does_not_load_the_file_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_load_runs_a_check_that_reads_the_file_and_no_table() {
+async fn a_check_that_reads_a_file_has_the_result_of_the_latest_load() {
+    let mut l = lake();
+    l.source().await;
+    let file = l.file("expected.csv", "k\n1\n2\n4\n");
+    let sql = format!(
+        "CREATE VIEW s._checks.missing AS SELECT k FROM read_csv('{file}') ANTI JOIN s.t USING (k)"
+    );
+    l.write("agent:a", "compare a file with the table", &sql)
+        .await
+        .unwrap();
+    // written after the load: computed when it is read
+    let check = "SELECT rows_found, error, snapshot_id FROM gloss.checks('s')";
+    assert_eq!(l.rows(check).await[0]["rows_found"], 1);
+
+    let loaded = l.load("k,n,v\n4,d,0.4\n").await;
+    assert_eq!(loaded.state_after_call.checks.len(), 1, "{loaded:?}");
+    assert_eq!(loaded.state_after_call.checks[0]["rows_found"], 2);
+    let first = l.rows(check).await;
+    assert_eq!(first[0]["rows_found"], 2);
+    let load = "SELECT snapshot_id FROM gloss.results('s') WHERE kind = 'build'";
+    assert_eq!(
+        first[0]["snapshot_id"],
+        l.rows(load).await[0]["snapshot_id"]
+    );
+
+    // the file is removed, the lake and the table change, and the server starts again
+    std::fs::remove_file(&file).unwrap();
+    let other = "CREATE VIEW s.other AS SELECT 1 AS i; UPDATE s.t SET v = NULL";
+    l.write("agent:a", "other changes", other).await.unwrap();
+    assert_eq!(l.rows(check).await, first);
+    let start = glossdb_engine::start::workspace(l.dir.path());
+    drop(l.lake);
+    l.lake = glossdb_core::Lake::open(&start, common::limits(120)).unwrap();
+    assert_eq!(l.rows(check).await, first);
+    let contract = "SELECT result FROM gloss.contract('s') WHERE part = '_checks'";
+    let result = &l.rows(contract).await[0]["result"];
+    assert_eq!(result["rows_found"], 2);
+    assert_eq!(result["snapshot_id"], first[0]["snapshot_id"]);
+
+    // the next load records the result again, also when the table gets the same rows
+    l.file("expected.csv", "k\n4\n");
+    let same = l.load("k,n,v\n4,d,\n").await;
+    assert_eq!(same.state_after_call.checks[0]["rows_found"], 0, "{same:?}");
+    assert_eq!(l.rows(check).await[0]["rows_found"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_load_keeps_the_result_and_a_replaced_check_is_computed_when_read() {
     let l = lake();
     l.source().await;
-    let file = l.file("t.csv", "k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n");
-    l.write(
-        "agent:a",
-        "a check on the delivered file",
-        &format!("CREATE VIEW s._checks.high AS SELECT k FROM read_csv('{file}') WHERE k > 100"),
-    )
-    .await
-    .unwrap();
-    let found = "SELECT rows_found FROM gloss.checks('s') WHERE object_name = 'high'";
-    assert_eq!(l.rows(found).await[0]["rows_found"], 0);
-    let answer = l.load("k,n,v\n1,a,0.2\n2,b,\n3,c,0.1\n101,d,0.4\n").await;
-    assert_eq!(l.rows(found).await[0]["rows_found"], 1, "{answer:?}");
+    let file = l.file("lines.csv", "k\n1\n");
+    let sql = format!("CREATE VIEW s._checks.lines AS FROM read_csv('{file}')");
+    l.write("agent:a", "a check on a file", &sql).await.unwrap();
+    l.load("k,n,v\n1,a,0.2\n").await;
+    let check = "SELECT rows_found, error, snapshot_id FROM gloss.checks('s')";
+    let first = l.rows(check).await;
+    assert_eq!(first[0]["rows_found"], 1);
+
+    l.file("lines.csv", "k\n2\n3\n");
+    let failed = l.load("k,n\n1,a\n").await;
+    assert_eq!(failed.failed_after_call[0]["kind"], "build", "{failed:?}");
+    assert_eq!(failed.state_after_call.checks[0]["rows_found"], 1);
+    assert_eq!(l.rows(check).await, first);
+
+    let sql =
+        format!("CREATE OR REPLACE VIEW s._checks.lines AS FROM read_csv('{file}') WHERE k > 2");
+    let replaced = l.write("agent:a", "another rule", &sql).await.unwrap();
+    assert_eq!(replaced.state_after_call.checks[0]["rows_found"], 1);
+    let now = l.rows(check).await;
+    assert_eq!(now[0]["rows_found"], 1);
+    assert!(now[0]["snapshot_id"].as_i64() > first[0]["snapshot_id"].as_i64());
 }

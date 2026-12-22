@@ -33,6 +33,8 @@ const KEPT: u64 = 10_000;
 /// `gloss.contract` call. A check read at a snapshot reads its definition and its rows as of that snapshot, so its
 /// result does not change and is kept under the check and the snapshot, in memory and not in the lake. Nothing
 /// is invalidated: a new snapshot is a new key. The checks of a batch that have no result yet run side by side.
+/// A check that reads a file is the exception: a file has no snapshot, so a load runs the check through this
+/// function once and records the result in the lake (plan/delivery.sql).
 /// `deadline`: that of a call. A check that is stopped then has no result; what ran until then is kept for the
 /// next read.
 pub fn serve_checks(s: &Session, deadline: Duration) -> Result<(), Error> {

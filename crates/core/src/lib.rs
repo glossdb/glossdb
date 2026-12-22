@@ -478,8 +478,8 @@ fn writing(s: &Session, c: &Call, mark: &Mark) -> Result<Answer, Error> {
 }
 
 /// The server's work after a call, made as one plan from what the call touched and run once: the tables to fill,
-/// in their order, then the row views to write. False: the call concerns no source and no contract, and there is
-/// nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
+/// in their order, the checks of a loaded schema that read a file, then the row views to write. False: the call
+/// concerns no source and no contract, and there is nothing to answer. What the call touched is read again at the end, with the server's own work, for the answer.
 fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     s.set("planned", &true)?;
     s.script(sql!("plan/touched"))?;
@@ -507,6 +507,16 @@ fn work(s: &Session, mark: &Mark) -> Result<bool, Error> {
     })?;
     // a table that came is in the model before its row view is written
     model::sync(s)?;
+    if !builds.is_empty() {
+        let deliveries = s.read::<Run>(sql!("plan/delivery"), &[])?;
+        if !deliveries.is_empty() {
+            begin(s, "server", "Record the checks on the loaded files", "")?;
+            for step in deliveries {
+                wrote += s.run(&step.run, &[])?;
+            }
+            s.run("COMMIT", &[])?;
+        }
+    }
     let views = s.read::<Step>(sql!("plan/row_views"), &[])?;
     wrote += run_batch(s, &views, &mut refused, &|_, _| false, &|view| {
         s.run(&view.run, &[])

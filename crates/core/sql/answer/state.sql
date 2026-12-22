@@ -14,17 +14,17 @@ row_view AS (SELECT v.schema_name, v.object_name, v.object_id
              WHERE EXISTS (FROM _gloss_key k WHERE (k.schema_name, k.object_name) = (v.schema_name, v.object_name))
                 OR EXISTS (FROM _gloss_fact f WHERE (f.schema_name, f.part, f.object_name) = (v.schema_name, '', v.object_name) AND f.column_name <> ''
                            AND f.measured))
--- the checks in one read through the server's function, as `gloss.checks` reads them: they run side by side, and their
--- results are kept for the reads that follow
+-- the checks, read as `gloss.checks` reads them (gloss._lib.checks_in). One read: the checks without a result run
+-- side by side, and their results are kept for the reads that follow
 SELECT 'checks' AS list, '' AS name,
-       'SELECT name, found.rows_found AS value, found.error FROM (SELECT name, gloss_check(schema_name, object_name, (SELECT id::BIGINT FROM lake.current_snapshot())) AS found FROM (VALUES '
-       || string_agg('(' || gloss._lib.lit(concat_ws('.', r.schema_name, r.part, r.object_name)) || ', ' || gloss._lib.lit(r.schema_name) || ', ' || gloss._lib.lit(r.object_name) || ')', ', ')
-       || ') c(name, schema_name, object_name)) ORDER BY name' AS run
-FROM (SELECT schema_name, part, object_name FROM _gloss_reached r
-      WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
-      -- a load runs every check of its source: one that reads the delivered file beside the table has no row that changed
-      UNION SELECT schema_name, part, object_name FROM gloss.objects
-            WHERE kind = 'view' AND part = '_checks' AND schema_name IN (SELECT schema_name FROM _gloss_due)) r
+       string_agg('SELECT concat_ws(''.'', schema_name, part, object_name) AS name, found.rows_found AS value, found.error FROM gloss._lib.checks_in('
+                  || gloss._lib.lit(schema_name) || ') WHERE list_contains([' || names || '], object_name)', ' UNION ALL ') || ' ORDER BY name' AS run
+FROM (SELECT schema_name, string_agg(gloss._lib.lit(object_name), ', ') AS names
+      FROM (SELECT schema_name, object_name FROM _gloss_reached r
+            WHERE r.kind = 'view' AND r.part = '_checks' AND (r.by_rows OR r.object_id IN (SELECT object_id FROM o WHERE defined))
+            -- a load runs every check of its source: one that reads the delivered file beside the table has no row that changed
+            UNION SELECT schema_name, object_name FROM gloss._lib.check_views WHERE schema_name IN (SELECT schema_name FROM _gloss_due))
+      GROUP BY schema_name)
 HAVING count(*) > 0
 UNION ALL
 -- each table whose rows changed: its rows, and the filters stated on it. And each output above such a table, read
